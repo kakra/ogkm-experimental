@@ -11,6 +11,8 @@
 
 1. <exact steps to reproduce, including what ran in the background>
 2. <capture commands, e.g. `sudo tools/trace/nv-sysmem-fail-trace.sh out.txt`>
+3. <for a series build: `/proc/driver/nvidia/vram_pressure` and `fix_hits`
+   before and after, or `tools/vram-pressure.py record` during the run>
 
 ## Files
 
