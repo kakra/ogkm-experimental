@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Sun, 22 Nov 2026 15:02:57 +0100
+Subject: [PATCH] nvkms: only undo what was done when a KAPI device allocation
+ fails
+
+AllocateDevice() sends every failure through FreeDevice(). If allocating
+the device failed, that dereferences NULL. If allocating the semaphore or
+opening the GPU failed, it calls nvkms_close_gpu() for GPU ID 0 without
+having opened it. 0 is a valid ID (bus 0, device 0, with the low 16 bits
+of the domain 0), so that can drop a reference held by somebody else.
+
+Return early for a NULL device and remember whether the GPU was opened.
+Keep the single teardown path, which also frees the preallocated flip
+request and its semaphore.
+
+Problem found by upstream PR 1557 (Mradul Kumar); different fix, as that
+PR's early error path would leak the flip request. Not runtime tested.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit a2f5022759de61a413c7b92f9b2bbe5a0778ad0e)
+---
+ src/nvidia-modeset/kapi/include/nvkms-kapi-internal.h | 1 +
+ src/nvidia-modeset/kapi/src/nvkms-kapi.c              | 9 ++++++++-
+ 2 files changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/src/nvidia-modeset/kapi/include/nvkms-kapi-internal.h b/src/nvidia-modeset/kapi/include/nvkms-kapi-internal.h
+index c700b11b..0711522a 100644
+--- a/src/nvidia-modeset/kapi/include/nvkms-kapi-internal.h
++++ b/src/nvidia-modeset/kapi/include/nvkms-kapi-internal.h
+@@ -81,6 +81,7 @@ struct NvKmsKapiNisoSurface {
+ struct NvKmsKapiDevice {
+ 
+     NvU32 gpuId;
++    NvBool gpuOpened; /* gpuId can be 0, so it can't tell */
+ 
+     nvkms_sema_handle_t *pSema;
+ 
+diff --git a/src/nvidia-modeset/kapi/src/nvkms-kapi.c b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
+index c74fd8a5..c2b489ab 100644
+--- a/src/nvidia-modeset/kapi/src/nvkms-kapi.c
++++ b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
+@@ -698,6 +698,10 @@ static size_t KmsFlipParamsSize(void)
+ 
+ static void FreeDevice(struct NvKmsKapiDevice *device)
+ {
++    if (device == NULL) {
++        return;
++    }
++
+     /* Free NVKMS objects allocated for NvKmsKapiDevice */
+ 
+     KmsFreeDevice(device);
+@@ -708,7 +712,9 @@ static void FreeDevice(struct NvKmsKapiDevice *device)
+ 
+     /* Lower the reference count of gpu. */
+ 
+-    nvkms_close_gpu(device->gpuId, NV_TRUE /* reset_aware */);
++    if (device->gpuOpened) {
++        nvkms_close_gpu(device->gpuId, NV_TRUE /* reset_aware */);
++    }
+ 
+     if (device->pSema != NULL) {
+         nvkms_sema_free(device->pSema);
+@@ -1039,6 +1045,7 @@ static struct NvKmsKapiDevice* AllocateDevice
+     }
+ 
+     device->gpuId = params->gpuId;
++    device->gpuOpened = NV_TRUE;
+     device->migDevice = params->migDevice;
+ 
+     nvKmsKapiLogDebug(

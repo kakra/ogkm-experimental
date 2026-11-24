@@ -158,3 +158,14 @@
 0158-nvidia-count-unmaps-of-unregistered-DMA-mapping-rang.patch
 0159-nvidia-correct-the-comment-on-unmaps-of-unregistered.patch
 0160-nvidia-modeset-nvidia-drm-run-the-vblank-delivery-th.patch
+0161-nvidia-don-t-recurse-over-the-parent-chain-in-memdes.patch
+0162-nvidia-don-t-drop-another-waiter-when-registering-a-.patch
+0163-nvidia-don-t-send-the-OOB-Xid-RPC-from-atomic-contex.patch
+0164-nvkms-clear-the-freed-NISO-surface-s-state-not-alway.patch
+0165-nvkms-only-undo-what-was-done-when-a-KAPI-device-all.patch
+0166-nvidia-release-the-GPU-lock-in-the-ISR-bottom-half-o.patch
+0167-nvidia-keep-a-GPU-that-survived-a-failed-non-fatal-A.patch
+0168-nvidia-add-a-hwmon-device-with-the-GPU-sensors.patch
+0169-nvidia-add-GPU-utilization-and-VRAM-usage-to-the-hwm.patch
+0170-nvidia-retry-hwmon-reads-that-hit-a-GSP-write-of-the.patch
+0171-nvkms-release-ELV-once-per-interlocked-update-on-one.patch

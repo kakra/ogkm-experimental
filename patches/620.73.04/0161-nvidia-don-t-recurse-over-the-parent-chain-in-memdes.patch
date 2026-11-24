@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Sun, 22 Nov 2026 15:46:13 +0100
+Subject: [PATCH] nvidia: don't recurse over the parent chain in memdescDestroy
+
+Each partial unmap of a DMA mapping creates the remaining pieces as
+submemory of the current piece, so the parent chain grows a level per
+split. Destroying the last piece released the whole chain recursively and
+overflowed the 16 KiB kernel stack (upstream issue 1547: stack guard page
+hit in nv_queue with some 190 memdescDestroy frames).
+
+Walk up the chain in a loop. A child is now freed before its parent is
+destroyed rather than after; nothing reaches a child at that point, page
+table submemory is taken off the parent's free list before it's destroyed.
+
+Based on the idea of the patch DejfCold posted in that issue, simplified.
+Not runtime tested.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 509084cebbc4e4742f14532a3d7827fb84ee1e39)
+---
+ src/nvidia/src/kernel/gpu/mem_mgr/mem_desc.c | 39 ++++++++++++--------
+ 1 file changed, 24 insertions(+), 15 deletions(-)
+
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/mem_desc.c b/src/nvidia/src/kernel/gpu/mem_mgr/mem_desc.c
+index 924a7933..f9bee68f 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/mem_desc.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/mem_desc.c
+@@ -592,21 +592,30 @@ memdescDestroy
+     MEMORY_DESCRIPTOR *pMemDesc
+ )
+ {
+-    // Allow null frees
+-    if (!pMemDesc)
++    MEMORY_DESCRIPTOR *pParent;
++
++    //
++    // A submemory descriptor holds a reference on its parent, and each partial
++    // unmap of a mapping adds a level. Walk up the chain instead of recursing,
++    // it can be long enough to overflow the kernel stack.
++    //
++    // Null frees are allowed.
++    //
++    for (; pMemDesc != NULL; pMemDesc = pParent)
+     {
+-        return;
+-    }
+-
+-    memdescRemoveRef(pMemDesc);
+-
+-    // if still more references are there for pMemDesc (pMemDesc->RefCount != 0), then bail out.
+-
+-    if (pMemDesc->RefCount == 0)
+-    {
+-        MEM_DESC_DESTROY_CALLBACK *pCb = memdescGetDestroyCallbackList(pMemDesc);
++        MEM_DESC_DESTROY_CALLBACK *pCb;
+         MEM_DESC_DESTROY_CALLBACK *pNext;
+ 
++        memdescRemoveRef(pMemDesc);
++
++        // if still more references are there for pMemDesc (pMemDesc->RefCount != 0), then bail out.
++        if (pMemDesc->RefCount != 0)
++        {
++            break;
++        }
++
++        pCb = memdescGetDestroyCallbackList(pMemDesc);
++
+         // Notify all interested parties of destruction
+         while (pCb)
+         {
+@@ -667,11 +676,11 @@ memdescDestroy
+             pMemDesc->pPteEgmMappings = NULL;
+         }
+ 
+-        if (pMemDesc->_pParentDescriptor)
++        pParent = pMemDesc->_pParentDescriptor;
++        if (pParent != NULL)
+         {
+             if ((pMemDesc->_flags & MEMDESC_FLAGS_PRE_ALLOCATED) == 0)
+-                pMemDesc->_pParentDescriptor->childDescriptorCnt--;
+-            memdescDestroy(pMemDesc->_pParentDescriptor);
++                pParent->childDescriptorCnt--;
+             pMemDesc->_pParentDescriptor = NULL;
+         }
+ 

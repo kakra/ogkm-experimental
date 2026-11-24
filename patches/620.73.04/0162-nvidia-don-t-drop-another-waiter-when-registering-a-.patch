@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Sun, 22 Nov 2026 15:46:13 +0100
+Subject: [PATCH] nvidia: don't drop another waiter when registering a semsurf
+ waiter fails
+
+Waiters on the same semaphore surface value share a node, which can also
+be only a pending auto-update, without notification listeners. The error
+paths of _semsurfAddWaiter() treated the node as their own:
+
+- A second auto-update on the same value is rejected, and the cleanup
+  then freed the node of the first one. Its value was never written, so
+  fences waiting for it never signaled.
+- A duplicate notification handle cleared the node's update value, also
+  when that was another waiter's.
+- A failed event registration freed another waiter's update-only node,
+  or left its own update behind when the node had listeners.
+
+Only back out an update this call applied, and only free a node with
+neither listeners nor an update, as _semsurfDelWaiter() does.
+
+The "Existing value-updating waiter" error followed by a compositor hang
+is reported in upstream issue 1580; that this was the cause there isn't
+proven. Not runtime tested.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 2ac374bc0c2ebda2565357dac14572cba8fadbb4)
+---
+ src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c | 15 ++++++++++++---
+ 1 file changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c b/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c
+index 4de11c0a..a15212f0 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c
+@@ -1577,8 +1577,12 @@ _semsurfAddWaiter
+                           "Notification handle already registered at index %"
+                           NvU64_fmtu " for wait value %" NvU64_fmtu ".\n",
+                           hClient, hSemaphoreSurf, index, waitValue);
+-                /* Back out the auto-update value applied above, if any */
+-                pValueListeners->newValue = 0;
++                /*
++                 * Back out the auto-update value applied above, if any. Without
++                 * one, a value that is set belongs to another waiter.
++                 */
++                if (newValue != 0)
++                    pValueListeners->newValue = 0;
+                 rmStatus = NV_ERR_STATE_IN_USE;
+                 goto cleanupValueListener;
+             }
+@@ -1610,6 +1614,9 @@ _semsurfAddWaiter
+                       "listener at index %" NvU64_fmtu ", value %" NvU64_fmtu
+                       ".  Status: 0x%08x\n",
+                       hClient, hSemaphoreSurf, index, waitValue, rmStatus);
++            /* Back out the auto-update value applied above, if any */
++            if (newValue != 0)
++                pValueListeners->newValue = 0;
+             goto cleanupValueListener;
+         }
+     }
+@@ -1629,7 +1636,9 @@ _semsurfAddWaiter
+     return rmStatus;
+ 
+ cleanupValueListener:
+-    if (!pValueListeners->pListeners)
++    /* The node may be another waiter's, which can be only an auto-update */
++    if (!pValueListeners->pListeners &&
++        (pValueListeners->newValue == 0))
+     {
+         listRemove(&pIndexListeners->listeners, pValueListeners);
+         portMemFree(pValueListeners);

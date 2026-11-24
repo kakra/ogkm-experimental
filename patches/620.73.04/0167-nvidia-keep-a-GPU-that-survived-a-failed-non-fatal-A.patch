@@ -1,0 +1,159 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Sun, 22 Nov 2026 15:46:13 +0100
+Subject: [PATCH] nvidia: keep a GPU that survived a failed non-fatal AER
+ recovery
+
+For a non-fatal PCIe error the driver votes CAN_RECOVER, but recovery of
+the port fails if any function below it has no error handlers, like
+snd_hda_intel on the GPU's audio function. The kernel then reports
+pci_channel_io_perm_failure to all of them, without a reset or
+disconnect, and 620 marks the working GPU lost for the rest of the boot
+(upstream issues 1558 and 1560).
+
+Don't, if the GPU was intact when the non-fatal error was reported, its
+channel state is still normal and it is either runtime suspended or still
+has its ID and its memory and bus master enables, which a reset clears.
+Frozen channels, disconnects and permanent failures without a preceding
+non-fatal error still mark it lost.
+
+Also mark it lost in slot_reset(): after a non-fatal error that another
+device wanted a reset for, only the permanent failure callback did so,
+and not all kernels make that call.
+
+Not runtime tested.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 7bd13b164f53447f6444edf78266c3201e8c2ac1)
+---
+ kernel-open/common/inc/nv-linux.h |  3 ++
+ kernel-open/nvidia/nv-pci.c       | 75 +++++++++++++++++++++++++++++++
+ 2 files changed, 78 insertions(+)
+
+diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
+index 3876f395..2d7f5e92 100644
+--- a/kernel-open/common/inc/nv-linux.h
++++ b/kernel-open/common/inc/nv-linux.h
+@@ -1463,6 +1463,9 @@ typedef struct nv_linux_state_s {
+ 
+     /* Suppress duplicate TDISP XIDs from one PCI recovery event. */
+     atomic_t tdisp_aer_reported;
++
++    /* The GPU was intact when the last non-fatal PCIe error was reported */
++    NvBool pcie_nonfatal_intact;
+ } nv_linux_state_t;
+ 
+ extern nv_linux_state_t *nv_linux_devices;
+diff --git a/kernel-open/nvidia/nv-pci.c b/kernel-open/nvidia/nv-pci.c
+index e1c59186..20d64c8c 100644
+--- a/kernel-open/nvidia/nv-pci.c
++++ b/kernel-open/nvidia/nv-pci.c
+@@ -2605,6 +2605,58 @@ nv_pci_report_tdisp_error
+                         dvsec0);
+ }
+ 
++/*
++ * Whether config space is readable and wasn't reset: a reset clears the memory
++ * space and bus master enables, which are both set since probe.
++ */
++static NvBool
++nv_pci_config_intact
++(
++    struct pci_dev *pci_dev
++)
++{
++    const u16 enables = PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER;
++    const u32 expected_id = (u32)pci_dev->vendor | ((u32)pci_dev->device << 16);
++    u32 id;
++    u16 command;
++
++    if ((pci_read_config_dword(pci_dev, PCI_VENDOR_ID, &id) != 0) ||
++        (id != expected_id))
++        return NV_FALSE;
++
++    if (pci_read_config_word(pci_dev, PCI_COMMAND, &command) != 0)
++        return NV_FALSE;
++
++    return (command & enables) == enables;
++}
++
++/*
++ * When recovery of a non-fatal error fails, e.g. because the audio function
++ * has no error handlers, the kernel reports a permanent failure to the whole
++ * subtree without resetting or disconnecting anything. It drops its runtime
++ * PM references first, so the GPU may be suspending; one that managed to
++ * suspend is working, and its config space can't be read in D3cold.
++ */
++static NvBool
++nv_pci_survived_failed_recovery
++(
++    struct pci_dev *pci_dev
++)
++{
++    struct device *dev = &pci_dev->dev;
++    NvBool survived;
++
++    if (pci_dev->error_state != pci_channel_io_normal)
++        return NV_FALSE;
++
++    pm_runtime_get_noresume(dev);
++    pm_runtime_barrier(dev);
++    survived = pm_runtime_suspended(dev) || nv_pci_config_intact(pci_dev);
++    pm_runtime_put(dev);
++
++    return survived;
++}
++
+ static pci_ers_result_t
+ nv_pci_error_detected
+ (
+@@ -2619,19 +2671,35 @@ nv_pci_error_detected
+     //
+     nv_linux_state_t *nvl = pci_get_drvdata(pci_dev);
+     nv_state_t *nv;
++    NvBool was_intact;
+ 
+     if ((nvl == NULL) || (nvl->pci_dev != pci_dev))
+         return PCI_ERS_RESULT_DISCONNECT;
+ 
+     nv = NV_STATE_PTR(nvl);
+ 
++    was_intact = nvl->pcie_nonfatal_intact;
++    nvl->pcie_nonfatal_intact = NV_FALSE;
++
+     if (state == pci_channel_io_normal)
+     {
++        /* The kernel holds the device resumed while it reports this */
++        nvl->pcie_nonfatal_intact = nv_pci_config_intact(pci_dev);
+         NV_DEV_PRINTF(NV_DBG_INFO, nv,
+                       "Nonfatal PCIe error detected; continuing recovery\n");
+         return PCI_ERS_RESULT_CAN_RECOVER;
+     }
+ 
++    if ((state == pci_channel_io_perm_failure) && was_intact &&
++        !NV_IS_DEVICE_INACCESSIBLE(nv) &&
++        nv_pci_survived_failed_recovery(pci_dev))
++    {
++        NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
++                      "Recovery from a nonfatal PCIe error failed without a reset; GPU is still usable\n");
++        /* The kernel ignores the result of this call */
++        return PCI_ERS_RESULT_NONE;
++    }
++
+     //
+     // The GPU is off the bus. Fence RM API entry before anything else can
+     // touch the device; see NV_IS_DEVICE_INACCESSIBLE().
+@@ -2717,6 +2785,13 @@ nv_pci_slot_reset
+ 
+     nv = NV_STATE_PTR(nvl);
+ 
++    /*
++     * The link was reset, so the GPU is lost. After a non-fatal error that
++     * another device wanted a reset for, error_detected() didn't mark it.
++     */
++    nvl->pcie_nonfatal_intact = NV_FALSE;
++    nv->flags |= NV_FLAG_IN_PCIE_ERROR_RECOVERY;
++
+     expected_id = (u32)pci_dev->vendor | ((u32)pci_dev->device << 16);
+     if (pci_bus_read_config_dword(pci_dev->bus, pci_dev->devfn,
+                                   PCI_VENDOR_ID, &id) != 0)
