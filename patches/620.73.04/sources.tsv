@@ -170,3 +170,4 @@ nvidia: add a hwmon device with the GPU sensors	[gulafaran/patches](https://gith
 nvidia: add GPU utilization and VRAM usage to the hwmon device	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: retry hwmon reads that hit a GSP write of the sensor page	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvkms: release ELV once per interlocked update on one-shot VRR heads	upstream PR [#1574](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1574), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+nvidia: count the hits of series fixes in procfs	own, diagnostic only, not meant for upstream

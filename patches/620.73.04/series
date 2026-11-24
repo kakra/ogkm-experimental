@@ -169,3 +169,4 @@
 0169-nvidia-add-GPU-utilization-and-VRAM-usage-to-the-hwm.patch
 0170-nvidia-retry-hwmon-reads-that-hit-a-GSP-write-of-the.patch
 0171-nvkms-release-ELV-once-per-interlocked-update-on-one.patch
+0172-nvidia-count-the-hits-of-series-fixes-in-procfs.patch

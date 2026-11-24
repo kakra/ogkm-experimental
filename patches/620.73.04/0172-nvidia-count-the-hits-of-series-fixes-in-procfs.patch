@@ -1,0 +1,465 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Tue, 24 Nov 2026 01:39:40 +0100
+Subject: [PATCH] nvidia: count the hits of series fixes in procfs
+
+Diagnostic commit, not meant for upstream.
+
+Several fixes of the series act on paths that are rare or only taken
+under memory pressure, and most of them are silent. Whether a fix still
+does anything on a given workload, or whether a problem just didn't
+come up, can't be told from the kernel log.
+
+Count each fix when it takes the path that the unpatched driver got
+wrong, with the bytes involved where there are any and the
+CLOCK_MONOTONIC time of the last hit, and show them in
+/proc/driver/nvidia/fix_hits in the format of vram_pressure:
+
+  dma_unmap_hole_remainder   an unmap starting in a page released by a
+                             sub-page partial unmap unmapped the client
+                             remainder (unmap size)
+  dma_unmap_foreign_skipped  an unmap found another resource's DMA
+                             mapping by VA and skipped it (request size)
+  dma_leftover_freed         a destroyed VirtualMemory still had a DMA
+                             mapping, which was freed (mapping size)
+  semsurf_waiter_kept        a failed semsurf waiter registration left
+                             another waiter's update value or node alone
+  oob_xid_rpc_skipped        the OOB Xid RPC was skipped in atomic
+                             context or inside another RPC's poll
+  isr_bh_inaccessible        the ISR bottom half ran for an inaccessible
+                             GPU only to release the GPU lock
+  aer_recovery_survived      a GPU survived a failed non-fatal AER
+                             recovery and was kept
+  hwmon_read_retry           a hwmon read hit a GSP write of the sensor
+                             page and was retried
+
+The unmap of an unregistered range is already counted as
+dma_unmap_unregistered in vram_pressure. The counters are global
+atomics in nvidia.ko like those of vram_pressure; all paths are rare,
+so per-CPU counters would not pay off. Nothing changes the behaviour of
+any path.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-fix-hits.h          | 69 +++++++++++++++++++
+ kernel-open/common/inc/os-interface.h         |  1 +
+ kernel-open/nvidia/nv-hwmon.c                 |  1 +
+ kernel-open/nvidia/nv-pci.c                   |  1 +
+ kernel-open/nvidia/nv-procfs.c                | 44 ++++++++++++
+ kernel-open/nvidia/nv.c                       |  1 +
+ kernel-open/nvidia/os-interface.c             | 33 +++++++++
+ src/common/sdk/nvidia/inc/nv-fix-hits.h       | 69 +++++++++++++++++++
+ .../arch/nvalloc/unix/include/os-interface.h  |  1 +
+ src/nvidia/src/kernel/gpu/gpu.c               |  2 +
+ src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c  |  8 +++
+ src/nvidia/src/kernel/mem_mgr/virtual_mem.c   |  5 ++
+ 12 files changed, 235 insertions(+)
+ create mode 100644 kernel-open/common/inc/nv-fix-hits.h
+ create mode 100644 src/common/sdk/nvidia/inc/nv-fix-hits.h
+
+diff --git a/kernel-open/common/inc/nv-fix-hits.h b/kernel-open/common/inc/nv-fix-hits.h
+new file mode 100644
+index 00000000..dc3aada6
+--- /dev/null
++++ b/kernel-open/common/inc/nv-fix-hits.h
+@@ -0,0 +1,69 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 Kai Krakow
++ * SPDX-License-Identifier: MIT
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a
++ * copy of this software and associated documentation files (the "Software"),
++ * to deal in the Software without restriction, including without limitation
++ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
++ * and/or sell copies of the Software, and to permit persons to whom the
++ * Software is furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
++ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++ * DEALINGS IN THE SOFTWARE.
++ */
++
++/*
++ * Diagnostic counters for fixes of the ogkm series, shown in
++ * /proc/driver/nvidia/fix_hits. Each event counts how often a fix took the
++ * path that the unpatched driver got wrong, the bytes involved (0 where
++ * there are none) and when it last happened (CLOCK_MONOTONIC), so it can be
++ * told which fixes still do anything on a given workload.
++ *
++ * This header has two identical copies: src/common/sdk/nvidia/inc for RM
++ * and kernel-open/common/inc for the kernel modules.
++ */
++
++#ifndef _NV_FIX_HITS_H_
++#define _NV_FIX_HITS_H_
++
++#include <nvtypes.h>
++#include <nv-kernel-interface-api.h>
++
++typedef enum
++{
++    /* RM: an unmap starting in a released page unmapped the client remainder. */
++    NV_FIX_HIT_DMA_UNMAP_HOLE_REMAINDER = 0,
++    /* RM: an unmap skipped another resource's DMA mapping found by VA. */
++    NV_FIX_HIT_DMA_UNMAP_FOREIGN_SKIPPED,
++    /* RM: a destroyed VirtualMemory still had a DMA mapping, which was freed. */
++    NV_FIX_HIT_DMA_LEFTOVER_FREED,
++    /* RM: a failed semsurf waiter registration kept another waiter's state. */
++    NV_FIX_HIT_SEMSURF_WAITER_KEPT,
++    /* RM: the OOB Xid RPC was skipped in atomic context or in an RPC poll. */
++    NV_FIX_HIT_OOB_XID_RPC_SKIPPED,
++    /* nvidia: the ISR bottom half ran for an inaccessible GPU to release the lock. */
++    NV_FIX_HIT_ISR_BH_INACCESSIBLE,
++    /* nvidia: a GPU survived a failed non-fatal AER recovery and was kept. */
++    NV_FIX_HIT_AER_RECOVERY_SURVIVED,
++    /* nvidia: a hwmon read hit a GSP write of the sensor page and was retried. */
++    NV_FIX_HIT_HWMON_READ_RETRY,
++    NV_FIX_HIT_EVENT_COUNT
++} nv_fix_hit_event_t;
++
++/* Count one hit of the given fix involving the given number of bytes. */
++void NV_API_CALL os_fix_hit_event(NvU32 event, NvU64 bytes);
++
++/* Read one counter: hits, bytes and the time of the last hit in ns. */
++void NV_API_CALL os_fix_hit_get(NvU32 event, NvU64 *count, NvU64 *bytes,
++                                NvU64 *last_ns);
++
++#endif /* _NV_FIX_HITS_H_ */
+diff --git a/kernel-open/common/inc/os-interface.h b/kernel-open/common/inc/os-interface.h
+index 84483118..0e2ef45b 100644
+--- a/kernel-open/common/inc/os-interface.h
++++ b/kernel-open/common/inc/os-interface.h
+@@ -43,6 +43,7 @@
+ #include <os/nv_memory_area.h>
+ #include <nv-caps.h>
+ #include <nv-vram-pressure.h>
++#include <nv-fix-hits.h>
+ 
+ #include "rs_access.h"
+ 
+diff --git a/kernel-open/nvidia/nv-hwmon.c b/kernel-open/nvidia/nv-hwmon.c
+index 491cda73..81455ec6 100644
+--- a/kernel-open/nvidia/nv-hwmon.c
++++ b/kernel-open/nvidia/nv-hwmon.c
+@@ -239,6 +239,7 @@ static int nv_hwmon_get(nv_linux_state_t *nvl, nv_hwmon_sensor_t sensor, long *v
+ out:
+     while ((readings[sensor].timestamp == 0) && (retries++ < NV_HWMON_WRITE_RETRIES))
+     {
++        os_fix_hit_event(NV_FIX_HIT_HWMON_READ_RETRY, 0);
+         usleep_range(NV_HWMON_WRITE_RETRY_MIN_US, NV_HWMON_WRITE_RETRY_MAX_US);
+ 
+         rc = nv_hwmon_snapshot(nvl, readings, &heartbeat);
+diff --git a/kernel-open/nvidia/nv-pci.c b/kernel-open/nvidia/nv-pci.c
+index 20d64c8c..b82135b4 100644
+--- a/kernel-open/nvidia/nv-pci.c
++++ b/kernel-open/nvidia/nv-pci.c
+@@ -2696,6 +2696,7 @@ nv_pci_error_detected
+     {
+         NV_DEV_PRINTF(NV_DBG_ERRORS, nv,
+                       "Recovery from a nonfatal PCIe error failed without a reset; GPU is still usable\n");
++        os_fix_hit_event(NV_FIX_HIT_AER_RECOVERY_SURVIVED, 0);
+         /* The kernel ignores the result of this call */
+         return PCI_ERS_RESULT_NONE;
+     }
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 6fd38ee2..8bd29c36 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -286,6 +286,46 @@ nv_procfs_read_vram_pressure(
+ 
+ NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(vram_pressure);
+ 
++/*
++ * Diagnostic: how often fixes of the ogkm series took the path that the
++ * unpatched driver got wrong (nv-fix-hits.h). Same format as vram_pressure.
++ */
++static const char * const nv_fix_hit_names[NV_FIX_HIT_EVENT_COUNT] =
++{
++    [NV_FIX_HIT_DMA_UNMAP_HOLE_REMAINDER]  = "dma_unmap_hole_remainder",
++    [NV_FIX_HIT_DMA_UNMAP_FOREIGN_SKIPPED] = "dma_unmap_foreign_skipped",
++    [NV_FIX_HIT_DMA_LEFTOVER_FREED]        = "dma_leftover_freed",
++    [NV_FIX_HIT_SEMSURF_WAITER_KEPT]       = "semsurf_waiter_kept",
++    [NV_FIX_HIT_OOB_XID_RPC_SKIPPED]       = "oob_xid_rpc_skipped",
++    [NV_FIX_HIT_ISR_BH_INACCESSIBLE]       = "isr_bh_inaccessible",
++    [NV_FIX_HIT_AER_RECOVERY_SURVIVED]     = "aer_recovery_survived",
++    [NV_FIX_HIT_HWMON_READ_RETRY]          = "hwmon_read_retry",
++};
++
++static int
++nv_procfs_read_fix_hits(
++    struct seq_file *s,
++    void *v
++)
++{
++    NvU32 i;
++
++    seq_printf(s, "# fix count bytes last_ns now_ns=%llu\n", ktime_get_ns());
++
++    for (i = 0; i < NV_FIX_HIT_EVENT_COUNT; i++)
++    {
++        NvU64 count, bytes, last_ns;
++
++        os_fix_hit_get(i, &count, &bytes, &last_ns);
++        seq_printf(s, "%s %llu %llu %llu\n", nv_fix_hit_names[i],
++                   count, bytes, last_ns);
++    }
++
++    return 0;
++}
++
++NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(fix_hits);
++
+ static void
+ nv_procfs_close_file(
+     nv_procfs_private_t *nvpp
+@@ -1470,6 +1510,10 @@ int nv_procfs_init(void)
+     if (!entry)
+         goto failed;
+ 
++    entry = NV_CREATE_PROC_FILE("fix_hits", proc_nvidia, fix_hits, NULL);
++    if (!entry)
++        goto failed;
++
+     proc_nvidia_gpus = NV_CREATE_PROC_DIR("gpus", proc_nvidia);
+     if (!proc_nvidia_gpus)
+         goto failed;
+diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
+index 872a69a8..388eb351 100644
+--- a/kernel-open/nvidia/nv.c
++++ b/kernel-open/nvidia/nv.c
+@@ -3385,6 +3385,7 @@ nvidia_isr_common_bh(
+     {
+         nv_printf(NV_DBG_INFO, "NVRM: GPU is lost, not servicing its interrupts\n");
+         nv_quiesce_irqs(nvl);
++        os_fix_hit_event(NV_FIX_HIT_ISR_BH_INACCESSIBLE, 0);
+     }
+ 
+     /*
+diff --git a/kernel-open/nvidia/os-interface.c b/kernel-open/nvidia/os-interface.c
+index ac669034..23af4eba 100644
+--- a/kernel-open/nvidia/os-interface.c
++++ b/kernel-open/nvidia/os-interface.c
+@@ -1515,6 +1515,39 @@ void NV_API_CALL os_vram_pressure_get(NvU32 event, NvU64 *count, NvU64 *bytes,
+     *last_ns = atomic64_read(&nv_vram_pressure_last_ns[event]);
+ }
+ 
++/*
++ * Fix hit counters (nv-fix-hits.h), read by /proc/driver/nvidia/fix_hits.
++ * Updated without locks like the video memory pressure counters above; the
++ * paths are rare, so plain atomics are cheap enough.
++ */
++static atomic64_t nv_fix_hit_count[NV_FIX_HIT_EVENT_COUNT];
++static atomic64_t nv_fix_hit_bytes[NV_FIX_HIT_EVENT_COUNT];
++static atomic64_t nv_fix_hit_last_ns[NV_FIX_HIT_EVENT_COUNT];
++
++void NV_API_CALL os_fix_hit_event(NvU32 event, NvU64 bytes)
++{
++    if (event >= NV_FIX_HIT_EVENT_COUNT)
++        return;
++
++    atomic64_inc(&nv_fix_hit_count[event]);
++    atomic64_add(bytes, &nv_fix_hit_bytes[event]);
++    atomic64_set(&nv_fix_hit_last_ns[event], ktime_get_ns());
++}
++
++void NV_API_CALL os_fix_hit_get(NvU32 event, NvU64 *count, NvU64 *bytes,
++                                NvU64 *last_ns)
++{
++    if (event >= NV_FIX_HIT_EVENT_COUNT)
++    {
++        *count = *bytes = *last_ns = 0;
++        return;
++    }
++
++    *count   = atomic64_read(&nv_fix_hit_count[event]);
++    *bytes   = atomic64_read(&nv_fix_hit_bytes[event]);
++    *last_ns = atomic64_read(&nv_fix_hit_last_ns[event]);
++}
++
+ typedef struct os_spinlock_s
+ {
+     nv_spinlock_t      lock;
+diff --git a/src/common/sdk/nvidia/inc/nv-fix-hits.h b/src/common/sdk/nvidia/inc/nv-fix-hits.h
+new file mode 100644
+index 00000000..dc3aada6
+--- /dev/null
++++ b/src/common/sdk/nvidia/inc/nv-fix-hits.h
+@@ -0,0 +1,69 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 Kai Krakow
++ * SPDX-License-Identifier: MIT
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a
++ * copy of this software and associated documentation files (the "Software"),
++ * to deal in the Software without restriction, including without limitation
++ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
++ * and/or sell copies of the Software, and to permit persons to whom the
++ * Software is furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
++ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++ * DEALINGS IN THE SOFTWARE.
++ */
++
++/*
++ * Diagnostic counters for fixes of the ogkm series, shown in
++ * /proc/driver/nvidia/fix_hits. Each event counts how often a fix took the
++ * path that the unpatched driver got wrong, the bytes involved (0 where
++ * there are none) and when it last happened (CLOCK_MONOTONIC), so it can be
++ * told which fixes still do anything on a given workload.
++ *
++ * This header has two identical copies: src/common/sdk/nvidia/inc for RM
++ * and kernel-open/common/inc for the kernel modules.
++ */
++
++#ifndef _NV_FIX_HITS_H_
++#define _NV_FIX_HITS_H_
++
++#include <nvtypes.h>
++#include <nv-kernel-interface-api.h>
++
++typedef enum
++{
++    /* RM: an unmap starting in a released page unmapped the client remainder. */
++    NV_FIX_HIT_DMA_UNMAP_HOLE_REMAINDER = 0,
++    /* RM: an unmap skipped another resource's DMA mapping found by VA. */
++    NV_FIX_HIT_DMA_UNMAP_FOREIGN_SKIPPED,
++    /* RM: a destroyed VirtualMemory still had a DMA mapping, which was freed. */
++    NV_FIX_HIT_DMA_LEFTOVER_FREED,
++    /* RM: a failed semsurf waiter registration kept another waiter's state. */
++    NV_FIX_HIT_SEMSURF_WAITER_KEPT,
++    /* RM: the OOB Xid RPC was skipped in atomic context or in an RPC poll. */
++    NV_FIX_HIT_OOB_XID_RPC_SKIPPED,
++    /* nvidia: the ISR bottom half ran for an inaccessible GPU to release the lock. */
++    NV_FIX_HIT_ISR_BH_INACCESSIBLE,
++    /* nvidia: a GPU survived a failed non-fatal AER recovery and was kept. */
++    NV_FIX_HIT_AER_RECOVERY_SURVIVED,
++    /* nvidia: a hwmon read hit a GSP write of the sensor page and was retried. */
++    NV_FIX_HIT_HWMON_READ_RETRY,
++    NV_FIX_HIT_EVENT_COUNT
++} nv_fix_hit_event_t;
++
++/* Count one hit of the given fix involving the given number of bytes. */
++void NV_API_CALL os_fix_hit_event(NvU32 event, NvU64 bytes);
++
++/* Read one counter: hits, bytes and the time of the last hit in ns. */
++void NV_API_CALL os_fix_hit_get(NvU32 event, NvU64 *count, NvU64 *bytes,
++                                NvU64 *last_ns);
++
++#endif /* _NV_FIX_HITS_H_ */
+diff --git a/src/nvidia/arch/nvalloc/unix/include/os-interface.h b/src/nvidia/arch/nvalloc/unix/include/os-interface.h
+index dec72721..f22ea229 100644
+--- a/src/nvidia/arch/nvalloc/unix/include/os-interface.h
++++ b/src/nvidia/arch/nvalloc/unix/include/os-interface.h
+@@ -43,6 +43,7 @@
+ #include <os/nv_memory_area.h>
+ #include <nv-caps.h>
+ #include <nv-vram-pressure.h>
++#include <nv-fix-hits.h>
+ 
+ #include "rs_access.h"
+ 
+diff --git a/src/nvidia/src/kernel/gpu/gpu.c b/src/nvidia/src/kernel/gpu/gpu.c
+index 660a9a56..49523dd2 100644
+--- a/src/nvidia/src/kernel/gpu/gpu.c
++++ b/src/nvidia/src/kernel/gpu/gpu.c
+@@ -124,6 +124,7 @@ static NV_STATUS gpuDetermineVirtualMode(OBJGPU *);
+ #include "g_odb.h"
+ 
+ #include "kernel/gpu/oob/kernel_oob.h"
++#include "nv-fix-hits.h"
+ 
+ #define  RMTRACE_ENGINE_PROFILE_EVENT(EventName, EngineId, ReadCount, WriteCount)           \
+ {                                                                                           \
+@@ -7815,6 +7816,7 @@ gpuLogOobXidMessage_KERNEL
+     if (osIsRaisedIRQL() ||
+         ((pKernelGsp != NULL) && pKernelGsp->bPollingForRpcResponse))
+     {
++        os_fix_hit_event(NV_FIX_HIT_OOB_XID_RPC_SKIPPED, 0);
+         return;
+     }
+ 
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c b/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c
+index a15212f0..5cbce9af 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c
+@@ -38,6 +38,7 @@
+ #include "class/cl0005.h"
+ #include "class/cl003e.h" // NV01_MEMORY_SYSTEM
+ #include "class/cl0040.h" // NV01_MEMORY_LOCAL_USER
++#include "nv-fix-hits.h"
+ 
+ static void
+ _semsurfUnregisterCallback
+@@ -1583,6 +1584,8 @@ _semsurfAddWaiter
+                  */
+                 if (newValue != 0)
+                     pValueListeners->newValue = 0;
++                else if (pValueListeners->newValue != 0)
++                    os_fix_hit_event(NV_FIX_HIT_SEMSURF_WAITER_KEPT, 0);
+                 rmStatus = NV_ERR_STATE_IN_USE;
+                 goto cleanupValueListener;
+             }
+@@ -1643,6 +1646,11 @@ cleanupValueListener:
+         listRemove(&pIndexListeners->listeners, pValueListeners);
+         portMemFree(pValueListeners);
+     }
++    else if (!pValueListeners->pListeners)
++    {
++        // Kept: an update-only node of another waiter
++        os_fix_hit_event(NV_FIX_HIT_SEMSURF_WAITER_KEPT, 0);
++    }
+ 
+ cleanupIndexListener:
+     if (listCount(&pIndexListeners->listeners) == 0)
+diff --git a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+index 7e34bbd5..30fa7e3d 100644
+--- a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+@@ -39,6 +39,7 @@
+ #include "mem_mgr/gpu_vaspace.h"
+ #include "kernel/rmapi/mapping_list.h"
+ #include "nv-vram-pressure.h"
++#include "nv-fix-hits.h"
+ 
+ #include "class/cl0070.h" // NV01_MEMORY_VIRTUAL
+ #include "class/cl50a0.h" // NV50_MEMORY_VIRTUAL
+@@ -633,6 +634,7 @@ _virtmemFreeLeftoverDmaMappings
+             NV_PRINTF(LEVEL_ERROR,
+                       "Freeing leftover DMA mapping [0x%llX, 0x%llX) of a destroyed VirtualMemory.\n",
+                       dmaOffset, dmaOffset + pDmaMappingInfo->pMemDesc->Size);
++            os_fix_hit_event(NV_FIX_HIT_DMA_LEFTOVER_FREED, pDmaMappingInfo->pMemDesc->Size);
+ 
+             //
+             // Kernel and P2P mappings are never split, but they can still be
+@@ -1731,6 +1733,7 @@ virtmemUnmapFrom_IMPL
+     if ((pDmaMappingInfo != NULL) &&
+         _virtmemDmaMappingIsForeign(pDmaMappingInfo, pSrcMemoryRef))
+     {
++        os_fix_hit_event(NV_FIX_HIT_DMA_UNMAP_FOREIGN_SKIPPED, pParams->size);
+         pDmaMappingInfo = NULL;
+     }
+ 
+@@ -1795,6 +1798,8 @@ virtmemUnmapFrom_IMPL
+ 
+             dmaOffset = pDmaMappingInfo->DmaOffset;
+             unmapSize = NV_MIN(unmapEnd, mappedHi) - dmaOffset;
++
++            os_fix_hit_event(NV_FIX_HIT_DMA_UNMAP_HOLE_REMAINDER, unmapSize);
+         }
+         else
+         {
