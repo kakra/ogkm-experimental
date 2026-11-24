@@ -5,7 +5,45 @@ numbers refer to `patches/<release>/README.md`.
 
 ## 620.73.04
 
-Fork branch `ogkm/620.73.04`, 160 patches on the upstream tag `620.73.04`.
+Fork branch `ogkm/620.73.04`, 172 patches on the upstream tag `620.73.04`.
+
+### 2026-11-24: Tom Englund's fixes, hwmon, VRR ELV release, fix hit counters (172)
+
+Head `b36df213`. Patches 1 to 160 are unchanged; the new ones are
+appended. 161 to 171 come from
+[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches).
+
+- 161: `memdescDestroy` no longer recurses over the parent chain, which
+  could overflow the kernel stack.
+- 162: a failed semsurf waiter registration no longer drops another
+  waiter's node.
+- 163: the out-of-band Xid RPC is not sent from atomic context or from
+  inside another RPC's poll loop (problem found by upstream PR
+  [#1578][pr-1578], different fix).
+- 164: freeing a NISO surface clears that surface's state instead of
+  always the notifier's.
+- 165: a failed KAPI device allocation only undoes the steps that were
+  done (problem found by upstream PR [#1557][pr-1557], different fix).
+- 166 and 167: the ISR bottom half of an inaccessible GPU releases the
+  GPU lock, and a GPU that survived a failed non-fatal AER recovery is
+  kept.
+- 168 to 170: a hwmon device `nvidia` with temperature, power, clocks,
+  GPU and memory utilization and VRAM usage; reads that hit a GSP write
+  of the sensor page are retried.
+- 171: one-shot VRR heads release ELV once per interlocked update instead
+  of once per channel, against judder from extra refreshes (upstream PR
+  [#1574][pr-1574], Jakub Okoński).
+- 172 (own, diagnostic, like 152 and 158): `/proc/driver/nvidia/fix_hits`
+  counts how often 155, 156, 157, 162, 163, 166, 167 and 170 take the
+  path that the unpatched driver got wrong, so it can be told which fixes
+  still do anything on a workload.
+
+Tested on the RTX 3080 Ti of [the test system](docs/system.md) with
+Linux 7.3.5 for about 1.5 hours: desktop and Euro Truck Simulator 2
+(DXVK) with VRR on, almost all VRAM in use and a video on a second
+display. No Xid, no assert, no flip timeout in the kernel log; the hwmon
+values are plausible. Whether 171 reduces judder was not assessed. This
+test ran at `28ec9f93`; 172 was only built when it was added.
 
 ### 2026-11-20: SST EDID regkey default dropped, MST I2C abort (160)
 
@@ -660,3 +698,6 @@ no longer logged as errors.
 [pr-1542]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1542
 [pr-1545]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1545
 [pr-1546]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1546
+[pr-1557]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1557
+[pr-1574]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1574
+[pr-1578]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1578
