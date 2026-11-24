@@ -129,6 +129,54 @@ fault buffer asks for huge pages and retries with 4 KB
   (`analysis/2026-10-28-vaspace-overlap.md`); `tools/trace/nv-vaspace-ioctl.bt`
   shows the caller.
 
+## Counters and sensors of the series
+
+Three patches of the series add files that need no root and no tracing.
+The counters only grow; read them twice and take the difference. Each
+line is name, count, bytes (0 where there are none) and the
+CLOCK_MONOTONIC time of the last event in ns, like the kernel log
+(`journalctl -k -o short-monotonic`); the header carries the read time.
+`tools/vram-pressure.py` samples, records and reports both files
+(`--file` selects the file).
+
+`/proc/driver/nvidia/vram_pressure` (patches 152 and 158) counts paths
+that only run when video memory is short:
+
+| Counter | Path |
+|---|---|
+| `vidmem_alloc_fail` | a video memory allocation failed for lack of memory or the dmem limit |
+| `sysmem_page_retry` | a system memory allocation was retried with smaller pages |
+| `dma_map_fail`, `dma_unmap_fail` | `NV_ESC_RM_MAP_MEMORY_DMA` / `_UNMAP_` returned an error (the "can't update VA space" case for maps) |
+| `gem_no_compression`, `gem_sysmem_fallback`, `gem_alloc_fail`, `gem_backoff` | nvidia-drm GEM allocation fallbacks, failures and the allocation back-off |
+| `dma_unmap_unregistered` | an unmap found no DMA mapping in its range and was ignored (154) |
+
+`/proc/driver/nvidia/fix_hits` (patch 172) counts how often a fix took
+the path that the unpatched driver got wrong, i.e. whether the fix still
+does anything on a workload. A hit shows that the situation occurred, not
+how bad the outcome without the fix would have been. A reproducer for a
+fix works when its counter grows, without booting a driver without the
+patch.
+
+| Counter | Fix |
+|---|---|
+| `dma_unmap_hole_remainder` | 155: an unmap starting in a page released by a sub-page partial unmap unmapped the client remainder |
+| `dma_unmap_foreign_skipped` | 156: an unmap found another resource's DMA mapping by VA and skipped it |
+| `dma_leftover_freed` | 157: a destroyed VirtualMemory still had a DMA mapping (also logged) |
+| `semsurf_waiter_kept` | 162: a failed semsurf waiter registration left another waiter's state alone |
+| `oob_xid_rpc_skipped` | 163: the OOB Xid RPC was skipped in atomic context or inside another RPC's poll |
+| `isr_bh_inaccessible` | 166: the ISR bottom half ran for an inaccessible GPU only to release the GPU lock |
+| `aer_recovery_survived` | 167: a GPU survived a failed non-fatal AER recovery and was kept (also logged) |
+| `hwmon_read_retry` | 170: a hwmon read hit a GSP write of the sensor page and was retried |
+
+The hwmon device `nvidia` (patches 168 to 170) shows the GPU in
+`sensors`: temperature, power (current, average, limit) and the graphics
+and memory clocks. GPU and memory utilization and VRAM usage are only in
+sysfs (`gpu_busy_percent`, `mem_busy_percent`, `mem_info_vram_used`,
+`mem_info_vram_total` under `/sys/class/hwmon/hwmon*/` with
+`name` = `nvidia`), named like the device attributes of amdgpu. The
+values come from the user shared data (RUSD) that GSP updates
+periodically.
+
 ## Useful tracing points
 
 Function names that kprobes can attach to in `nvidia.ko` (not inlined in

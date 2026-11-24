@@ -49,7 +49,7 @@ risk. No backup, no mercy. ;-)
 | `evidence/` | Raw data per investigation: logs, traces, memory statistics, with the exact steps to capture them |
 | `analysis/` | Summaries and evaluations that tie evidence, code paths and patches together |
 | `docs/` | Workflow, building, test system, patch reviews |
-| `tools/` | Export, check and log sanitizing scripts, `vram-pressure.py` for the counters of patch 144; `tools/trace/` holds the tracing scripts used for the evidence |
+| `tools/` | Export, check and log sanitizing scripts, `vram-pressure.py` for the counters of the series (see [docs/driver-internals.md](docs/driver-internals.md)); `tools/trace/` holds the tracing scripts used for the evidence |
 | `HISTORY.md` | What changed in the series per driver release, and why |
 
 ## Using a series
@@ -72,7 +72,7 @@ written so that an AI coding agent can follow it as well.
 
 - [docs/driver-internals.md](docs/driver-internals.md): how the parts of the
   driver involved here work (sysmem allocation, PAT, locks, scanout memory,
-  reading the kernel log)
+  reading the kernel log, the counters and sensors of the series)
 - [docs/tuning.md](docs/tuning.md): kernel and driver settings that helped,
   and how well each is backed by measurements
 - [docs/xid-errors.md](docs/xid-errors.md): every Xid seen on the test
