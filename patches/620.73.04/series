@@ -170,3 +170,5 @@
 0170-nvidia-retry-hwmon-reads-that-hit-a-GSP-write-of-the.patch
 0171-nvkms-release-ELV-once-per-interlocked-update-on-one.patch
 0172-nvidia-count-the-hits-of-series-fixes-in-procfs.patch
+0173-nvkms-restore-MSA_TIMING_PAR_IGNORE_EN-after-link-tr.patch
+0174-nvidia-stop-walking-every-non-stall-event-in-the-ISR.patch

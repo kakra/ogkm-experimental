@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: JeremyMoeglich <jeremy@moeglich.dev>
+Date: Wed, 25 Nov 2026 20:03:58 +0100
+Subject: [PATCH] nvkms: restore MSA_TIMING_PAR_IGNORE_EN after link training
+
+Link training rewrites DPCD DOWNSPREAD_CTRL (0x107), which clears
+MSA_TIMING_PAR_IGNORE_EN. NVKMS enables Adaptive-Sync after the modeset's
+link training, so a normal modeset ends with the bit set. When the link
+is retrained outside a modeset, nothing sets the bit again. One such case
+is assessLink() from notifyLongPulseHotplugSST(), which runs when a sink
+wakes from a low power state after DPMS on, boot or resume. A link-loss
+retrain is another. The sink is then left in fixed-timing mode while the
+head scans out with VRR, and it loses sync as soon as the refresh
+interval varies.
+
+Remember the requested MSA_TIMING_PAR_IGNORE_EN state in the DPCD HAL
+and restore it after every successful SST link training.
+
+The HAL belongs to the connector and outlives the sink, and only
+nvDisableVrr() clears the request, through the devices still in the
+head's group. An SST sink that is unplugged with Adaptive-Sync on is
+already gone from the group by then, so the request would stay set and
+the next sink on the connector would get the bit after its first
+training, even in a fixed-rate mode or without Adaptive-Sync support.
+Forget the request when the link is powered down and when an SST device
+is lost. Neither happens between enabling Adaptive-Sync and the wake-up
+retrain, and any later stream needs a modeset, which enables
+Adaptive-Sync again after training.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 4c699ad8fafeb7cb0aa44e6df29b0ca33e4f7116)
+---
+ src/common/displayport/inc/dp_configcaps.h    | 14 ++++++-
+ src/common/displayport/src/dp_configcaps.cpp  |  3 ++
+ .../displayport/src/dp_connectorimpl.cpp      | 42 +++++++++++++++++++
+ 3 files changed, 58 insertions(+), 1 deletion(-)
+
+diff --git a/src/common/displayport/inc/dp_configcaps.h b/src/common/displayport/inc/dp_configcaps.h
+index f3a2a5c8..9f58f2b6 100644
+--- a/src/common/displayport/inc/dp_configcaps.h
++++ b/src/common/displayport/inc/dp_configcaps.h
+@@ -224,6 +224,8 @@ namespace DisplayPort
+                                            NvU8 activeLaneCount) = 0;
+ 
+         virtual AuxRetry::status setIgnoreMSATimingParamters(bool msaTimingParamIgnoreEn) = 0;
++        virtual bool getIgnoreMSATimingParamtersRequested() = 0;
++        virtual void clearIgnoreMSATimingParamtersRequested() = 0;
+         virtual AuxRetry::status setLinkQualLaneSet(unsigned lane, LinkQualityPatternType linkQualPattern) = 0;
+         virtual AuxRetry::status setLinkQualPatternSet(LinkQualityPatternType linkQualPattern, unsigned laneCount = 0) = 0;
+         virtual AuxRetry::status setLinkQualPatternSet(DP2xPatternInfo& patternInfo, unsigned laneCount = 0) = 0;
+@@ -610,6 +612,7 @@ namespace DisplayPort
+         Timer    * timer;
+         bool      dpcdOffline;
+         bool      bGrantsPostLtRequest;
++        bool      bMsaTimingParIgnoreEnRequested;
+         bool      pc2Disabled;
+         bool      uprequestEnable;
+         bool      upstreamIsSource;
+@@ -819,7 +822,8 @@ namespace DisplayPort
+ 
+         public:
+         DPCDHALImpl(AuxBus * bus, Timer * timer)
+-        : bus(bus), timer(timer), bGrantsPostLtRequest(false), uprequestEnable(false),
++        : bus(bus), timer(timer), bGrantsPostLtRequest(false),
++          bMsaTimingParIgnoreEnRequested(false), uprequestEnable(false),
+           upstreamIsSource(false), bMultistream(false), bGpuFECSupported(false),
+           bBypassILREdpRevCheck(false), overrideDpcdMaxLinkRate(0),
+           overrideDpcdRev(0), gpuDPSupportedVersions(0),
+@@ -1088,6 +1092,14 @@ namespace DisplayPort
+                                              NvU8 *preEmphasisSet);
+ 
+         virtual AuxRetry::status setIgnoreMSATimingParamters(bool msaTimingParamIgnoreEn);
++        virtual bool getIgnoreMSATimingParamtersRequested()
++        {
++            return bMsaTimingParIgnoreEnRequested;
++        }
++        virtual void clearIgnoreMSATimingParamtersRequested()
++        {
++            bMsaTimingParIgnoreEnRequested = false;
++        }
+ 
+         virtual AuxRetry::status setLinkQualPatternSet(LinkQualityPatternType linkQualPattern, unsigned laneCount);
+         virtual AuxRetry::status setLinkQualPatternSet(DP2xPatternInfo& patternInfo, unsigned laneCount);
+diff --git a/src/common/displayport/src/dp_configcaps.cpp b/src/common/displayport/src/dp_configcaps.cpp
+index e189a59d..bac31ef6 100644
+--- a/src/common/displayport/src/dp_configcaps.cpp
++++ b/src/common/displayport/src/dp_configcaps.cpp
+@@ -1294,6 +1294,9 @@ AuxRetry::status DPCDHALImpl::setIgnoreMSATimingParamters(bool msaTimingParamIgn
+ 
+     NvU8 downspreadCtrl = 0;
+ 
++    // Remember the request so it can be restored after a later link training.
++    bMsaTimingParIgnoreEnRequested = msaTimingParamIgnoreEn;
++
+     if (caps.revisionMajor <= 0)
+         DP_ASSERT(0 && "Something is wrong, revision major should be > 0");
+ 
+diff --git a/src/common/displayport/src/dp_connectorimpl.cpp b/src/common/displayport/src/dp_connectorimpl.cpp
+index b692beb0..55c57c64 100644
+--- a/src/common/displayport/src/dp_connectorimpl.cpp
++++ b/src/common/displayport/src/dp_connectorimpl.cpp
+@@ -3460,6 +3460,15 @@ void ConnectorImpl::fireEventsInternal()
+             dev->address.toNvU32Buffer(addrBuffer);
+             NV_DPTRACE_WARNING(LOST_DEVICE, dev->address.size(), addrBuffer[0], addrBuffer[1],
+                                    addrBuffer[2], addrBuffer[3]);
++            //
++            // An SST sink that goes away while the link is kept alive never
++            // gets nvDisableVrr() to clear its Adaptive-Sync request, see
++            // train().
++            //
++            if (!dev->multistream)
++            {
++                hal->clearIgnoreMSATimingParamtersRequested();
++            }
+             sink->lostDevice(dev);
+             removeLostDeviceFromGroups(dev);
+             // Remove device from dscEnabledDevices list before deletion to prevent dangling pointer
+@@ -3593,6 +3602,10 @@ void ConnectorImpl::fireEventsInternal()
+                     // If yes, then we need to report this lost device first.
+                     _device->shadow.plugged = false;
+                     DP_PRINTF(DP_WARNING, "DPCONN> Lost device %p", _device);
++                    if (!_device->multistream)
++                    {
++                        hal->clearIgnoreMSATimingParamtersRequested();
++                    }
+                     sink->lostDevice(_device);
+                     DP_ASSERT(!_device->activeGroup && "DD didn't remove panel from group");
+                     delete _device;
+@@ -7520,6 +7533,35 @@ bool ConnectorImpl::train(const LinkConfiguration & lConfig, bool force,
+         this->psrLinkConfig = activeLinkConfig;
+     }
+ 
++    //
++    // Link training rewrites DOWNSPREAD_CTRL (DPCD 0x107) and clears
++    // MSA_TIMING_PAR_IGNORE_EN.  When a link is retrained outside of a
++    // modeset (e.g. assessLink() from notifyLongPulseHotplugSST() after the
++    // sink wakes from a low power state, or a link-loss retrain), nothing
++    // re-enables Adaptive-Sync afterwards, so the sink stays in fixed-timing
++    // mode and loses sync as soon as VRR varies the refresh rate.  Restore
++    // the bit if Adaptive-Sync was requested for this SST sink.
++    //
++    if (result && (lConfig.lanes != 0) && !lConfig.multistream &&
++        hal->getIgnoreMSATimingParamtersRequested())
++    {
++        hal->setIgnoreMSATimingParamters(true);
++    }
++
++    //
++    // The request lives in the connector's HAL, which outlives the sink, and
++    // only nvDisableVrr() clears it, through the devices still in the group.
++    // Forget it when the link is powered down, so a sink trained later on
++    // this connector doesn't get the bit before Adaptive-Sync is enabled for
++    // it. A failed training leaves lConfig.lanes alone, so this only matches
++    // an explicit power down. Any later stream needs a modeset, and that
++    // enables Adaptive-Sync again after training.
++    //
++    if (lConfig.lanes == 0)
++    {
++        hal->clearIgnoreMSATimingParamtersRequested();
++    }
++
+     //
+     // Re-arm HDCP re-authentication that was cancelled above, but only if the
+     // link came back up -- if training failed or the link was powered down

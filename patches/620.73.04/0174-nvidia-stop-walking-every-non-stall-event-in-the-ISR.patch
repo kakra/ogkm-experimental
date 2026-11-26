@@ -1,0 +1,1373 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Wed, 25 Nov 2026 15:53:03 +0100
+Subject: [PATCH] nvidia: stop walking every non-stall event in the ISR
+
+Each non-stall interrupt walks the engine's event list in the lockless
+ISR and notifies every event on it, so hard-IRQ time per interrupt grows
+linearly with the number of events. Two kinds of event can pile up there.
+
+The Vulkan driver gives every timeline semaphore its own /dev/nvidiactl
+file with a dataless NV01_EVENT_OS_EVENT on the HOST engine's non-stall
+list. Every interrupt posted each of them: the global event spinlock
+twice, the file's lock, dataless_event_pending and a wakeup. With 16000
+live semaphores and 1000 submits/s an RTX 4080 Laptop spent 1.2-1.4 ms
+per interrupt and all of the CPU taking the interrupt in hard IRQ (25-32
+us per interrupt with none).
+
+A dataless event only makes its file readable once, so give each engine
+list one broadcast object, a generation counter and a wait queue, in
+kernel-open. Dataless OS events subscribe their file to it instead of
+being posted one by one: the ISR bumps the counter and wakes the queue,
+and nvidia_poll() waits on the queues of the file's subscriptions and
+reports the file readable when a counter moved since it last looked. A
+file has one subscription per broadcast, shared by its events; it holds
+a reference on the broadcast and lives until the file is freed and the
+last event using it is gone, so no poll wait queue entry outlives the
+broadcast. The events stay on a separate list, so a notification
+targeted at one event (NV2080_CTRL_CMD_EVENT_SET_TRIGGER_FIFO, used to
+signal timeline semaphores from the CPU) still posts it. epoll queues
+its wait entries only on the first poll, so an event whose file already
+has waiters when it subscribes keeps individual posts; nvidia_poll()
+waits on the file's own queue before it reads the subscriptions, so one
+side always sees the other. Per-vGPU semaphore events keep individual
+posts too.
+
+Semaphore surfaces have the same problem: each one bound to a channel
+allocated its own NV01_EVENT_KERNEL_CALLBACK_EX non-stall event, and
+_semsurfEventCallback() ran for every live surface on every interrupt,
+even for surfaces without waiters. Give each (GPU, internal client,
+notify index) one refcounted dispatcher owning a single event, and let
+it visit only armed bindings. A binding is armed whenever its surface
+has listeners: _semsurfAddWaiter() arms the surface's bindings on its
+first listener, before it lowers the monitored fence, so the callback
+for an interrupt caused by that fence visits the surface; a binding is
+disarmed under the surface spinlock once the listener map is empty, by
+the callback itself or by the paths that remove listeners. Binding a
+channel to a surface that has listeners arms the new binding. The
+callback walks the armed list with the same pending-list scheme as
+_gpuEngineEventNotificationListNotify(): it queues armed nodes under the
+dispatcher lock and processes them outside of it, and removing a binding
+waits until no callback runs, so no callback can reference a freed node
+or surface.
+
+notifierMap entries are now inserted and removed under the surface
+spinlock, because the waiter controls, which take neither the API nor
+the GPU lock, walk it to arm the bindings. Lock order is surface
+spinlock, then dispatcher lock; the callback drops the dispatcher lock
+before it takes a surface spinlock. Dispatchers are created and freed
+with the GPU lock held, which the event alloc and free already required.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit a839f3f8cc36d3bf5e53561c7523ec86b2e1c641)
+---
+ kernel-open/common/inc/nv-linux.h             |   6 +
+ kernel-open/common/inc/nv.h                   |   5 +
+ kernel-open/nvidia/nv.c                       | 223 ++++++++
+ src/nvidia/arch/nvalloc/unix/include/nv.h     |   5 +
+ src/nvidia/arch/nvalloc/unix/src/os.c         |  46 ++
+ src/nvidia/generated/g_os_nvoc.h              |   5 +
+ src/nvidia/generated/g_sem_surf_nvoc.h        |  33 +-
+ src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c  | 531 +++++++++++++++---
+ .../src/kernel/rmapi/event_notification.c     |  82 ++-
+ 9 files changed, 850 insertions(+), 86 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
+index 131d2444..15b948d4 100644
+--- a/kernel-open/common/inc/nv-linux.h
++++ b/kernel-open/common/inc/nv-linux.h
+@@ -1541,6 +1541,12 @@ typedef struct
+     NvBool dataless_event_pending;
+     nv_spinlock_t fp_lock;
+     wait_queue_head_t waitqueue;
++    /*
++     * Broadcast event subscriptions, see nv_event_broadcast_subscribe().
++     * Prepended under fp_lock, nothing is unlinked before the file private
++     * is freed, so nvidia_poll() may walk the list without the lock.
++     */
++    struct nv_event_broadcast_sub_s *broadcast_subs;
+     nv_kthread_q_item_t deferred_close_q_item;
+     NvU32 *attached_gpus;
+     size_t num_attached_gpus;
+diff --git a/kernel-open/common/inc/nv.h b/kernel-open/common/inc/nv.h
+index d16b86ef..613b6005 100644
+--- a/kernel-open/common/inc/nv.h
++++ b/kernel-open/common/inc/nv.h
+@@ -1041,6 +1041,11 @@ NvS32  NV_API_CALL  nv_stop_rc_timer             (nv_state_t *);
+ 
+ void   NV_API_CALL  nv_post_event                (nv_event_t *, NvHandle, NvU32, NvU32, NvU16, NvBool);
+ NvS32  NV_API_CALL  nv_get_event                 (nv_file_private_t *, nv_event_t *, NvU32 *);
++void*  NV_API_CALL  nv_event_broadcast_create    (void);
++void   NV_API_CALL  nv_event_broadcast_put       (void *);
++void   NV_API_CALL  nv_event_broadcast_signal    (void *);
++void*  NV_API_CALL  nv_event_broadcast_subscribe (void *, nv_file_private_t *);
++void   NV_API_CALL  nv_event_broadcast_unsubscribe (void *);
+ 
+ void*  NV_API_CALL  nv_i2c_add_adapter           (nv_state_t *, NvU32);
+ void   NV_API_CALL  nv_i2c_del_adapter           (nv_state_t *, void *);
+diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
+index 388eb351..931630a4 100644
+--- a/kernel-open/nvidia/nv.c
++++ b/kernel-open/nvidia/nv.c
+@@ -1230,6 +1230,25 @@ static void *nv_alloc_file_private(void)
+     return nvlfp;
+ }
+ 
++/* See nv_event_broadcast_subscribe() */
++typedef struct nv_event_broadcast_s
++{
++    atomic64_t generation;
++    wait_queue_head_t waitqueue;
++    atomic_t refcount;
++} nv_event_broadcast_t;
++
++typedef struct nv_event_broadcast_sub_s
++{
++    struct nv_event_broadcast_sub_s *next;
++    nv_event_broadcast_t *broadcast;
++    atomic_t active;        /* RM events subscribed */
++    atomic_t refcount;      /* the file + one per RM event */
++    NvU64 seen;             /* generation last reported, under fp_lock */
++} nv_event_broadcast_sub_t;
++
++static void nv_event_broadcast_free_subs(nv_linux_file_private_t *nvlfp);
++
+ static void nv_free_file_private(nv_linux_file_private_t *nvlfp)
+ {
+     nvidia_event_t *nvet;
+@@ -1241,6 +1260,8 @@ static void nv_free_file_private(nv_linux_file_private_t *nvlfp)
+     while (READ_ONCE(nvlfp->nvfp.event_posting_refcount) != 0)
+         cond_resched();
+ 
++    nv_event_broadcast_free_subs(nvlfp);
++
+     for (nvet = nvlfp->event_data_head; nvet != NULL; nvet = nvlfp->event_data_head)
+     {
+         nvlfp->event_data_head = nvlfp->event_data_head->next;
+@@ -2591,6 +2612,7 @@ nvidia_poll(
+     nv_linux_state_t *nvl;
+     nv_state_t *nv;
+     NV_STATUS status;
++    nv_event_broadcast_sub_t *subs, *sub;
+ 
+     if (!nv_is_control_device(NV_FILE_INODE(file)))
+     {
+@@ -2618,6 +2640,20 @@ nvidia_poll(
+     if ((file->f_flags & O_NONBLOCK) == 0)
+         poll_wait(file, &nvlfp->waitqueue, wait);
+ 
++    /* Pairs with the smp_mb() in nv_event_broadcast_subscribe(). */
++    smp_mb();
++
++    subs = smp_load_acquire(&nvlfp->broadcast_subs);
++
++    if ((file->f_flags & O_NONBLOCK) == 0)
++    {
++        for (sub = subs; sub != NULL; sub = sub->next)
++            poll_wait(file, &sub->broadcast->waitqueue, wait);
++    }
++
++    /* Pairs with nv_event_broadcast_signal(). */
++    smp_mb();
++
+     NV_SPIN_LOCK_IRQSAVE(&nvlfp->fp_lock, eflags);
+ 
+     if ((nvlfp->event_data_head != NULL) || nvlfp->dataless_event_pending)
+@@ -2626,6 +2662,21 @@ nvidia_poll(
+         nvlfp->dataless_event_pending = NV_FALSE;
+     }
+ 
++    for (sub = subs; sub != NULL; sub = sub->next)
++    {
++        NvU64 generation;
++
++        if (atomic_read(&sub->active) == 0)
++            continue;
++
++        generation = atomic64_read(&sub->broadcast->generation);
++        if (generation != sub->seen)
++        {
++            sub->seen = generation;
++            mask = (POLLPRI | POLLIN);
++        }
++    }
++
+     NV_SPIN_UNLOCK_IRQRESTORE(&nvlfp->fp_lock, eflags);
+ 
+     return mask;
+@@ -4457,6 +4508,178 @@ void NV_API_CALL nv_post_event(
+     wake_up_interruptible(&nvlfp->waitqueue);
+ }
+ 
++/*
++ * Broadcast events
++ *
++ * Dataless OS events on a per-engine non-stall list only tell the file that
++ * the engine interrupted; nvidia_poll() reports that and clears it. Userspace
++ * may hold thousands of them (one per Vulkan timeline semaphore), and posting
++ * each one from every non-stall interrupt made the ISR cost linear in their
++ * number. Instead, the engine bumps one generation counter and wakes one wait
++ * queue, and nvidia_poll() compares the counter against the value the file
++ * last saw.
++ *
++ * A file has at most one subscription per broadcast, shared by all of its RM
++ * events on that engine. The subscription holds a reference on the broadcast
++ * and lives until both the file is freed and the last RM event using it is
++ * unsubscribed, so neither a poll() wait queue entry nor RM outlives the
++ * broadcast.
++ */
++void* NV_API_CALL nv_event_broadcast_create(void)
++{
++    nv_event_broadcast_t *broadcast;
++
++    NV_KMALLOC(broadcast, sizeof(*broadcast));
++    if (broadcast == NULL)
++        return NULL;
++
++    atomic64_set(&broadcast->generation, 0);
++    init_waitqueue_head(&broadcast->waitqueue);
++    atomic_set(&broadcast->refcount, 1);
++
++    return broadcast;
++}
++
++void NV_API_CALL nv_event_broadcast_put(void *pBroadcast)
++{
++    nv_event_broadcast_t *broadcast = pBroadcast;
++
++    if (broadcast != NULL && atomic_dec_and_test(&broadcast->refcount))
++        NV_KFREE(broadcast, sizeof(*broadcast));
++}
++
++/* Any context, including the lockless ISR. */
++void NV_API_CALL nv_event_broadcast_signal(void *pBroadcast)
++{
++    nv_event_broadcast_t *broadcast = pBroadcast;
++
++    /* Fully ordered; pairs with the smp_mb() in nvidia_poll(). */
++    atomic64_inc_return(&broadcast->generation);
++
++    if (wq_has_sleeper(&broadcast->waitqueue))
++        wake_up_interruptible(&broadcast->waitqueue);
++}
++
++static void nv_event_broadcast_sub_put(nv_event_broadcast_sub_t *sub)
++{
++    if (atomic_dec_and_test(&sub->refcount))
++    {
++        nv_event_broadcast_put(sub->broadcast);
++        NV_KFREE(sub, sizeof(*sub));
++    }
++}
++
++/*
++ * The caller keeps nvfp alive (an event posting reference) for the duration
++ * of the call. Returns NULL if the event can't use the broadcast; the caller
++ * then posts it individually as before.
++ *
++ * epoll queues its wait entries only on the first poll of a file, so a file
++ * already waited on when its subscription is published might never wait on
++ * the broadcast queue. Such files keep individual posts. nvidia_poll() waits
++ * on nvlfp->waitqueue before it reads the subscription list, so either it
++ * sees the subscription or the check below sees its waiter.
++ */
++void* NV_API_CALL nv_event_broadcast_subscribe(
++    void              *pBroadcast,
++    nv_file_private_t *nvfp
++)
++{
++    nv_linux_file_private_t *nvlfp = nv_get_nvlfp_from_nvfp(nvfp);
++    nv_event_broadcast_t *broadcast = pBroadcast;
++    nv_event_broadcast_sub_t *sub, *new_sub;
++    unsigned long eflags;
++
++    if (NV_MAY_SLEEP())
++    {
++        NV_KMALLOC(new_sub, sizeof(*new_sub));
++    }
++    else
++    {
++        NV_KMALLOC_ATOMIC(new_sub, sizeof(*new_sub));
++    }
++    if (new_sub == NULL)
++        return NULL;
++
++    NV_SPIN_LOCK_IRQSAVE(&nvlfp->fp_lock, eflags);
++
++    for (sub = nvlfp->broadcast_subs; sub != NULL; sub = sub->next)
++    {
++        if (sub->broadcast == broadcast)
++            break;
++    }
++
++    if (sub != NULL)
++    {
++        if (waitqueue_active(&nvlfp->waitqueue))
++        {
++            sub = NULL;
++            goto unlock;
++        }
++
++        atomic_inc(&sub->refcount);
++        /* Interrupts from before the first live event don't count. */
++        if (atomic_inc_return(&sub->active) == 1)
++            sub->seen = atomic64_read(&broadcast->generation);
++    }
++    else
++    {
++        sub = new_sub;
++        new_sub = NULL;
++
++        atomic_inc(&broadcast->refcount);
++        sub->broadcast = broadcast;
++        atomic_set(&sub->active, 1);
++        atomic_set(&sub->refcount, 2);
++        sub->seen = atomic64_read(&broadcast->generation);
++        sub->next = nvlfp->broadcast_subs;
++
++        /* nvidia_poll() walks the list without fp_lock. */
++        smp_store_release(&nvlfp->broadcast_subs, sub);
++
++        smp_mb();
++        if (waitqueue_active(&nvlfp->waitqueue))
++        {
++            /* Stays on the list, inactive, until the file is freed. */
++            atomic_dec(&sub->active);
++            atomic_dec(&sub->refcount);
++            sub = NULL;
++        }
++    }
++
++unlock:
++    NV_SPIN_UNLOCK_IRQRESTORE(&nvlfp->fp_lock, eflags);
++
++    if (new_sub != NULL)
++        NV_KFREE(new_sub, sizeof(*new_sub));
++
++    return sub;
++}
++
++/*
++ * The file is going away: its OS events are inactive, so no subscribe can
++ * start, and the posting references are drained, so none is in flight.
++ */
++static void nv_event_broadcast_free_subs(nv_linux_file_private_t *nvlfp)
++{
++    nv_event_broadcast_sub_t *sub, *next;
++
++    for (sub = nvlfp->broadcast_subs; sub != NULL; sub = next)
++    {
++        next = sub->next;
++        nv_event_broadcast_sub_put(sub);
++    }
++    nvlfp->broadcast_subs = NULL;
++}
++
++void NV_API_CALL nv_event_broadcast_unsubscribe(void *pSub)
++{
++    nv_event_broadcast_sub_t *sub = pSub;
++
++    atomic_dec(&sub->active);
++    nv_event_broadcast_sub_put(sub);
++}
++
+ NvBool NV_API_CALL nv_is_rm_firmware_active(
+     nv_state_t *nv
+ )
+diff --git a/src/nvidia/arch/nvalloc/unix/include/nv.h b/src/nvidia/arch/nvalloc/unix/include/nv.h
+index 15b59268..3034de82 100644
+--- a/src/nvidia/arch/nvalloc/unix/include/nv.h
++++ b/src/nvidia/arch/nvalloc/unix/include/nv.h
+@@ -1041,6 +1041,11 @@ NvS32  NV_API_CALL  nv_stop_rc_timer             (nv_state_t *);
+ 
+ void   NV_API_CALL  nv_post_event                (nv_event_t *, NvHandle, NvU32, NvU32, NvU16, NvBool);
+ NvS32  NV_API_CALL  nv_get_event                 (nv_file_private_t *, nv_event_t *, NvU32 *);
++void*  NV_API_CALL  nv_event_broadcast_create    (void);
++void   NV_API_CALL  nv_event_broadcast_put       (void *);
++void   NV_API_CALL  nv_event_broadcast_signal    (void *);
++void*  NV_API_CALL  nv_event_broadcast_subscribe (void *, nv_file_private_t *);
++void   NV_API_CALL  nv_event_broadcast_unsubscribe (void *);
+ 
+ void*  NV_API_CALL  nv_i2c_add_adapter           (nv_state_t *, NvU32);
+ void   NV_API_CALL  nv_i2c_del_adapter           (nv_state_t *, void *);
+diff --git a/src/nvidia/arch/nvalloc/unix/src/os.c b/src/nvidia/arch/nvalloc/unix/src/os.c
+index fdc39510..ae99d0c7 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/os.c
++++ b/src/nvidia/arch/nvalloc/unix/src/os.c
+@@ -1611,6 +1611,52 @@ NvU32 osSetEvent
+     return 1;
+ }
+ 
++//
++// Broadcast events for dataless OS events on the per-engine non-stall lists,
++// see nv_event_broadcast_subscribe().
++//
++void *osEventBroadcastCreate(void)
++{
++    return nv_event_broadcast_create();
++}
++
++void osEventBroadcastDestroy(void *pBroadcast)
++{
++    nv_event_broadcast_put(pBroadcast);
++}
++
++void osEventBroadcastSignal(void *pBroadcast)
++{
++    nv_event_broadcast_signal(pBroadcast);
++}
++
++//
++// Returns the subscription of the file the OS event posts to, or NULL if the
++// event must be posted individually.
++//
++void *osEventBroadcastSubscribe(void *pBroadcast, NvP64 osEvent)
++{
++    nv_event_t *event = NvP64_VALUE(osEvent);
++    nv_event_t eventSnapshot;
++    nv_file_private_t *nvfp = NULL;
++    void *pSub;
++
++    // Keeps the file alive, like a post; fails once the OS event was freed.
++    if (referenceEventForPost(event, NV_FALSE, &eventSnapshot, &nvfp) != NV_OK)
++        return NULL;
++
++    pSub = nv_event_broadcast_subscribe(pBroadcast, nvfp);
++
++    dereferenceEventForPost(NULL, NV_FALSE, nvfp);
++
++    return pSub;
++}
++
++void osEventBroadcastUnsubscribe(void *pSub)
++{
++    nv_event_broadcast_unsubscribe(pSub);
++}
++
+ NV_STATUS osNotifyEvent(
+     OBJGPU             *pGpu,
+     PEVENTNOTIFICATION  NotifyEvent,
+diff --git a/src/nvidia/generated/g_os_nvoc.h b/src/nvidia/generated/g_os_nvoc.h
+index 75e7a346..2d8af7a5 100644
+--- a/src/nvidia/generated/g_os_nvoc.h
++++ b/src/nvidia/generated/g_os_nvoc.h
+@@ -311,6 +311,11 @@ NV_STATUS  osUnlockMem(MEMORY_DESCRIPTOR *);
+ NV_STATUS  NV_FORCERESULTCHECK osMapGPU(OBJGPU *, RS_PRIV_LEVEL, NvU64, NvU64, NvU32, NvP64 *, NvP64 *);
+ void       osUnmapGPU(OS_GPU_INFO *, RS_PRIV_LEVEL, NvP64, NvU64, NvP64);
+ NV_STATUS  NV_FORCERESULTCHECK osNotifyEvent(OBJGPU *, PEVENTNOTIFICATION, NvU32, NvU32, NV_STATUS, NvBool);
++void      *osEventBroadcastCreate(void);
++void       osEventBroadcastDestroy(void *);
++void       osEventBroadcastSignal(void *);
++void      *osEventBroadcastSubscribe(void *, NvP64);
++void       osEventBroadcastUnsubscribe(void *);
+ NV_STATUS  osReadRegistryString(OBJGPU *, const char *, NvU8 *, NvU32 *);
+ NV_STATUS  osWriteRegistryBinary(OBJGPU *, const char *, NvU8 *, NvU32);
+ NV_STATUS  osWriteRegistryVolatile(OBJGPU *, const char *, NvU8 *, NvU32);
+diff --git a/src/nvidia/generated/g_sem_surf_nvoc.h b/src/nvidia/generated/g_sem_surf_nvoc.h
+index 4b87bb3d..b95ea2f8 100644
+--- a/src/nvidia/generated/g_sem_surf_nvoc.h
++++ b/src/nvidia/generated/g_sem_surf_nvoc.h
+@@ -83,16 +83,32 @@ MAKE_INTRUSIVE_MAP(SEM_INDEX_LISTENERS,
+                    SEM_INDEX_LISTENERS_NODE,
+                    node);
+ 
++struct SEM_DISPATCHER;
++struct SEM_SHARED_DATA;
++
+ typedef struct {
+     /*
+-     * Internal client corresponding to channel's GPU
+-     * Could be different from the one in SemaphoreSurface if the channel belongs to a different GPU/partition
++     * Shared non-stall interrupt callback for this node's (GPU, internal
++     * client, notify index). The internal client corresponds to the channel's
++     * GPU and could be different from the one in SemaphoreSurface if the
++     * channel belongs to a different GPU/partition.
+      */
+-    NvHandle hClient;
++    struct SEM_DISPATCHER *pDispatcher;
++
++    /* Semaphore surface data this binding belongs to */
++    struct SEM_SHARED_DATA *pShared;
+ 
+-    NvHandle hEvent;
+     NvU32 nUsers;
+ 
++    /*
++     * Protected by the dispatcher's spinlock. A node is armed (on the
++     * dispatcher's armed list) whenever pShared has listeners.
++     */
++    NvBool bArmed;
++    NvBool bPending;
++    ListNode armedEntry;
++    ListNode pendingEntry;
++
+     MapNode node;
+ } SEM_NOTIFIER_NODE;
+ 
+@@ -100,7 +116,7 @@ MAKE_INTRUSIVE_MAP(SEM_NOTIFIER,
+                    SEM_NOTIFIER_NODE,
+                    node);
+ 
+-typedef struct {
++typedef struct SEM_SHARED_DATA {
+     PORT_SPINLOCK *pSpinlock;
+ 
+     /* Internal interrupt handler callback data */
+@@ -116,7 +132,6 @@ typedef struct {
+     NvHandle hSemaphoreMem;
+     NvHandle hMaxSubmittedMem;
+     NvHandle *phEvents;
+-    NVOS10_EVENT_KERNEL_CALLBACK_EX callback;
+     NvU32 numEvents;
+ 
+     /* The client-mappable semaphore memory region and associated data */
+@@ -132,7 +147,11 @@ typedef struct {
+     /* Client active CPU waiters list XXX Should be per (offset,value) pair */
+     SEM_INDEX_LISTENERS listenerMap;
+ 
+-    /* Map of registered interrupt callbacks by notifier index XXX Should be per (device instance, notifier index) */
++    /*
++     * Channel bindings by (GPU instance, notify index). Inserted and removed
++     * under pSpinlock, since the lockless waiter controls walk it to arm the
++     * bindings.
++     */
+     SEM_NOTIFIER notifierMap;
+ 
+     /* Number of semaphore surface objects sharing this data */
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c b/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c
+index 5cbce9af..9827c295 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/sem_surf.c
+@@ -29,6 +29,7 @@
+ #include "gpu/mem_mgr/mem_desc.h"
+ #include "gpu/fifo/kernel_channel.h"
+ #include "gpu/gpu.h"
++#include "core/locks.h"
+ #include "rmapi/client.h"
+ #include "rmapi/rs_utils.h"
+ #include "platform/sli/sli.h"
+@@ -40,20 +41,412 @@
+ #include "class/cl0040.h" // NV01_MEMORY_LOCAL_USER
+ #include "nv-fix-hits.h"
+ 
++//
++// Non-stall interrupt dispatch
++//
++// Each (GPU, internal client, notify index) has one SEM_DISPATCHER owning a
++// single NV01_EVENT_KERNEL_CALLBACK_EX event that is shared by every
++// semaphore surface bound to a channel there. Previously each surface
++// allocated its own event, so every non-stall interrupt ran one callback per
++// live surface in the ISR, even for surfaces without waiters, and creating or
++// destroying a surface paid for an event alloc/free (a GSP RPC) plus linear
++// searches of the engine and subdevice event lists.
++//
++// The dispatcher only visits armed bindings. A binding is armed whenever its
++// surface has listeners: the waiter path arms before it lowers the monitored
++// fence, so an interrupt caused by that fence finds the binding, and a
++// binding is disarmed under the surface spinlock once listenerMap is empty.
++// Invariant: listenerMap non-empty => every binding in notifierMap is armed.
++//
++// Lock order: SEM_SHARED_DATA::pSpinlock -> SEM_DISPATCHER::pLock. The
++// dispatch callback drops pLock before taking any surface spinlock.
++//
++// Dispatchers are looked up, created and destroyed with the GPU lock of
++// their GPU held, which the RM event alloc/free they do requires anyway.
++//
++MAKE_INTRUSIVE_LIST(SEM_ARMED_LIST, SEM_NOTIFIER_NODE, armedEntry);
++MAKE_INTRUSIVE_LIST(SEM_DISPATCH_PENDING_LIST, SEM_NOTIFIER_NODE, pendingEntry);
++
++typedef struct SEM_DISPATCHER
++{
++    struct SEM_DISPATCHER *pNext;
++    NvU32 gpuInstance;
++    NvHandle hClient;
++    NvHandle hEvent;
++    NvU32 notifyIndex;
++
++    /* Number of bindings using this dispatcher. GPU lock. */
++    NvU32 refCount;
++
++    NVOS10_EVENT_KERNEL_CALLBACK_EX callback;
++
++    /* Protects armedList, pendingList, activeDispatchers, node bArmed/bPending */
++    PORT_SPINLOCK *pLock;
++    SEM_ARMED_LIST armedList;
++
++    /*
++     * Armed nodes queued by running dispatch callbacks, walked outside of
++     * pLock. Nodes can't leave it, and can't be freed, while
++     * activeDispatchers is non-zero; the last dispatcher out empties it.
++     */
++    SEM_DISPATCH_PENDING_LIST pendingList;
++    volatile NvU32 activeDispatchers;
++} SEM_DISPATCHER;
++
++/* Per-GPU dispatcher lists, protected by that GPU's lock */
++static SEM_DISPATCHER *semsurfDispatchers[NV_MAX_DEVICES];
++
++static void _semsurfEventCallback(SEM_SHARED_DATA *pShared, SEM_NOTIFIER_NODE *pNode);
++
++/* Must be called with pNode->pShared->pSpinlock held */
+ static void
+-_semsurfUnregisterCallback
++_semsurfNodeArm
+ (
+-    SEM_NOTIFIER_NODE *pNotNode
++    SEM_NOTIFIER_NODE *pNode
++)
++{
++    SEM_DISPATCHER *pDisp = pNode->pDispatcher;
++
++    portSyncSpinlockAcquire(pDisp->pLock);
++    if (!pNode->bArmed)
++    {
++        pNode->bArmed = NV_TRUE;
++        listAppendExisting(&pDisp->armedList, pNode);
++    }
++    portSyncSpinlockRelease(pDisp->pLock);
++}
++
++/* Must be called with pNode->pShared->pSpinlock held, or after the node left notifierMap */
++static void
++_semsurfNodeDisarm
++(
++    SEM_NOTIFIER_NODE *pNode
++)
++{
++    SEM_DISPATCHER *pDisp = pNode->pDispatcher;
++
++    portSyncSpinlockAcquire(pDisp->pLock);
++    if (pNode->bArmed)
++    {
++        pNode->bArmed = NV_FALSE;
++        listRemove(&pDisp->armedList, pNode);
++    }
++    portSyncSpinlockRelease(pDisp->pLock);
++}
++
++/* Must be called with pShared->pSpinlock held */
++static void
++_semsurfArmAll
++(
++    SEM_SHARED_DATA *pShared
++)
++{
++    SEM_NOTIFIERIter it = mapIterAll(&pShared->notifierMap);
++
++    while (mapIterNext(&it))
++        _semsurfNodeArm(it.pValue);
++}
++
++/* Must be called with pShared->pSpinlock held */
++static void
++_semsurfDisarmAllIfIdle
++(
++    SEM_SHARED_DATA *pShared
++)
++{
++    SEM_NOTIFIERIter it;
++
++    if (mapCount(&pShared->listenerMap) != 0)
++        return;
++
++    it = mapIterAll(&pShared->notifierMap);
++    while (mapIterNext(&it))
++        _semsurfNodeDisarm(it.pValue);
++}
++
++//
++// Non-stall interrupt callback, called from the lockless ISR on Linux.
++// Same pending-list scheme as _gpuEngineEventNotificationListNotify().
++//
++static void
++_semsurfDispatchCallback
++(
++    void        *pArg,
++    void        *pData,
++    NvHandle     hEvent,
++    NvU32        data,
++    NvU32        status
++)
++{
++    SEM_DISPATCHER *pDisp = pArg;
++    SEM_ARMED_LISTIter it;
++    SEM_NOTIFIER_NODE *pIter, *pTail;
++
++    portSyncSpinlockAcquire(pDisp->pLock);
++
++    // Nothing has waiters; anything still pending belongs to another callback
++    if (listCount(&pDisp->armedList) == 0)
++    {
++        portSyncSpinlockRelease(pDisp->pLock);
++        return;
++    }
++
++    pDisp->activeDispatchers++;
++
++    it = listIterAll(&pDisp->armedList);
++    while (listIterNext(&it))
++    {
++        if (!it.pValue->bPending)
++        {
++            it.pValue->bPending = NV_TRUE;
++            listAppendExisting(&pDisp->pendingList, it.pValue);
++        }
++    }
++
++    //
++    // Another dispatcher may append to the pending list once pLock is
++    // dropped, so walk it by hand up to the tail seen here, like
++    // _gpuEngineEventNotificationListNotify() does.
++    //
++    pIter = listHead(&pDisp->pendingList);
++    pTail = listTail(&pDisp->pendingList);
++
++    portSyncSpinlockRelease(pDisp->pLock);
++
++    while (pIter != NULL)
++    {
++        _semsurfEventCallback(pIter->pShared, pIter);
++
++        if (pIter == pTail)
++            break;
++
++        pIter = listNext(&pDisp->pendingList, pIter);
++    }
++
++    portSyncSpinlockAcquire(pDisp->pLock);
++    if (--pDisp->activeDispatchers == 0)
++    {
++        SEM_NOTIFIER_NODE *pNext;
++
++        for (pIter = listHead(&pDisp->pendingList); pIter != NULL; pIter = pNext)
++        {
++            pNext = listNext(&pDisp->pendingList, pIter);
++            pIter->bPending = NV_FALSE;
++            listRemove(&pDisp->pendingList, pIter);
++        }
++    }
++    portSyncSpinlockRelease(pDisp->pLock);
++}
++
++//
++// Take pDisp->pLock once no dispatch callback is running, so that the
++// pending list is empty and no callback holds a pointer to any node.
++// Thread context only, see _gpuEngineEventNotificationListLockPreemptible().
++//
++static void
++_semsurfDispatcherLockIdle
++(
++    SEM_DISPATCHER *pDisp
++)
++{
++    do
++    {
++        portSyncSpinlockAcquire(pDisp->pLock);
++
++        if (pDisp->activeDispatchers == 0)
++            return;
++
++        portSyncSpinlockRelease(pDisp->pLock);
++
++        while (pDisp->activeDispatchers > 0)
++            osSpinLoop();
++    } while (NV_TRUE);
++}
++
++/*
++ * Take the node out of dispatch. The node must already be out of its
++ * surface's notifierMap, so nothing can arm it again. On return no dispatch
++ * callback references it.
++ */
++static void
++_semsurfNodeDetach
++(
++    SEM_NOTIFIER_NODE *pNode
++)
++{
++    SEM_DISPATCHER *pDisp = pNode->pDispatcher;
++
++    _semsurfDispatcherLockIdle(pDisp);
++    if (pNode->bArmed)
++    {
++        pNode->bArmed = NV_FALSE;
++        listRemove(&pDisp->armedList, pNode);
++    }
++    NV_ASSERT(!pNode->bPending);
++    portSyncSpinlockRelease(pDisp->pLock);
++}
++
++static void
++_semsurfDispatcherFree
++(
++    SEM_DISPATCHER *pDisp
+ )
+ {
+     RM_API *pRmApi = rmapiGetInterface(RMAPI_GPU_LOCK_INTERNAL);
+ 
+-    if (pNotNode->hClient != NV01_NULL_OBJECT)
++    //
++    // Freeing the event waits for any running engine notification pass, so
++    // the callback can't run on pDisp after this.
++    //
++    if (pDisp->hEvent != NV01_NULL_OBJECT)
++        pRmApi->Free(pRmApi, pDisp->hClient, pDisp->hEvent);
++
++    NV_ASSERT(listCount(&pDisp->armedList) == 0);
++    NV_ASSERT(listCount(&pDisp->pendingList) == 0);
++
++    if (pDisp->pLock != NULL)
++        portSyncSpinlockDestroy(pDisp->pLock);
++
++    portMemFree(pDisp);
++}
++
++static NV_STATUS
++_semsurfDispatcherGet
++(
++    OBJGPU *pGpu,
++    KernelChannel *pKernelChannel,
++    NvU32 notifyIndex,
++    SEM_DISPATCHER **ppDisp
++)
++{
++    NV0005_ALLOC_PARAMETERS nv0005AllocParams;
++    RM_API *pRmApi = rmapiGetInterface(RMAPI_GPU_LOCK_INTERNAL);
++    const NvU32 gpuInst = gpuGetInstance(pGpu);
++    SEM_DISPATCHER *pDisp;
++    NvHandle hClient = NV01_NULL_OBJECT;
++    NvHandle hSubdevice = NV01_NULL_OBJECT;
++    NV_STATUS status;
++
++    NV_ASSERT_OR_RETURN(gpuInst < NV_ARRAY_ELEMENTS(semsurfDispatchers),
++                        NV_ERR_INVALID_STATE);
++    NV_ASSERT(rmDeviceGpuLockIsOwner(gpuInst));
++
++    NV_ASSERT_OK_OR_RETURN(memmgrGetInternalClientHandles(pGpu,
++                                                          GPU_GET_MEMORY_MANAGER(pGpu),
++                                                          GPU_RES_GET_DEVICE(pKernelChannel),
++                                                          &hClient,
++                                                          NULL,
++                                                          &hSubdevice));
++
++    for (pDisp = semsurfDispatchers[gpuInst]; pDisp != NULL; pDisp = pDisp->pNext)
+     {
+-        pRmApi->Free(pRmApi,
+-                     pNotNode->hClient,
+-                     pNotNode->hEvent);
++        if ((pDisp->hClient == hClient) && (pDisp->notifyIndex == notifyIndex))
++        {
++            NV_ASSERT_OR_RETURN(pDisp->refCount < NV_U32_MAX, NV_ERR_INVALID_STATE);
++            pDisp->refCount++;
++            *ppDisp = pDisp;
++            return NV_OK;
++        }
+     }
++
++    pDisp = portMemAllocNonPaged(sizeof(*pDisp));
++    NV_ASSERT_OR_RETURN(pDisp != NULL, NV_ERR_NO_MEMORY);
++    portMemSet(pDisp, 0, sizeof(*pDisp));
++
++    pDisp->gpuInstance = gpuInst;
++    pDisp->hClient = hClient;
++    pDisp->notifyIndex = notifyIndex;
++    pDisp->refCount = 1;
++    listInitIntrusive(&pDisp->armedList);
++    listInitIntrusive(&pDisp->pendingList);
++
++    pDisp->pLock = portSyncSpinlockCreate(portMemAllocatorGetGlobalNonPaged());
++    if (pDisp->pLock == NULL)
++    {
++        status = NV_ERR_NO_MEMORY;
++        goto failed;
++    }
++
++    pDisp->callback.func = _semsurfDispatchCallback;
++    pDisp->callback.arg = pDisp;
++
++    portMemSet(&nv0005AllocParams, 0, sizeof(nv0005AllocParams));
++    nv0005AllocParams.hParentClient = hClient;
++    nv0005AllocParams.hClass        = NV01_EVENT_KERNEL_CALLBACK_EX;
++    nv0005AllocParams.data          = NV_PTR_TO_NvP64(&pDisp->callback);
++    nv0005AllocParams.notifyIndex = notifyIndex |
++        NV01_EVENT_NONSTALL_INTR |
++        NV01_EVENT_WITHOUT_EVENT_DATA |
++        NV01_EVENT_SUBDEVICE_SPECIFIC |
++        DRF_NUM(0005, _NOTIFY_INDEX, _SUBDEVICE,
++                gpumgrGetSubDeviceInstanceFromGpu(pGpu));
++
++    status = pRmApi->Alloc(pRmApi,
++                           hClient,
++                           hSubdevice,
++                           &pDisp->hEvent,
++                           NV01_EVENT_KERNEL_CALLBACK_EX,
++                           &nv0005AllocParams,
++                           sizeof(nv0005AllocParams));
++    if (status != NV_OK)
++    {
++        NV_ASSERT_OK_FAILED("semaphore surface event alloc", status);
++        pDisp->hEvent = NV01_NULL_OBJECT;
++        goto failed;
++    }
++
++    pDisp->pNext = semsurfDispatchers[gpuInst];
++    semsurfDispatchers[gpuInst] = pDisp;
++
++    *ppDisp = pDisp;
++    return NV_OK;
++
++failed:
++    _semsurfDispatcherFree(pDisp);
++    return status;
++}
++
++static void
++_semsurfDispatcherPut
++(
++    SEM_DISPATCHER *pDisp
++)
++{
++    SEM_DISPATCHER **ppIter;
++
++    NV_ASSERT(rmDeviceGpuLockIsOwner(pDisp->gpuInstance));
++    NV_ASSERT_OR_RETURN_VOID(pDisp->refCount > 0);
++
++    if (--pDisp->refCount != 0)
++        return;
++
++    for (ppIter = &semsurfDispatchers[pDisp->gpuInstance];
++         *ppIter != NULL;
++         ppIter = &(*ppIter)->pNext)
++    {
++        if (*ppIter == pDisp)
++        {
++            *ppIter = pDisp->pNext;
++            break;
++        }
++    }
++
++    _semsurfDispatcherFree(pDisp);
++}
++
++/*
++ * Drop a binding that is no longer in its surface's notifierMap.
++ * GPU lock of the binding's GPU held.
++ */
++static void
++_semsurfNodeDestroy
++(
++    SEM_NOTIFIER_NODE *pNode
++)
++{
++    _semsurfNodeDetach(pNode);
++    _semsurfDispatcherPut(pNode->pDispatcher);
++    portMemFree(pNode);
+ }
+ 
+ static NvU64
+@@ -282,17 +675,17 @@ _semsurfSetMonitoredValue
+     *pMonitoredFence = value;
+ }
+ 
++/*
++ * Process the listeners of an armed surface binding, from the dispatch
++ * callback. Disarms the binding if the surface has no listeners left.
++ */
+ static void
+ _semsurfEventCallback
+ (
+-    void        *pArg,
+-    void        *pData,
+-    NvHandle     hEvent,
+-    NvU32        data,
+-    NvU32        status
++    SEM_SHARED_DATA   *pShared,
++    SEM_NOTIFIER_NODE *pNode
+ )
+ {
+-    SEM_SHARED_DATA *pShared = pArg;
+     SEM_INDEX_LISTENERSIter ilIter;
+     SEM_VALUE_LISTENERSIter vlIter;
+     SEM_PENDING_NOTIFICATIONS notifications;
+@@ -303,8 +696,6 @@ _semsurfEventCallback
+     NvBool valuesChanged = NV_TRUE;
+ 
+     NV_PRINTF(LEVEL_INFO, "SemMem(0x%08x, 0x%08x): Got a callback\n", pShared->hClient, pShared->hSemaphoreMem);
+-    NV_PRINTF(LEVEL_INFO, "  hEvent: 0x%08x surf event: 0x%08x, data 0x%08x, status 0x%08x\n",
+-              hEvent, hEvent, data, status);
+ 
+     while (valuesChanged)
+     {
+@@ -367,6 +758,14 @@ _semsurfEventCallback
+             _semsurfSetMonitoredValue(pShared, index, minWaitValue);
+         }
+ 
++        //
++        // Must be decided under the spinlock: a waiter registered after this
++        // finds the node disarmed and arms it again before lowering the
++        // monitored fence.
++        //
++        if (mapCount(&pShared->listenerMap) == 0)
++            _semsurfNodeDisarm(pNode);
++
+         portSyncSpinlockRelease(pShared->pSpinlock);
+         NV_PRINTF(LEVEL_INFO, "SemMem(0x%08x, 0x%08x): Exited spinlock\n",
+                   pShared->hClient,
+@@ -456,52 +855,6 @@ _semsurfDupMemory
+     return NV_OK;
+ }
+ 
+-static NV_STATUS
+-_semsurfRegisterCallback
+-(
+-    SemaphoreSurface *pSemSurf,
+-    OBJGPU *pGpu,
+-    KernelChannel *pKernelChannel,
+-    SEM_NOTIFIER_NODE *pNotNode,
+-    NvU32 notifyIndex
+-)
+-{
+-    SEM_SHARED_DATA *pShared = pSemSurf->pShared;
+-    NV0005_ALLOC_PARAMETERS nv0005AllocParams;
+-    RM_API *pRmApi = rmapiGetInterface(RMAPI_GPU_LOCK_INTERNAL);
+-    NvHandle hSubdevice = 0;
+-
+-    NV_ASSERT_OK_OR_RETURN(memmgrGetInternalClientHandles(pGpu,
+-                                                          GPU_GET_MEMORY_MANAGER(pGpu),
+-                                                          GPU_RES_GET_DEVICE(pKernelChannel),
+-                                                          &pNotNode->hClient,
+-                                                          NULL,
+-                                                          &hSubdevice));
+-
+-    portMemSet(&nv0005AllocParams, 0, sizeof(nv0005AllocParams));
+-    nv0005AllocParams.hParentClient = pNotNode->hClient;
+-    nv0005AllocParams.hClass        = NV01_EVENT_KERNEL_CALLBACK_EX;
+-    nv0005AllocParams.data          = NV_PTR_TO_NvP64(&pShared->callback);
+-    nv0005AllocParams.notifyIndex = notifyIndex |
+-        NV01_EVENT_NONSTALL_INTR |
+-        NV01_EVENT_WITHOUT_EVENT_DATA |
+-        NV01_EVENT_SUBDEVICE_SPECIFIC |
+-        DRF_NUM(0005, _NOTIFY_INDEX, _SUBDEVICE,
+-                gpumgrGetSubDeviceInstanceFromGpu(pGpu));
+-
+-    NV_ASSERT_OK_OR_RETURN(pRmApi->Alloc(pRmApi,
+-                                         pNotNode->hClient,
+-                                         hSubdevice,
+-                                         &pNotNode->hEvent,
+-                                         NV01_EVENT_KERNEL_CALLBACK_EX,
+-                                         &nv0005AllocParams,
+-                                         sizeof(nv0005AllocParams)));
+-
+-    pNotNode->nUsers = 1;
+-
+-    return NV_OK;
+-}
+-
+ NV_STATUS
+ _semsurfRemoveNotifyBinding
+ (
+@@ -522,9 +875,11 @@ _semsurfRemoveNotifyBinding
+         return NV_OK;
+     }
+ 
+-    _semsurfUnregisterCallback(pNotNode);
++    portSyncSpinlockAcquire(pSemSurf->pShared->pSpinlock);
+     mapRemove(&pSemSurf->pShared->notifierMap, pNotNode);
+-    portMemFree(pNotNode);
++    portSyncSpinlockRelease(pSemSurf->pShared->pSpinlock);
++
++    _semsurfNodeDestroy(pNotNode);
+ 
+     return NV_OK;
+ }
+@@ -618,9 +973,13 @@ _semsurfDestroyShared
+          mapIterNext(&notIter);
+          notIter = mapIterAll(&pShared->notifierMap))
+     {
+-        _semsurfUnregisterCallback(notIter.pValue);
+-        mapRemove(&pShared->notifierMap, notIter.pValue);
+-        portMemFree(notIter.pValue);
++        SEM_NOTIFIER_NODE *pNotNode = notIter.pValue;
++
++        portSyncSpinlockAcquire(pShared->pSpinlock);
++        mapRemove(&pShared->notifierMap, pNotNode);
++        portSyncSpinlockRelease(pShared->pSpinlock);
++
++        _semsurfNodeDestroy(pNotNode);
+     }
+ 
+     mapDestroy(&pShared->notifierMap);
+@@ -844,9 +1203,6 @@ semsurfConstruct_IMPL
+                          goto ctorFailed);
+     }
+ 
+-    pShared->callback.func = _semsurfEventCallback;
+-    pShared->callback.arg = pShared;
+-
+     for (i = 0; _semsurfValidateIndex(pShared, i); i++)
+     {
+         _semsurfSetMonitoredValue(pShared, i, NV_U64_MAX);
+@@ -969,6 +1325,8 @@ semsurfDestruct_IMPL
+         }
+     }
+ 
++    _semsurfDisarmAllIfIdle(pShared);
++
+     portSyncSpinlockRelease(pShared->pSpinlock);
+     NV_PRINTF(LEVEL_INFO, "SemMem(0x%08x, 0x%08x): Exited spinlock\n",
+               hSharedClient, hSharedMem);
+@@ -1156,33 +1514,45 @@ semsurfCtrlCmdBindChannel_IMPL
+         }
+         portMemSet(pNotNode, 0, sizeof(*pNotNode));
+ 
+-        rmStatus = _semsurfRegisterCallback(pSemSurf,
+-                                            pGpu,
+-                                            pKernelChannel,
+-                                            pNotNode,
+-                                            pParams->notifyIndices[i]);
++        rmStatus = _semsurfDispatcherGet(pGpu,
++                                         pKernelChannel,
++                                         pParams->notifyIndices[i],
++                                         &pNotNode->pDispatcher);
+         if (rmStatus != NV_OK)
+         {
+             portMemFree(pNotNode);
+             goto undoBound;
+         }
+ 
++        pNotNode->pShared = pSemSurf->pShared;
++        pNotNode->nUsers = 1;
++
++        portSyncSpinlockAcquire(pSemSurf->pShared->pSpinlock);
++
+         if (!mapInsertExisting(&pSemSurf->pShared->notifierMap,
+                                mapKey,
+                                pNotNode))
+         {
++            portSyncSpinlockRelease(pSemSurf->pShared->pSpinlock);
++
+             NV_PRINTF(LEVEL_WARNING,
+                       "SemSurf(0x%08x, 0x%08x): "
+                       "Duplicate entry found for new event notifier map node\n",
+                       RES_GET_CLIENT_HANDLE(pSemSurf),
+                       RES_GET_HANDLE(pSemSurf));
+ 
+-            _semsurfUnregisterCallback(pNotNode);
++            _semsurfDispatcherPut(pNotNode->pDispatcher);
+             portMemFree(pNotNode);
+             rmStatus = NV_ERR_INVALID_STATE;
+             goto undoBound;
+         }
+ 
++        // Keep the invariant: a surface with listeners has all bindings armed
++        if (mapCount(&pSemSurf->pShared->listenerMap) != 0)
++            _semsurfNodeArm(pNotNode);
++
++        portSyncSpinlockRelease(pSemSurf->pShared->pSpinlock);
++
+         NV_PRINTF(LEVEL_INFO,
+                   "SemSurf(0x%08x, 0x%08x): "
+                   "Bound to new event for GPU instance 0x%08x notify index 0x%08x\n",
+@@ -1338,6 +1708,7 @@ _semsurfSetValueAndNotify
+             }
+ 
+             _semsurfSetMonitoredValue(pSemSurf->pShared, index, minWaitValue);
++            _semsurfDisarmAllIfIdle(pSemSurf->pShared);
+         }
+ 
+         portSyncSpinlockRelease(pSemSurf->pShared->pSpinlock);
+@@ -1398,6 +1769,15 @@ _semsurfAddWaiter
+               pSemSurf->pShared->hSemaphoreMem);
+     portSyncSpinlockAcquire(pSemSurf->pShared->pSpinlock);
+ 
++    //
++    // Arm the surface's bindings before the monitored fence is lowered below,
++    // so that the dispatch callback for an interrupt caused by it visits this
++    // surface. If the surface already has listeners, they're armed already.
++    // Undone at failureUnlock if no listener is left.
++    //
++    if (mapCount(&pSemSurf->pShared->listenerMap) == 0)
++        _semsurfArmAll(pSemSurf->pShared);
++
+     pIndexListeners = mapFind(&pSemSurf->pShared->listenerMap, index);
+ 
+     if (pIndexListeners && listCount(&pIndexListeners->listeners) > 0)
+@@ -1666,6 +2046,8 @@ failureUnlock:
+         _semsurfSetMonitoredValue(pSemSurf->pShared, index, prevMinWaitValue);
+     }
+ 
++    _semsurfDisarmAllIfIdle(pSemSurf->pShared);
++
+     portSyncSpinlockRelease(pSemSurf->pShared->pSpinlock);
+     NV_PRINTF(LEVEL_INFO, "SemMem(0x%08x, 0x%08x): Exited spinlock\n",
+               pSemSurf->pShared->hClient, pSemSurf->pShared->hSemaphoreMem);
+@@ -1834,6 +2216,7 @@ _semsurfDelWaiter
+             mapRemove(&pSemSurf->pShared->listenerMap, pIndexListeners);
+             portMemFree(pIndexListeners);
+             _semsurfSetMonitoredValue(pSemSurf->pShared, index, NV_U64_MAX);
++            _semsurfDisarmAllIfIdle(pSemSurf->pShared);
+         }
+         else
+         {
+diff --git a/src/nvidia/src/kernel/rmapi/event_notification.c b/src/nvidia/src/kernel/rmapi/event_notification.c
+index 1ce3160d..f535d35f 100644
+--- a/src/nvidia/src/kernel/rmapi/event_notification.c
++++ b/src/nvidia/src/kernel/rmapi/event_notification.c
+@@ -61,6 +61,9 @@ typedef struct
+     // this event, decremented for each notification sent (not under spinlock).
+     //
+     PORT_ATOMIC NvS32 pendingNotifyCount;
++
++    // Broadcast subscription of a node on broadcastList, else NULL
++    void *pBroadcastSub;
+ } ENGINE_EVENT_NOTIFICATION;
+ 
+ //
+@@ -80,6 +83,17 @@ struct GpuEngineEventNotificationList
+     // List insertion and removal happens under pSpinlock
+     EngineEventNotificationList eventNotificationList;
+ 
++    //
++    // Dataless OS events don't get a post each from the ISR, which made its
++    // cost linear in their number (one per Vulkan timeline semaphore): one
++    // signal of pBroadcast covers all of them, see
++    // nv_event_broadcast_subscribe(). They stay on broadcastList (under
++    // pSpinlock) for notifications targeted at one event. pBroadcast is NULL
++    // if it couldn't be allocated.
++    //
++    void *pBroadcast;
++    EngineEventNotificationList broadcastList;
++
+     // Filled while pSpinlock is held, drained outside of the lock in ISR
+     PendingEventNotifyList pendingEventNotifyList;
+ 
+@@ -140,8 +154,11 @@ NV_STATUS gpuEngineEventNotificationListCreate
+     });
+ 
+     listInitIntrusive(&pEventNotificationList->eventNotificationList);
++    listInitIntrusive(&pEventNotificationList->broadcastList);
+     listInitIntrusive(&pEventNotificationList->pendingEventNotifyList);
+ 
++    pEventNotificationList->pBroadcast = osEventBroadcastCreate();
++
+     pEventNotificationList->activeNotifyThreads = 0;
+ 
+     *ppEventNotificationList = pEventNotificationList;
+@@ -169,6 +186,12 @@ void gpuEngineEventNotificationListDestroy
+     NV_ASSERT(listCount(&pEventNotificationList->eventNotificationList) == 0);
+     listDestroy(&pEventNotificationList->eventNotificationList);
+ 
++    NV_ASSERT(listCount(&pEventNotificationList->broadcastList) == 0);
++    listDestroy(&pEventNotificationList->broadcastList);
++
++    if (pEventNotificationList->pBroadcast != NULL)
++        osEventBroadcastDestroy(pEventNotificationList->pBroadcast);
++
+     if (pEventNotificationList->pSpinlock != NULL)
+         portSyncSpinlockDestroy(pEventNotificationList->pSpinlock);
+ 
+@@ -236,10 +259,26 @@ static NV_STATUS _gpuEngineEventNotificationInsert
+     pEngineEventNotification->pEventNotify = pEventNotify;
+     pEngineEventNotification->pMemory = pMemory;
+ 
++    //
++    // A dataless OS event only marks its file readable. Per-vGPU semaphore
++    // events are checked one by one in the ISR and keep individual posts.
++    //
++    if ((pEventNotificationList->pBroadcast != NULL) &&
++        (pMemory == NULL) &&
++        (pEventNotify->NotifyType == NV01_EVENT_OS_EVENT) &&
++        !pEventNotify->bEventDataRequired)
++    {
++        pEngineEventNotification->pBroadcastSub =
++            osEventBroadcastSubscribe(pEventNotificationList->pBroadcast,
++                                      pEventNotify->Data);
++    }
++
+     // Take the lock to add the node to the list
+     _gpuEngineEventNotificationListLockPreemptible(pEventNotificationList);
+     {
+-        listPrependExisting(&pEventNotificationList->eventNotificationList,
++        listPrependExisting((pEngineEventNotification->pBroadcastSub != NULL) ?
++                                &pEventNotificationList->broadcastList :
++                                &pEventNotificationList->eventNotificationList,
+                             pEngineEventNotification);
+     }
+     _gpuEngineEventNotificationListUnlockPreemptible(pEventNotificationList);
+@@ -254,18 +293,22 @@ static void _gpuEngineEventNotificationRemove
+ )
+ {
+     ENGINE_EVENT_NOTIFICATION *pEngineEventNotification = NULL;
++    EngineEventNotificationList *lists[] = {
++        &pEventNotificationList->eventNotificationList,
++        &pEventNotificationList->broadcastList,
++    };
++    NvU32 i;
+ 
+     _gpuEngineEventNotificationListLockPreemptible(pEventNotificationList);
++    for (i = 0; (i < NV_ARRAY_ELEMENTS(lists)) && (pEngineEventNotification == NULL); i++)
+     {
+-        EngineEventNotificationListIter it =
+-            listIterAll(&pEventNotificationList->eventNotificationList);
++        EngineEventNotificationListIter it = listIterAll(lists[i]);
+         while (listIterNext(&it))
+         {
+             if (it.pValue->pEventNotify == pEventNotify)
+             {
+                 pEngineEventNotification = it.pValue;
+-                listRemove(&pEventNotificationList->eventNotificationList,
+-                           pEngineEventNotification);
++                listRemove(lists[i], pEngineEventNotification);
+                 break;
+             }
+         }
+@@ -273,6 +316,11 @@ static void _gpuEngineEventNotificationRemove
+     _gpuEngineEventNotificationListUnlockPreemptible(pEventNotificationList);
+ 
+     NV_ASSERT(pEngineEventNotification != NULL);
++    if ((pEngineEventNotification != NULL) &&
++        (pEngineEventNotification->pBroadcastSub != NULL))
++    {
++        osEventBroadcastUnsubscribe(pEngineEventNotification->pBroadcastSub);
++    }
+     portMemFree(pEngineEventNotification);
+ }
+ 
+@@ -288,6 +336,10 @@ static NV_STATUS _gpuEngineEventNotificationListNotify
+         &pEventNotificationList->pendingEventNotifyList;
+     ENGINE_EVENT_NOTIFICATION *pIter, *pTail;
+ 
++    // One signal covers all broadcast events, see broadcastList
++    if ((hEvent == 0) && (pEventNotificationList->pBroadcast != NULL))
++        osEventBroadcastSignal(pEventNotificationList->pBroadcast);
++
+     //
+     // Acquire engine list spinlock before traversing the list. Note that this
+     // is called without holding locks from ISR for Linux. This spinlock is used
+@@ -367,6 +419,26 @@ static NV_STATUS _gpuEngineEventNotificationListNotify
+             }
+         }
+ 
++        // A notification targeted at a broadcast event posts it individually
++        if (hEvent != 0)
++        {
++            EngineEventNotificationListIter bit =
++                listIterAll(&pEventNotificationList->broadcastList);
++            while (listIterNext(&bit))
++            {
++                ENGINE_EVENT_NOTIFICATION *pEngineEventNotification = bit.pValue;
++                if (pEngineEventNotification->pEventNotify->hEvent != hEvent)
++                    continue;
++
++                portAtomicIncrementS32(&pEngineEventNotification->pendingNotifyCount);
++                if (!pEngineEventNotification->bInPendingNotifyList)
++                {
++                    pEngineEventNotification->bInPendingNotifyList = NV_TRUE;
++                    listAppendExisting(pPending, pEngineEventNotification);
++                }
++            }
++        }
++
+         //
+         // We can't use the list iterator, because listIterNext() will assert
+         // if a node is appended to the list after the iterator has been
