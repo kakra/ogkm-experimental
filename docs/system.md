@@ -12,7 +12,7 @@ evidence README says otherwise. State as of 2026-11-24.
 | Distribution | Gentoo Linux |
 | Kernel | 7.3.6-gentoo with the patch series from [kakra/linux-patches](https://github.com/kakra/linux-patches) (since 2026-11-24, 7.3.5-gentoo-r1 since 2026-11-23, 7.3.5 since 2026-11-19, 7.3.4 since 2026-11-12, 7.3.3 since 2026-11-07, 6.18.60 kept as fallback; 6.18.x before), `CONFIG_PREEMPT_LAZY=y`, `CONFIG_HZ=300`, THP `madvise`, `vm.compaction_proactiveness=60` (default 20) |
 | Kernel command line | `mitigations=off nvidia-drm.modeset=1 nvidia-drm.fbdev=1 intel_iommu=on iommu=pt` |
-| Driver | `x11-drivers/nvidia-drivers-620.73.04` (since 2026-11-19, 620.70.06 since 2026-11-05, 615.78.08 before), open kernel modules, built with the series from this repository (`ogkm/620.73.04` at `b36df213` since 2026-11-24, `28ec9f93` on 2026-11-23, `53d87f14` from 2026-11-19 to 2026-11-23) |
+| Driver | `x11-drivers/nvidia-drivers-620.73.04` (since 2026-11-19, 620.70.06 since 2026-11-05, 615.78.08 before), open kernel modules, built with the series from this repository (`ogkm/620.73.04` at `c2fd30ec` since 2026-11-26, `b36df213` from 2026-11-24 to 2026-11-25, `28ec9f93` on 2026-11-23, `53d87f14` from 2026-11-19 to 2026-11-23) |
 | Desktop | KDE Plasma 6.8.2 on Wayland (KWin) |
 | Use | Gaming via Steam/Proton (Vulkan through DXVK/VKD3D-Proton), web browsers, desktop |
 
