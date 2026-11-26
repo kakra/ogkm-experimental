@@ -5,7 +5,39 @@ numbers refer to `patches/<release>/README.md`.
 
 ## 620.73.04
 
-Fork branch `ogkm/620.73.04`, 172 patches on the upstream tag `620.73.04`.
+Fork branch `ogkm/620.73.04`, 174 patches on the upstream tag `620.73.04`.
+
+### 2026-11-26: MSA timing ignore restored after link training, ISR event broadcast (174)
+
+Head `c2fd30ec`. Patches 1 to 172 are unchanged; both new ones come from
+[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches).
+
+- 173: `MSA_TIMING_PAR_IGNORE_EN` is restored after every successful SST
+  link training (upstream PR [#1595][pr-1595], JeremyMoeglich). Link
+  training rewrites DPCD `DOWNSPREAD_CTRL` and clears the bit; a retrain
+  outside a modeset, such as the one after a sink wakes from a low power
+  state or after a link loss, left a DisplayPort sink in fixed-timing mode
+  while the head scanned out with VRR. The request is forgotten when the
+  link is powered down or the SST device is lost, so a later sink on the
+  same connector doesn't get the bit before Adaptive-Sync is enabled for
+  it.
+- 174: the non-stall ISR no longer notifies every event on the engine's
+  list. Dataless OS events, one per Vulkan timeline semaphore, share one
+  broadcast per engine list that `nvidia_poll()` waits on, and semaphore
+  surfaces share one dispatcher event that only visits bindings with
+  listeners. Hard-IRQ time per interrupt grew with the number of live
+  events before. It is the top patch, so it can be dropped on its own.
+
+Neither patch has a `fix_hits` counter (172). 174 changes how events are
+delivered and has no path that the unpatched driver got wrong. A counter
+for 173 would have to tell a retrain outside a modeset from the normal
+one, and it would run in `nvidia-modeset`, which cannot call
+`os_fix_hit_event()` of `nvidia` (not exported).
+
+Built against Linux 7.3.6 and booted on the RTX 3080 Ti of
+[the test system](docs/system.md): no Xid, assert or flip timeout in the
+kernel log after boot, all `fix_hits` counters 0, hwmon values plausible.
+Not tested under load yet.
 
 ### 2026-11-24: Tom Englund's fixes, hwmon, VRR ELV release, fix hit counters (172)
 
@@ -701,3 +733,4 @@ no longer logged as errors.
 [pr-1557]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1557
 [pr-1574]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1574
 [pr-1578]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1578
+[pr-1595]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1595
