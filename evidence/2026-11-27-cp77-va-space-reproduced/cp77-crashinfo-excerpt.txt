@@ -1,0 +1,10 @@
+!!!CRASHED!!!
+Error Reason: Unhandled exception
+"Engine/CommitFailedErrorCode@1#TID=0":"0"
+"Gpu/Device/Name@176#TID=0":"NVIDIA GeForce RTX 3080 Ti"
+"Gpu/Device/Vendor@177#TID=0":"Nvidia"
+"Gpu/Device/DriverVersion@178#TID=0":"Nvidia v 62073 [r61683_experimental-11.0-20261112+...#<truncated>#"
+"Gpu/Device/TotalMemoryMB@175#TID=0":"12256"
+"Gpu/Device/UsedMemoryMB@69284881#TID=0":"8875"
+"Engine/VersionWatermark@153#TID=0":"3.0.5813403  P4CL: 13555055  Stream: //R6.Root/R6.Release  Oct 18 2026 23:32:46  (FINAL) Total memory: 14894039040 bytes [EP1]"
+"Engine/InitParams/ShowVersionWatermark@149#TID=0":"true"

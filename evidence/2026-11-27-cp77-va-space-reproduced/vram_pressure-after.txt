@@ -1,0 +1,10 @@
+# event count bytes last_ns now_ns=91781372551458
+vidmem_alloc_fail 15594 225952846848 91660123832110
+sysmem_page_retry 2 28246016 90391790738997
+dma_map_fail 103 1535639552 91501290616432
+dma_unmap_fail 16847 0 91658820358697
+gem_no_compression 0 0 0
+gem_sysmem_fallback 0 0 0
+gem_alloc_fail 3359 11226906624 91233962792566
+gem_backoff 3359 11226906624 91233962964599
+dma_unmap_unregistered 0 0 0
