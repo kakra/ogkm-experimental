@@ -20,6 +20,17 @@ The main patch source,
 is a community branch maintained by Tom Englund. The patches collected here
 are not meant to be merged upstream as they are.
 
+## gpuwatch
+
+![gpuwatch overview, dark colour scheme](tools/gpuwatch/docs/gpuwatch-overview-dark.png)
+
+[gpuwatch](tools/gpuwatch/README.md) is a live monitor that comes with the
+series: it charts the sensors the patched driver exposes through hwmon, the
+diagnostic counters `vram_pressure` and `fix_hits`, and NVML data such as
+clock event reasons and PCIe traffic. See
+[tools/gpuwatch/README.md](tools/gpuwatch/README.md) for features, building
+and usage.
+
 ## Disclaimer
 
 These patches change a kernel driver. Only use them if you know what you are
