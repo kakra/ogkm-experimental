@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: MIT
 #include "statestrip.h"
 
-#include <QHelpEvent>
-#include <QToolTip>
-
 #include <QPainter>
+#include <QStringList>
 
 #include <algorithm>
-#include <QStringList>
 
 #include "chartwidget.h"
 #include "seriesstore.h"
@@ -148,21 +145,6 @@ void StateStrip::setStack(size_t row, std::vector<Part> parts)
 {
     m_stacks[row] = std::move(parts);
     update();
-}
-
-bool StateStrip::event(QEvent *event)
-{
-    if (m_ownToolTips && event->type() == QEvent::ToolTip) {
-        auto *help = static_cast<QHelpEvent *>(event);
-        const double age = m_chart->timeAxis().ageOf(help->pos().x() / std::max(1.0, double(width())));
-        const QString text = describe(age);
-        if (text.isEmpty())
-            QToolTip::hideText();
-        else
-            QToolTip::showText(help->globalPos(), text, this);
-        return true;
-    }
-    return QWidget::event(event);
 }
 
 void StateStrip::paintStack(QPainter &p, const Theme &theme, size_t row, int y)

@@ -28,7 +28,8 @@ moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/mainwindow.h', '
 resources = qt6.compile_resources(sources : files('data/gpuwatch.qrc'))
 
 executable('gpuwatch',
-  files('src/accentstyle.cpp', 'src/chartwidget.cpp', 'src/detailview.cpp', 'src/keepabove.cpp',
+  files('src/accentstyle.cpp', 'src/chartwidget.cpp', 'src/crosshair.cpp', 'src/detailview.cpp',
+        'src/keepabove.cpp',
         'src/headerbadges.cpp', 'src/kpitiles.cpp', 'src/main.cpp',
         'src/mainwindow.cpp',
         'src/nvmlworker.cpp', 'src/screenshot.cpp', 'src/sensorcard.cpp', 'src/sidebar.cpp',

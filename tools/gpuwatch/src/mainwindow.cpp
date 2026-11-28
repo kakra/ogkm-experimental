@@ -40,6 +40,7 @@
 #include <tuple>
 
 #include "chartwidget.h"
+#include "crosshair.h"
 #include "detailview.h"
 #include "frameclients.h"
 #include "kpitiles.h"
@@ -2102,7 +2103,6 @@ void MainWindow::buildBottleneckPage()
                                  {tr("VSync / cap"), m_verdictViews[0], Category::Clock},
                                  {tr("Unclear"), m_verdictViews[4], Category::Bus}});
 
-    m_verdictStrip->setOwnToolTips(true);
     m_verdictStrip->setToolTip(tr("The bottleneck over time: blue VSync / cap, green GPU, orange "
                                   "CPU, red CPU contention, purple I/O or memory stalls, beige "
                                   "unclear"));
@@ -2135,6 +2135,34 @@ void MainWindow::buildBottleneckPage()
     // The cards share the height 2:1, the table keeps its own.
     col->addWidget(m_gpuShareCard, 2);
     col->addWidget(m_waitCard, 1);
+
+    // The crosshair over both charts and the verdict bar, as on the detail
+    // pages, with the values at that time.
+    auto *crosshair = new Crosshair(
+        m_gpuShareCard->chart(),
+        [this](double age) {
+            const int64_t now = m_gpuShareCard->chart()->now();
+            const int seconds = int(std::round(age));
+            QStringList lines;
+            lines << (seconds < 60 ? tr("-%1 s").arg(seconds)
+                                   : tr("-%1:%2 min").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0')));
+            auto value = [&](const QString &name, const SeriesStore *store) {
+                const Bucket *b = store->bucketAt(now, int64_t(age * 1e9));
+                return (!b || b->empty()) ? tr("%1: –").arg(name)
+                                          : tr("%1: %2 %").arg(name, number(b->avg(), 1));
+            };
+            lines << value(tr("GPU share"), m_gpuShareView) << value(tr("Busiest thread"), m_busiestView)
+                  << value(tr("Present wait"), m_waitShareView) << value(tr("Run delay"), m_delayView)
+                  << value(tr("I/O / memory stalls"), m_stallView);
+            const QString verdicts = m_verdictStrip->describe(age);
+            if (!verdicts.isEmpty())
+                lines << verdicts;
+            return lines.join(QLatin1Char('\n'));
+        },
+        m_bottleneckPage);
+    crosshair->addChart(m_gpuShareCard->chart());
+    crosshair->addChart(m_waitCard->chart());
+    crosshair->addStrip(m_verdictStrip);
 
     // The busiest threads right now.
     auto *table = new NoteCard(QString(), QString(), content);
