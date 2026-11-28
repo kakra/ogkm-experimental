@@ -25,7 +25,7 @@ moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/sensorcard.h'),
 # The widgets of the window, built on their own until the window uses them.
 widgets_lib = static_library('gpuwatch-widgets',
   files('src/chartwidget.cpp', 'src/detailview.cpp', 'src/sensorcard.cpp', 'src/sidebar.cpp',
-        'src/statestrip.cpp', 'src/theme.cpp'),
+        'src/statestrip.cpp', 'src/statusleds.cpp', 'src/theme.cpp'),
   moc,
   dependencies : [qt6_dep, core_dep])
 
