@@ -320,10 +320,38 @@ number of pixels, so 4K costs more than a smaller window. In a window of
 the drawing time. Reading the sensors is negligible (below 0.1 % of a
 core at 4 Hz).
 
+## Tested configurations
+
+gpuwatch has been tested on one system so far:
+
+- GPU: GeForce RTX 3080 Ti, driver 620.73.04 with the ogkm series.
+- Desktop: KDE Plasma with kwin_wayland. The own title bar, resizing
+  through the edge grips and the keep-above button (through a KWin script)
+  were tested there; X11 sessions and other Wayland compositors were not.
+- Built and run on a Gentoo host (Qt 6.11, GCC 16) and in a Debian 13
+  distrobox (Qt 6.8, GCC 14).
+- Frame data: 64-bit Vulkan applications, natively (`vkcube`) and through
+  Proton with DXVK, also inside the Steam Linux Runtime (sniper).
+
+### Other GPUs
+
+Support for AMD and Intel GPUs is planned. What applies today, from the
+code:
+
+| Part | NVIDIA only? |
+|---|---|
+| Vulkan layer, Frames and Bottleneck pages, GPU time | No: plain Vulkan, timestamp queries as every driver offers them. Untested on other drivers. |
+| CPU time of an application's threads | No: `/proc/<pid>/task/*/schedstat` and `stat`. |
+| hwmon sensor cards | The device is found by the name `nvidia` only. `--hwmon DIR` can point at another device, but the cards look for the labels the nvidia device of the ogkm series uses (`gpu`, `mem` for clocks and temperatures), and for `gpu_busy_percent` and `mem_info_vram_*` in the hwmon directory, where amdgpu has them in the PCI device directory instead. So with amdgpu at most the power card would show; not supported yet. |
+| Clock event reasons, P-state, PCIe throughput, fans | Yes: NVML. |
+| GPU name, driver version | Yes: `/proc/driver/nvidia`. |
+| Driver events (`vram_pressure`, `fix_hits`) | Yes: counters of the ogkm series. |
+| PCIe link badge | No: the PCI device's `current_link_speed` and `current_link_width`, but found through the hwmon device. |
+
 ## Limitations
 
-- NVIDIA only, and the sensor cards need the hwmon device of the ogkm
-  series.
+- The sensor cards need the hwmon device of the ogkm series; see
+  [Other GPUs](#other-gpus).
 - No recording or export of the data yet; only screenshots.
 - Frame data only from Vulkan applications (which covers DXVK and
   vkd3d-proton), and only 64-bit ones.
