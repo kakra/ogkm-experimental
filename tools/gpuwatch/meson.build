@@ -23,15 +23,22 @@ moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/mainwindow.h', '
                                       'src/sensorcard.h'),
                       dependencies : qt6_dep)
 
+resources = qt6.compile_resources(sources : files('data/gpuwatch.qrc'))
+
 executable('gpuwatch',
   files('src/accentstyle.cpp', 'src/chartwidget.cpp', 'src/detailview.cpp', 'src/keepabove.cpp',
         'src/headerbadges.cpp', 'src/main.cpp',
         'src/mainwindow.cpp',
         'src/nvmlworker.cpp', 'src/screenshot.cpp', 'src/sensorcard.cpp', 'src/sidebar.cpp',
         'src/statestrip.cpp', 'src/statusleds.cpp', 'src/theme.cpp', 'src/windowframe.cpp'),
-  moc,
+  moc, resources,
   dependencies : [qt6_dep, core_dep],
   cpp_args : ['-DGPUWATCH_VERSION="@0@"'.format(meson.project_version())],
   install : true)
+
+install_data('data/gpuwatch.svg',
+  install_dir : get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')
+install_data('data/gpuwatch.desktop',
+  install_dir : get_option('datadir') / 'applications')
 
 subdir('tests')

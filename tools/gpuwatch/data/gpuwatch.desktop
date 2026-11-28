@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=gpuwatch
+GenericName=GPU Monitor
+Comment=Live view of NVIDIA GPU sensors and driver counters
+Exec=gpuwatch
+Icon=gpuwatch
+StartupWMClass=gpuwatch
+Terminal=false
+Categories=System;Monitor;Qt;
+Keywords=nvidia;gpu;sensors;vram;power;

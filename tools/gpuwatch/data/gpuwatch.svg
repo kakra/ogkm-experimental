@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>gpuwatch</title>
+  <rect x="4" y="4" width="56" height="56" rx="13" fill="#1E2124" stroke="#3A4047" stroke-width="1.5"/>
+  <!-- grid lines at equal time steps, closer together towards the past -->
+  <path d="M11.5 13V53M13 13V53M15 13V53M17.5 13V53M21 13V53M25.5 13V53M31.5 13V53M39.5 13V53M50 13V53"
+        stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1"/>
+  <!-- min..max band -->
+  <path d="M9 42 L17 41 L23 41.5 L27 19 L33 18 L39 21 L45 17 L52 19 L52 29 L45 27 L39 30 L33 28 L27 30 L23 47 L17 47 L9 47.5 Z"
+        fill="#C6A8FF" fill-opacity="0.45"/>
+  <!-- average line -->
+  <path d="M9 45 L17 44 L23 44.5 L27 24.5 L33 23 L39 25.5 L45 22 L52 24"
+        fill="none" stroke="#F6D365" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- current value marker -->
+  <path d="M59 19 L53 24 L59 29 Z" fill="#F6D365"/>
+  <!-- driver events -->
+  <path d="M30 53h3v-6h-3zM42 53h3.5v-10h-3.5z" fill="#FF8C98"/>
+</svg>
