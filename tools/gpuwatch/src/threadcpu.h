@@ -12,6 +12,8 @@ struct TaskStat
 {
     std::string comm;
     char state = '?';
+    int ppid = 0;
+    unsigned flags = 0;             // field 9, PF_* (PF_KTHREAD: a kernel thread)
     uint64_t utime = 0, stime = 0;  // clock ticks
     uint64_t startTime = 0;         // clock ticks since boot
     uint64_t majorFaults = 0;       // field 12: faults that read from disk
@@ -123,4 +125,45 @@ public:
 private:
     std::vector<Row> m_rows;
     int64_t m_last = 0;
+};
+
+// The CPU time of the other processes of the system between two samples,
+// grouped by name: what takes the cores when an application waits for
+// one. Kernel threads are grouped without their instance ("kworker").
+class ProcessCpu
+{
+public:
+    explicit ProcessCpu(std::string proc = "/proc");
+
+    struct Group
+    {
+        std::string name;
+        int processes = 0;          // that used CPU time in the interval
+        double cores = 0;
+        bool kernel = false;
+    };
+    // The busiest groups since the last sample, at most top of them and
+    // only those of at least minCores, without the process excludePid and
+    // its descendants. Empty on the first sample.
+    std::vector<Group> sample(int64_t now_ns, int excludePid, size_t top = 5, double minCores = 0.05);
+    // Forgets the last sample, so the next one starts anew.
+    void reset();
+    // How often a sample is worth it: a scan reads every process's stat.
+    static constexpr int64_t kInterval = 1'000'000'000LL;
+    int64_t lastNs() const { return m_lastNs; }
+
+    // The name a process is grouped by.
+    static std::string groupName(const std::string &comm, bool kernel);
+
+private:
+    struct Process
+    {
+        uint64_t startTime = 0;
+        uint64_t ticks = 0;
+        uint64_t generation = 0;
+    };
+    std::string m_proc;
+    int64_t m_lastNs = 0;
+    uint64_t m_generation = 0;
+    std::map<int, Process> m_processes;
 };

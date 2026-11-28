@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
+#include <QTemporaryDir>
 #include <QTest>
+
+#include <cmath>
+#include <cstdio>
 
 #include <atomic>
 #include <chrono>
@@ -7,6 +11,7 @@
 #include <thread>
 
 #include <pthread.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "frameclients.h"
@@ -192,6 +197,61 @@ private slots:
             rank.update(t, {use(1, "render", 0), use(3, "worker", 83)});
         }
         QCOMPARE(rank.rows().size(), size_t(2));
+    }
+
+    void parsesParentAndFlags()
+    {
+        TaskStat s;
+        QVERIFY(parseTaskStat("5 (kworker/u64:3+events) I 2 0 0 0 -1 2129984 0 0 0 0 7 8 0 0 20 0 1 0 99", s));
+        QCOMPARE(s.ppid, 2);
+        QVERIFY(s.flags & 0x00200000u);
+    }
+
+    void groupsOtherProcessesByName()
+    {
+        QCOMPARE(ProcessCpu::groupName("kworker/u64:3+events_unbound", true), std::string("kworker"));
+        QCOMPARE(ProcessCpu::groupName("ksoftirqd/7", true), std::string("ksoftirqd"));
+        QCOMPARE(ProcessCpu::groupName("kswapd0", true), std::string("kswapd0"));
+        QCOMPARE(ProcessCpu::groupName("Web Content", false), std::string("Web Content"));
+
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const std::string root = dir.path().toStdString();
+        // pid, ppid, comm, flags, ticks
+        auto write = [&](int pid, int ppid, const char *comm, unsigned flags, uint64_t ticks) {
+            const std::string d = root + "/" + std::to_string(pid);
+            mkdir(d.c_str(), 0700);
+            FILE *f = fopen((d + "/stat").c_str(), "w");
+            fprintf(f, "%d (%s) S %d 0 0 0 -1 %u 0 0 0 0 %llu 0 0 0 20 0 1 0 %d\n", pid, comm, ppid, flags,
+                    static_cast<unsigned long long>(ticks), 1000 + pid);
+            fclose(f);
+        };
+        auto all = [&](uint64_t t) {
+            write(100, 1, "game.exe", 0, 50 * t);
+            write(101, 100, "game-helper", 0, 50 * t);
+            write(102, 101, "grandchild", 0, 50 * t);
+            write(200, 1, "cc1plus", 0, 80 * t);
+            write(201, 1, "cc1plus", 0, 60 * t);
+            write(300, 1, "firefox", 0, 30 * t);
+            write(400, 2, "kworker/3:1", 0x00200000u, 5 * t);
+            write(401, 2, "kworker/u64:0", 0x00200000u, 5 * t);
+            write(500, 1, "idle", 0, 0);
+        };
+        const long hz = sysconf(_SC_CLK_TCK);
+        all(0);
+        ProcessCpu cpu(root);
+        QVERIFY(cpu.sample(1'000'000'000LL, 100).empty());
+        all(uint64_t(hz) / 100);    // ticks per second as above, over 1 s
+        const auto groups = cpu.sample(2'000'000'000LL, 100);
+        QCOMPARE(groups.size(), size_t(3));
+        QCOMPARE(groups[0].name, std::string("cc1plus"));
+        QCOMPARE(groups[0].processes, 2);
+        QVERIFY(std::abs(groups[0].cores - 1.4) < 0.01);
+        QCOMPARE(groups[1].name, std::string("firefox"));
+        QCOMPARE(groups[2].name, std::string("kworker"));
+        QCOMPARE(groups[2].processes, 2);
+        QVERIFY(groups[2].kernel);
+        QVERIFY(std::abs(groups[2].cores - 0.1) < 0.01);
     }
 
     void dropsAnotherProcessWithTheSamePid()

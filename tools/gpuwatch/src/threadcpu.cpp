@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -56,6 +57,8 @@ bool parseTaskStat(const std::string &text, TaskStat &out)
     }
     if (field <= 22)
         return false;
+    out.ppid = int(fields[4]);
+    out.flags = unsigned(fields[9]);
     out.utime = fields[14];
     out.stime = fields[15];
     out.startTime = fields[22];
@@ -264,4 +267,96 @@ void ThreadRanking::update(int64_t now_ns, const std::vector<ThreadCpu::Use> &us
             std::swap(m_rows[i - 1], m_rows[i]);
         }
     }
+}
+
+ProcessCpu::ProcessCpu(std::string proc)
+    : m_proc(std::move(proc))
+{
+}
+
+void ProcessCpu::reset()
+{
+    m_processes.clear();
+    m_lastNs = 0;
+}
+
+std::string ProcessCpu::groupName(const std::string &comm, bool kernel)
+{
+    if (!kernel)
+        return comm;
+    // "kworker/u64:3+events_unbound", "ksoftirqd/7", "irq/125-nvidia"
+    const size_t end = comm.find_first_of("/+:");
+    return end == std::string::npos || end == 0 ? comm : comm.substr(0, end);
+}
+
+std::vector<ProcessCpu::Group> ProcessCpu::sample(int64_t now_ns, int excludePid, size_t top, double minCores)
+{
+    struct Seen
+    {
+        int pid, ppid;
+        std::string comm;
+        bool kernel;
+        uint64_t delta;
+    };
+    std::vector<Seen> seen;
+    const bool haveLast = m_lastNs > 0 && now_ns > m_lastNs;
+    const double seconds = haveLast ? double(now_ns - m_lastNs) / 1e9 : 0;
+    ++m_generation;
+    if (DIR *dir = opendir(m_proc.c_str())) {
+        std::string text;
+        TaskStat stat;
+        while (const dirent *e = readdir(dir)) {
+            if (!std::isdigit(static_cast<unsigned char>(e->d_name[0])))
+                continue;
+            const int pid = std::atoi(e->d_name);
+            if (!readSmall(m_proc + "/" + e->d_name + "/stat", text) || !parseTaskStat(text, stat))
+                continue;
+            const uint64_t ticks = stat.utime + stat.stime;
+            Process &p = m_processes[pid];
+            uint64_t delta = 0;
+            if (p.generation && p.startTime == stat.startTime && ticks >= p.ticks)
+                delta = ticks - p.ticks;
+            p = {stat.startTime, ticks, m_generation};
+            seen.push_back({pid, stat.ppid, stat.comm, (stat.flags & 0x00200000u) != 0, delta});
+        }
+        closedir(dir);
+    }
+    for (auto it = m_processes.begin(); it != m_processes.end();)
+        it = it->second.generation == m_generation ? std::next(it) : m_processes.erase(it);
+    m_lastNs = now_ns;
+    if (!haveLast)
+        return {};
+
+    // The excluded process and its descendants.
+    std::vector<int> excluded;
+    if (excludePid > 0)
+        excluded.push_back(excludePid);
+    for (size_t i = 0; i < excluded.size(); ++i) {
+        for (const Seen &s : seen) {
+            if (s.ppid == excluded[i] && std::find(excluded.begin(), excluded.end(), s.pid) == excluded.end())
+                excluded.push_back(s.pid);
+        }
+    }
+    static const long hz = sysconf(_SC_CLK_TCK);
+    const double perTick = 1.0 / double(hz > 0 ? hz : 100);
+    std::vector<Group> groups;
+    for (const Seen &s : seen) {
+        if (!s.delta || std::find(excluded.begin(), excluded.end(), s.pid) != excluded.end())
+            continue;
+        const std::string name = groupName(s.comm, s.kernel);
+        auto it = std::find_if(groups.begin(), groups.end(),
+                               [&](const Group &g) { return g.name == name && g.kernel == s.kernel; });
+        if (it == groups.end())
+            it = groups.insert(groups.end(), Group{name, 0, 0, s.kernel});
+        ++it->processes;
+        it->cores += double(s.delta) * perTick / seconds;
+    }
+    std::sort(groups.begin(), groups.end(), [](const Group &a, const Group &b) {
+        return a.cores != b.cores ? a.cores > b.cores : a.name < b.name;
+    });
+    groups.erase(std::remove_if(groups.begin(), groups.end(), [&](const Group &g) { return g.cores < minCores; }),
+                 groups.end());
+    if (groups.size() > top)
+        groups.resize(top);
+    return groups;
 }

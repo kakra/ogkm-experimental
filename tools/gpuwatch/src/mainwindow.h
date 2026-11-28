@@ -210,6 +210,9 @@ private:
     SeriesStore *m_stallView = nullptr;
     std::deque<bottleneck::Result> m_verdicts;
     bottleneck::Result m_shownVerdict;
+    // While the verdict is other load: the busiest other processes.
+    ::ProcessCpu m_processCpu;
+    std::vector<::ProcessCpu::Group> m_otherLoad;
     std::vector<class ClickBadge *> m_badgeWidgets;
     DetailView *m_framesDetail = nullptr;
     int m_clientPid = 0;

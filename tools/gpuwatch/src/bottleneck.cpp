@@ -130,7 +130,7 @@ std::string label(const Result &r)
         s = r.thread.empty() ? "CPU" : "CPU · " + r.thread;
         break;
     case Verdict::Contention:
-        s = "CPU contention";
+        s = "CPU · other load";
         break;
     case Verdict::Unclear:
         s = "Unclear";

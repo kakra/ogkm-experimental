@@ -2131,13 +2131,13 @@ void MainWindow::buildBottleneckPage()
     m_verdictStrip->setStack(0, {{tr("GPU"), m_verdictViews[1], Category::Utilization},
                                  {tr("CPU"), m_verdictViews[2], Category::ClockAlt},
                                  {tr("CPU · all cores"), m_verdictViews[6], Category::Power},
-                                 {tr("CPU contention"), m_verdictViews[3], Category::Pressure},
+                                 {tr("CPU · other load"), m_verdictViews[3], Category::Pressure},
                                  {tr("I/O / memory stalls"), m_verdictViews[5], Category::Memory},
                                  {tr("VSync / cap"), m_verdictViews[0], Category::Clock},
                                  {tr("Unclear"), m_verdictViews[4], Category::Bus}});
 
     m_verdictStrip->setToolTip(tr("The bottleneck over time: blue VSync / cap, green GPU, orange "
-                                  "CPU (one thread), yellow CPU (all cores), red CPU contention, purple I/O or memory "
+                                  "CPU (one thread), yellow CPU (all cores), red CPU (other load), purple I/O or memory "
                                   "stalls, beige "
                                   "unclear"));
     static_cast<QVBoxLayout *>(m_gpuShareCard->layout())->addWidget(m_verdictStrip);
@@ -2307,6 +2307,17 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     // Without frames (the client paused, or ending) the page keeps its last
     // verdict, table and values rather than going blank.
     const bool presenting = c && c->presenting(now);
+    // Who the other load is: a scan of all processes, once a second and
+    // only while the verdict is (or just turned) other load.
+    if (presenting) {
+        if (result.verdict == Verdict::Contention || m_shownVerdict.verdict == Verdict::Contention) {
+            if (now - m_processCpu.lastNs() >= ::ProcessCpu::kInterval)
+                m_otherLoad = m_processCpu.sample(now, c->pid);
+        } else if (m_processCpu.lastNs()) {
+            m_processCpu.reset();
+            m_otherLoad.clear();
+        }
+    }
     if (presenting)
         m_ranking.update(now, m_cpu.top);
 
@@ -2334,11 +2345,25 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
         }
     }
     const QString text = QString::fromStdString(label(m_shownVerdict));
+    // "cc1plus ×12 5.2 cores, firefox 1.1, kworker 0.3"
+    QString otherLoad;
+    if (m_shownVerdict.verdict == Verdict::Contention) {
+        QStringList names;
+        for (const ::ProcessCpu::Group &g : m_otherLoad) {
+            QString name = QString::fromStdString(g.name);
+            if (g.processes > 1)
+                name += QStringLiteral(" ×%1").arg(g.processes);
+            names << (names.isEmpty() ? tr("%1 %2 cores") : tr("%1 %2")).arg(name, number(g.cores, 1));
+        }
+        otherLoad = names.join(QStringLiteral(", "));
+    }
 
     // The tooltip: what the verdict rests on.
     QStringList tip;
     if (m_shownVerdict.verdict != Verdict::None) {
         tip << tr("Bottleneck: %1").arg(text) << tr("Rule: %1").arg(QLatin1String(m_shownVerdict.rule));
+        if (!otherLoad.isEmpty())
+            tip << tr("Busiest other processes: %1").arg(otherLoad);
         tip << tr("Frame time %1 ms, GPU time %2 ms (%3 %), waiting %4 ms per frame")
                    .arg(number(w.frameMs, 1), number(w.gpuMs, 2), number(100 * w.gpuShare),
                         number(w.blockedMs, 1));
@@ -2374,7 +2399,10 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     m_verdict->setText(text.isEmpty() ? tr("No frames") : text);
     const QString rule = m_shownVerdict.verdict == Verdict::None
                              ? QString()
-                             : tr("over the last second: %1").arg(QLatin1String(m_shownVerdict.rule));
+                             : otherLoad.isEmpty()
+                                 ? tr("over the last second: %1").arg(QLatin1String(m_shownVerdict.rule))
+                                 : tr("%1 · over the last second: %2")
+                                       .arg(otherLoad, QLatin1String(m_shownVerdict.rule));
     // Elided to the room it has; the whole rule is in the tooltip.
     m_verdictRule->setFullText(rule);
     // The dot in the verdict's colour of the bar under the first chart.

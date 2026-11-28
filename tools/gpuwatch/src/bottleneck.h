@@ -88,7 +88,7 @@ struct Result
 
 Result classify(const Input &in);
 
-// Short text: "GPU", "CPU · dxvk-cs", "CPU contention", "VSync / cap",
+// Short text: "GPU", "CPU · dxvk-cs", "CPU · other load", "VSync / cap",
 // "I/O / memory stalls", "Unclear", with "?" where something could not be
 // checked.
 std::string label(const Result &r);

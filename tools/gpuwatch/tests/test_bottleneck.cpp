@@ -104,7 +104,7 @@ private slots:
         in.busiest = 60;
         in.busiestDelay = 25;
         QCOMPARE(int(classify(in).verdict), int(Verdict::Contention));
-        QCOMPARE(label(classify(in)), std::string("CPU contention"));
+        QCOMPARE(label(classify(in)), std::string("CPU · other load"));
         in.busiestDelay = 19;
         QCOMPARE(int(classify(in).verdict), int(Verdict::Unclear));
     }
