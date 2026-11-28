@@ -3,7 +3,7 @@
 # Vulkan headers only; the loader provides everything else at run time.
 vulkan_dep = dependency('vulkan', required : get_option('vulkan_layer'))
 if vulkan_dep.found()
-  layer_lib = shared_library('VkLayer_ogkm_gpuwatch', files('layer.cpp'),
+  layer_lib = shared_library('VkLayer_ogkm_gpuwatch', files('gputiming.cpp', 'layer.cpp'),
     dependencies : vulkan_dep.partial_dependency(compile_args : true, includes : true),
     gnu_symbol_visibility : 'hidden',
     install : true)

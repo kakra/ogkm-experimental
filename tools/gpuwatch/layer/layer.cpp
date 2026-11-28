@@ -17,12 +17,14 @@
 #include <vulkan/vulkan.h>
 
 #include <algorithm>
+#include <type_traits>
 #include <atomic>
 #include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -35,6 +37,7 @@
 #include <unistd.h>
 
 #include "gpuwatch_shm.h"
+#include "gputiming.h"
 
 #define GPUWATCH_EXPORT extern "C" __attribute__((visibility("default")))
 
@@ -192,6 +195,8 @@ struct InstanceData
     PFN_vkGetInstanceProcAddr getProcAddr = nullptr;
     PFN_vkDestroyInstance destroyInstance = nullptr;
     PFN_vkCreateDevice createDevice = nullptr;
+    PFN_vkGetPhysicalDeviceProperties getProperties = nullptr;
+    PFN_vkGetPhysicalDeviceQueueFamilyProperties getQueueFamilies = nullptr;
     char appName[64] = {};
     char engineName[64] = {};
     uint32_t appVersion = 0, engineVersion = 0, apiVersion = 0;
@@ -218,6 +223,13 @@ struct DeviceData
     // threads (submission, fence waiters) block all the time.
     std::atomic<uintptr_t> presenter{0};
     std::atomic<uint64_t> waitNs{0};
+    // GPU time per frame; null where it cannot be measured.
+    PFN_vkGetDeviceQueue getDeviceQueue = nullptr;
+    PFN_vkGetDeviceQueue2 getDeviceQueue2 = nullptr;
+    PFN_vkQueueSubmit queueSubmit = nullptr;
+    PFN_vkQueueSubmit2 queueSubmit2 = nullptr;
+    PFN_vkQueueSubmit2KHR queueSubmit2KHR = nullptr;
+    std::unique_ptr<GpuTiming> gpu;
 };
 
 struct SwapchainData
@@ -373,6 +385,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *pCreat
         i.getProcAddr = next;
         i.destroyInstance = reinterpret_cast<PFN_vkDestroyInstance>(next(*pInstance, "vkDestroyInstance"));
         i.createDevice = reinterpret_cast<PFN_vkCreateDevice>(next(*pInstance, "vkCreateDevice"));
+        i.getProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+            next(*pInstance, "vkGetPhysicalDeviceProperties"));
+        i.getQueueFamilies = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+            next(*pInstance, "vkGetPhysicalDeviceQueueFamilyProperties"));
         const VkApplicationInfo *app = pCreateInfo->pApplicationInfo;
         copyString(i.appName, sizeof(i.appName), app ? app->pApplicationName : nullptr);
         copyString(i.engineName, sizeof(i.engineName), app ? app->pEngineName : nullptr);
@@ -412,6 +428,14 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physicalDevice,
     const PFN_vkGetInstanceProcAddr nextInstance = link->u.pLayerInfo->pfnNextGetInstanceProcAddr;
     const PFN_vkGetDeviceProcAddr nextDevice = link->u.pLayerInfo->pfnNextGetDeviceProcAddr;
     link->u.pLayerInfo = link->u.pLayerInfo->pNext;
+    // The loader's callback for dispatchable objects the layer creates.
+    PFN_vkSetDeviceLoaderData setLoaderData = nullptr;
+    for (auto *info = static_cast<const VkLayerDeviceCreateInfo *>(pCreateInfo->pNext); info;
+         info = static_cast<const VkLayerDeviceCreateInfo *>(info->pNext)) {
+        if (info->sType == VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO
+            && info->function == VK_LOADER_DATA_CALLBACK)
+            setLoaderData = info->u.pfnSetDeviceLoaderData;
+    }
 
     InstanceData *inst = findInstance(dispatchKey(physicalDevice));
     auto create = reinterpret_cast<PFN_vkCreateDevice>(
@@ -448,6 +472,41 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physicalDevice,
         d.deviceWaitIdle = reinterpret_cast<PFN_vkDeviceWaitIdle>(nextDevice(device, "vkDeviceWaitIdle"));
         d.presenter.store(0, std::memory_order_relaxed);
         d.waitNs.store(0, std::memory_order_relaxed);
+        d.getDeviceQueue = reinterpret_cast<PFN_vkGetDeviceQueue>(nextDevice(device, "vkGetDeviceQueue"));
+        d.getDeviceQueue2 = reinterpret_cast<PFN_vkGetDeviceQueue2>(nextDevice(device, "vkGetDeviceQueue2"));
+        d.queueSubmit = reinterpret_cast<PFN_vkQueueSubmit>(nextDevice(device, "vkQueueSubmit"));
+        d.queueSubmit2 = reinterpret_cast<PFN_vkQueueSubmit2>(nextDevice(device, "vkQueueSubmit2"));
+        d.queueSubmit2KHR = reinterpret_cast<PFN_vkQueueSubmit2KHR>(nextDevice(device, "vkQueueSubmit2KHR"));
+        d.gpu.reset();
+        if (inst && inst->getProperties && inst->getQueueFamilies && !g_process.blacklisted) {
+            VkPhysicalDeviceProperties props;
+            inst->getProperties(physicalDevice, &props);
+            uint32_t n = 0;
+            inst->getQueueFamilies(physicalDevice, &n, nullptr);
+            std::vector<VkQueueFamilyProperties> families(n);
+            inst->getQueueFamilies(physicalDevice, &n, families.data());
+            std::vector<GpuTiming::Family> timing;
+            for (const auto &f : families)
+                timing.push_back({f.queueFlags, f.timestampValidBits});
+            GpuTiming::Functions fn;
+            auto get = [&](auto &to, const char *name) {
+                to = reinterpret_cast<std::remove_reference_t<decltype(to)>>(nextDevice(device, name));
+            };
+            fn.setLoaderData = setLoaderData;
+            get(fn.createCommandPool, "vkCreateCommandPool");
+            get(fn.destroyCommandPool, "vkDestroyCommandPool");
+            get(fn.allocateCommandBuffers, "vkAllocateCommandBuffers");
+            get(fn.beginCommandBuffer, "vkBeginCommandBuffer");
+            get(fn.endCommandBuffer, "vkEndCommandBuffer");
+            get(fn.cmdWriteTimestamp, "vkCmdWriteTimestamp");
+            get(fn.cmdResetQueryPool, "vkCmdResetQueryPool");
+            get(fn.createQueryPool, "vkCreateQueryPool");
+            get(fn.destroyQueryPool, "vkDestroyQueryPool");
+            get(fn.getQueryPoolResults, "vkGetQueryPoolResults");
+            fn.queueSubmit = d.queueSubmit;
+            d.gpu = std::make_unique<GpuTiming>(device, fn, double(props.limits.timestampPeriod),
+                                                std::move(timing));
+        }
         d.key.store(dispatchKey(device), std::memory_order_release);
         break;
     }
@@ -468,6 +527,7 @@ VKAPI_ATTR void VKAPI_CALL DestroyDevice(VkDevice device, const VkAllocationCall
                     closeShm(s);
                 }
             }
+            d->gpu.reset();
             d->key.store(nullptr, std::memory_order_release);
         }
     }
@@ -519,6 +579,8 @@ VKAPI_ATTR void VKAPI_CALL DestroySwapchainKHR(VkDevice device, VkSwapchainKHR s
         std::lock_guard<std::mutex> guard(g_lock);
         if (SwapchainData *s = findSwapchain(d, swapchain)) {
             s->handle.store(0, std::memory_order_release);
+            if (d->gpu)
+                d->gpu->forget(s);
             closeShm(*s);
         }
     }
@@ -624,6 +686,9 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
     if (d->presenter.exchange(self, std::memory_order_relaxed) != self)
         wait = 0;
 
+    GpuTiming::Target targets[4];
+    int targetCount = 0;
+    bool readerActive = false;
     for (uint32_t i = 0; i < pPresentInfo->swapchainCount; ++i) {
         SwapchainData *s = findSwapchain(d, pPresentInfo->pSwapchains[i]);
         if (!s)
@@ -640,6 +705,7 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
                     openShm(*s);
             } else if (!g_forked.load(std::memory_order_relaxed)) {
                 const uint64_t app = s->lastReturnNs ? entry - s->lastReturnNs : 0;
+                const uint64_t index = __atomic_load_n(&s->shm->write_index, __ATOMIC_RELAXED);
                 // The presenting thread, once per thread: forked children
                 // write nothing, so a copied value is never used.
                 static thread_local uint32_t tid = 0;
@@ -647,11 +713,94 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
                     tid = uint32_t(gettid());
                 gpuwatch_shm_write(s->shm, entry, clampNs(app), clampNs(done - entry),
                                    clampNs(std::min(acquire, app)), clampNs(std::min(wait, app)), tid);
+                const uint64_t heartbeat = __atomic_load_n(&s->shm->reader_heartbeat_ns, __ATOMIC_RELAXED);
+                if (heartbeat && done - heartbeat < GPUWATCH_SHM_READER_TIMEOUT_NS)
+                    readerActive = true;
+                if (targetCount < 4)
+                    targets[targetCount++] = {s, index, entry};
             }
         }
         s->lastReturnNs = done;
     }
+    // The submissions since the previous present were this frame's.
+    if (d->gpu) {
+        d->gpu->present(targets, targetCount, readerActive && !g_forked.load(std::memory_order_relaxed),
+                        [](const GpuTiming::Target &t, uint32_t busy, uint32_t span, uint32_t n) {
+                            const auto *s = static_cast<const SwapchainData *>(t.key);
+                            if (s->shm)
+                                gpuwatch_shm_gpu_write(s->shm, t.presentNs, t.recordIndex, busy, span, n);
+                        });
+        // How the timing goes, for gpuwatch's diagnosis.
+        const GpuTiming::Stats st = d->gpu->stats();
+        for (int i = 0; i < targetCount; ++i) {
+            gpuwatch_shm_header *h = static_cast<const SwapchainData *>(targets[i].key)->shm;
+            if (!h)
+                continue;
+            __atomic_store_n(&h->gpu_frames, st.frames, __ATOMIC_RELAXED);
+            __atomic_store_n(&h->gpu_frames_incomplete, st.framesIncomplete, __ATOMIC_RELAXED);
+            __atomic_store_n(&h->gpu_submissions, st.submissions, __ATOMIC_RELAXED);
+            __atomic_store_n(&h->gpu_submissions_copy, st.copy, __ATOMIC_RELAXED);
+            __atomic_store_n(&h->gpu_submissions_full, st.full, __ATOMIC_RELAXED);
+            __atomic_store_n(&h->gpu_submissions_other, st.other, __ATOMIC_RELAXED);
+            __atomic_store_n(&h->gpu_busy_ns, st.busyNs, __ATOMIC_RELAXED);
+            __atomic_store_n(&h->gpu_overlap_ns, st.overlapNs, __ATOMIC_RELAXED);
+        }
+    }
     return result;
+}
+
+VKAPI_ATTR void VKAPI_CALL GetDeviceQueue(VkDevice device, uint32_t family, uint32_t index, VkQueue *pQueue)
+{
+    DeviceData *d = findDevice(dispatchKey(device));
+    if (!d || !d->getDeviceQueue)
+        return;
+    d->getDeviceQueue(device, family, index, pQueue);
+    if (d->gpu && *pQueue)
+        d->gpu->addQueue(*pQueue, family, false);
+}
+
+VKAPI_ATTR void VKAPI_CALL GetDeviceQueue2(VkDevice device, const VkDeviceQueueInfo2 *pQueueInfo, VkQueue *pQueue)
+{
+    DeviceData *d = findDevice(dispatchKey(device));
+    if (!d || !d->getDeviceQueue2)
+        return;
+    d->getDeviceQueue2(device, pQueueInfo, pQueue);
+    if (d->gpu && *pQueue)
+        d->gpu->addQueue(*pQueue, pQueueInfo->queueFamilyIndex,
+                         pQueueInfo->flags & VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit(VkQueue queue, uint32_t submitCount, const VkSubmitInfo *pSubmits,
+                                           VkFence fence)
+{
+    DeviceData *d = findDevice(dispatchKey(queue));
+    if (!d || !d->queueSubmit)
+        return VK_ERROR_DEVICE_LOST;
+    if (d->gpu && d->gpu->active())
+        return d->gpu->submit(queue, submitCount, pSubmits, fence);
+    return d->queueSubmit(queue, submitCount, pSubmits, fence);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2(VkQueue queue, uint32_t submitCount, const VkSubmitInfo2 *pSubmits,
+                                            VkFence fence)
+{
+    DeviceData *d = findDevice(dispatchKey(queue));
+    if (!d || !d->queueSubmit2)
+        return VK_ERROR_DEVICE_LOST;
+    if (d->gpu && d->gpu->active())
+        return d->gpu->submit2(d->queueSubmit2, queue, submitCount, pSubmits, fence);
+    return d->queueSubmit2(queue, submitCount, pSubmits, fence);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL QueueSubmit2KHR(VkQueue queue, uint32_t submitCount,
+                                               const VkSubmitInfo2 *pSubmits, VkFence fence)
+{
+    DeviceData *d = findDevice(dispatchKey(queue));
+    if (!d || !d->queueSubmit2KHR)
+        return VK_ERROR_DEVICE_LOST;
+    if (d->gpu && d->gpu->active())
+        return d->gpu->submit2(d->queueSubmit2KHR, queue, submitCount, pSubmits, fence);
+    return d->queueSubmit2KHR(queue, submitCount, pSubmits, fence);
 }
 
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetDeviceProcAddr(VkDevice device, const char *pName);
@@ -678,6 +827,11 @@ PFN_vkVoidFunction deviceHook(const char *name)
         {"vkWaitSemaphoresKHR", reinterpret_cast<PFN_vkVoidFunction>(&WaitSemaphoresKHR)},
         {"vkQueueWaitIdle", reinterpret_cast<PFN_vkVoidFunction>(&QueueWaitIdle)},
         {"vkDeviceWaitIdle", reinterpret_cast<PFN_vkVoidFunction>(&DeviceWaitIdle)},
+        {"vkGetDeviceQueue", reinterpret_cast<PFN_vkVoidFunction>(&GetDeviceQueue)},
+        {"vkGetDeviceQueue2", reinterpret_cast<PFN_vkVoidFunction>(&GetDeviceQueue2)},
+        {"vkQueueSubmit", reinterpret_cast<PFN_vkVoidFunction>(&QueueSubmit)},
+        {"vkQueueSubmit2", reinterpret_cast<PFN_vkVoidFunction>(&QueueSubmit2)},
+        {"vkQueueSubmit2KHR", reinterpret_cast<PFN_vkVoidFunction>(&QueueSubmit2KHR)},
     };
     for (const Hook &h : hooks) {
         if (std::strcmp(name, h.name) == 0)
