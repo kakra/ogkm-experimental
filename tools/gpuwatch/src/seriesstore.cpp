@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+#include "seriesstore.h"
+
+#include <algorithm>
+#include <cmath>
+
+void Bucket::mergeOlder(const Bucket &older)
+{
+    if (older.n) {
+        if (n) {
+            min = std::min(min, older.min);
+            max = std::max(max, older.max);
+        } else {
+            min = older.min;
+            max = older.max;
+            last = older.last;
+        }
+        sum += older.sum;
+        n += older.n;
+    }
+    samples += older.samples;
+    span_ns += older.span_ns;
+    end_ns = std::max(end_ns, older.end_ns);
+}
+
+SeriesStore::SeriesStore()
+    : SeriesStore(Config())
+{
+}
+
+SeriesStore::SeriesStore(const Config &config)
+    : m_config(config)
+{
+    m_config.tier0 = std::max(m_config.tier0, 2);
+    m_config.perTier = std::max(m_config.perTier, 2);
+    m_config.tiers = std::max(m_config.tiers, 1);
+    m_tiers.resize(m_config.tiers);
+    m_generation.assign(m_config.tiers, 0);
+}
+
+int SeriesStore::capacity(int index) const
+{
+    return index == 0 ? m_config.tier0 : m_config.perTier;
+}
+
+void SeriesStore::add(int64_t t_ns, double value, int64_t interval_ns)
+{
+    if (interval_ns <= 0)
+        interval_ns = m_haveLast ? std::max<int64_t>(t_ns - m_lastNs, 0) : 0;
+
+    Bucket b;
+    b.end_ns = t_ns;
+    b.span_ns = interval_ns;
+    b.samples = 1;
+    if (!std::isnan(value)) {
+        b.n = 1;
+        b.min = b.max = b.sum = b.last = value;
+    }
+
+    m_lastNs = t_ns;
+    m_haveLast = true;
+    push(0, b);
+}
+
+void SeriesStore::push(int index, const Bucket &bucket)
+{
+    auto &t = m_tiers[index];
+    t.push_back(bucket);
+    ++m_generation[index];
+
+    if (static_cast<int>(t.size()) <= capacity(index))
+        return;
+
+    if (index + 1 == tierCount()) {
+        t.pop_front();
+        return;
+    }
+
+    // Merge the two oldest buckets and move them one tier up.
+    Bucket merged = t[1];
+    merged.mergeOlder(t[0]);
+    t.pop_front();
+    t.pop_front();
+    push(index + 1, merged);
+}
+
+size_t SeriesStore::bucketCount() const
+{
+    size_t n = 0;
+    for (const auto &t : m_tiers)
+        n += t.size();
+    return n;
+}
+
+int64_t SeriesStore::spanNs() const
+{
+    int64_t span = 0;
+    for (const auto &t : m_tiers)
+        for (const auto &b : t)
+            span += b.span_ns;
+    return span;
+}
+
+double SeriesStore::recentMean(int64_t now_ns, int64_t window_ns) const
+{
+    const int64_t start = now_ns - window_ns;
+    double weighted = 0;
+    int64_t covered = 0;
+    int64_t holdUntil = now_ns;     // the newer bucket's end
+    bool done = false;
+    forEachNewestFirst([&](const Bucket &b, int) {
+        if (done)
+            return;
+        const int64_t from = std::max(b.end_ns, start);
+        const int64_t to = std::min(holdUntil, now_ns);
+        if (to > from && !b.empty()) {
+            weighted += b.avg() * double(to - from);
+            covered += to - from;
+        }
+        holdUntil = b.end_ns;
+        done = b.end_ns <= start;
+    });
+    return covered > 0 ? weighted / double(covered) : std::nan("");
+}
+
+SeriesStore::Stats SeriesStore::windowStats(int64_t now_ns, int64_t window_ns) const
+{
+    double lo = INFINITY, hi = -INFINITY;
+    bool any = false;
+    forEachNewestFirst([&](const Bucket &b, int) {
+        if (now_ns - b.end_ns >= window_ns || b.empty())
+            return;
+        lo = std::min(lo, b.min);
+        hi = std::max(hi, b.max);
+        any = true;
+    });
+    if (!any)
+        return {std::nan(""), std::nan(""), std::nan("")};
+    return {lo, hi, recentMean(now_ns, window_ns)};
+}
+
+const Bucket *SeriesStore::bucketAt(int64_t now_ns, int64_t age_ns) const
+{
+    const int64_t t = now_ns - age_ns;
+    for (int k = 0; k < tierCount(); ++k) {
+        const auto &tier = m_tiers[size_t(k)];
+        for (auto it = tier.rbegin(); it != tier.rend(); ++it) {
+            if (it->end_ns - it->span_ns < t && t <= it->end_ns)
+                return &*it;
+            if (it->end_ns < t)
+                break;
+        }
+    }
+    return nullptr;
+}

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: MIT
+qt6_test_dep = dependency('qt6', modules : ['Core', 'Test'])
+
+foreach name : ['seriesstore']
+  src = files('test_@0@.cpp'.format(name))
+  test(name,
+    executable('test_' + name,
+      src, qt6.compile_moc(sources : src, dependencies : qt6_test_dep),
+      dependencies : [qt6_test_dep, core_dep]))
+endforeach
