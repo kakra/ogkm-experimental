@@ -11,7 +11,7 @@ dl_dep = dependency('dl')
 
 # Everything that does not need a window, so the tests can link it.
 core_lib = static_library('gpuwatch-core',
-  files('src/gpuinfo.cpp', 'src/hwmon.cpp', 'src/nvml.cpp', 'src/pcilink.cpp',
+  files('src/activity.cpp', 'src/gpuinfo.cpp', 'src/hwmon.cpp', 'src/nvml.cpp', 'src/pcilink.cpp',
         'src/proccounters.cpp', 'src/seriesstore.cpp', 'src/timeaxis.cpp'),
   dependencies : dl_dep)
 core_dep = declare_dependency(link_with : core_lib, dependencies : dl_dep,
