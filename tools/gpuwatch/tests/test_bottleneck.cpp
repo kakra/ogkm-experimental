@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: MIT
+#include <QTest>
+
+#include "bottleneck.h"
+
+using namespace bottleneck;
+
+namespace {
+
+// A frame of 10 ms, steady, the GPU at 5 ms, a thread at 30 %.
+Input base()
+{
+    Input in;
+    in.frameMs = 10;
+    in.jitter = 1.3;
+    in.blockedMs = 0.5;
+    in.gpuMs = 5;
+    in.busiest = 30;
+    in.busiestName = "dxvk-cs";
+    in.busiestDelay = 1;
+    return in;
+}
+
+} // namespace
+
+class TestBottleneck : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void noFramesNoVerdict()
+    {
+        Input in;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::None));
+        QCOMPARE(label(classify(in)), std::string());
+    }
+
+    void gpuLimited()
+    {
+        Input in = base();
+        in.gpuMs = 9.2;
+        // Waiting for the GPU in fences does not make it a cap.
+        in.blockedMs = 6;
+        const Result r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Gpu));
+        QCOMPARE(label(r), std::string("GPU"));
+        in.gpuMs = 8.9;
+        QVERIFY(classify(in).verdict != Verdict::Gpu);
+    }
+
+    void gpuShareOfTheWindowWins()
+    {
+        // Medians can say 9.2 of 10 ms while the window's GPU time is half
+        // of its frame time: the window's share decides.
+        Input in = base();
+        in.gpuMs = 9.2;
+        in.gpuShare = 0.5;
+        QVERIFY(classify(in).verdict != Verdict::Gpu);
+        in.gpuShare = 0.95;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Gpu));
+    }
+
+    void capByWaiting()
+    {
+        Input in = base();
+        in.blockedMs = 3;   // 30 %
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Cap));
+        QCOMPARE(label(classify(in)), std::string("VSync / cap"));
+        in.blockedMs = 2.9;
+        QVERIFY(classify(in).verdict != Verdict::Cap);
+        // Without vsync the waits are for the GPU or the presentation
+        // engine, not a cap.
+        in.blockedMs = 6;
+        in.vsync = false;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Unclear));
+    }
+
+    void capBySteadyIdleFrames()
+    {
+        // A limiter inside the game: steady, nothing busy, little waiting.
+        Input in = base();
+        in.jitter = 1.05;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Cap));
+        // Not when a thread is busy.
+        in.busiest = 80;
+        QVERIFY(classify(in).verdict != Verdict::Cap);
+    }
+
+    void cpuLimitedNamesTheThread()
+    {
+        Input in = base();
+        in.busiest = 97;
+        const Result r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Cpu));
+        QCOMPARE(label(r), std::string("CPU · dxvk-cs"));
+        // The GPU busy above 75 %: not clearly the CPU.
+        in.gpuMs = 8;
+        QVERIFY(classify(in).verdict != Verdict::Cpu);
+    }
+
+    void contention()
+    {
+        Input in = base();
+        in.busiest = 60;
+        in.busiestDelay = 25;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Contention));
+        QCOMPARE(label(classify(in)), std::string("CPU contention"));
+        in.busiestDelay = 19;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Unclear));
+    }
+
+    void unclear()
+    {
+        const Result r = classify(base());
+        QCOMPARE(int(r.verdict), int(Verdict::Unclear));
+        QVERIFY(r.certain);
+    }
+
+    void withoutGpuTimeTheVerdictIsUncertain()
+    {
+        Input in = base();
+        in.gpuMs = NAN;
+        in.busiest = 95;
+        Result r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Cpu));
+        QCOMPARE(label(r), std::string("CPU · dxvk-cs?"));
+        in.busiest = 30;
+        in.blockedMs = 5;
+        r = classify(in);
+        QCOMPARE(label(r), std::string("VSync / cap?"));
+        // No steady-frames cap without knowing the GPU.
+        in.blockedMs = 0.5;
+        in.jitter = 1.0;
+        QCOMPARE(label(classify(in)), std::string("Unclear?"));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestBottleneck)
+#include "test_bottleneck.moc"
