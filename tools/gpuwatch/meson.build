@@ -19,12 +19,12 @@ core_lib = static_library('gpuwatch-core',
 core_dep = declare_dependency(link_with : core_lib, dependencies : dl_dep,
   include_directories : include_directories('src'))
 
-moc = qt6.compile_moc(headers : files('src/chartwidget.h'),
+moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/sensorcard.h'),
                       dependencies : qt6_dep)
 
 # The widgets of the window, built on their own until the window uses them.
 widgets_lib = static_library('gpuwatch-widgets',
-  files('src/chartwidget.cpp', 'src/theme.cpp'),
+  files('src/chartwidget.cpp', 'src/sensorcard.cpp', 'src/theme.cpp'),
   moc,
   dependencies : [qt6_dep, core_dep])
 

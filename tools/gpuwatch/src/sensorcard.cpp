@@ -1,0 +1,453 @@
+// SPDX-License-Identifier: MIT
+#include "sensorcard.h"
+
+#include <QEnterEvent>
+#include <QEvent>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPainter>
+#include <QVBoxLayout>
+
+#include <cmath>
+#include <functional>
+
+#include "chartwidget.h"
+#include "theme.h"
+
+namespace sensorcard {
+
+// The key above a value: a short line in the series colour, solid for the
+// first series and dotted for the second (as their average lines), and a
+// short name. Without a name it only keeps its height, so all card headers
+// are equally high.
+class Key : public QWidget
+{
+public:
+    explicit Key(QWidget *parent)
+        : QWidget(parent)
+    {
+        QFont small = font();
+        small.setPointSizeF(small.pointSizeF() * 0.8);
+        setFont(small);
+        setFixedHeight(fontMetrics().height());
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    }
+
+    void set(const QString &name, const QColor &color, bool dotted)
+    {
+        m_name = name;
+        m_color = color;
+        m_dotted = dotted;
+        updateGeometry();
+        update();
+    }
+
+    QSize sizeHint() const override
+    {
+        if (m_name.isEmpty())
+            return {0, height()};
+        return {kSwatch + kGap + fontMetrics().horizontalAdvance(m_name), height()};
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (m_name.isEmpty())
+            return;
+        QPainter p(this);
+        const double w = kSwatch + kGap + fontMetrics().horizontalAdvance(m_name);
+        const double x0 = width() - w;  // right aligned, over the value
+        QPen pen(m_color, 2.0);
+        if (m_dotted) {
+            pen.setCapStyle(Qt::RoundCap);
+            pen.setDashPattern({0.5, 2});
+        }
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(pen);
+        const double y = height() / 2.0;
+        p.drawLine(QPointF(x0 + 1, y), QPointF(x0 + kSwatch - 1, y));
+        p.setPen(Theme::fromPalette(palette()).muted);
+        p.drawText(QRectF(x0 + kSwatch + kGap, 0, w - kSwatch - kGap, height()),
+                   Qt::AlignVCenter | Qt::AlignLeft, m_name);
+    }
+
+private:
+    static constexpr int kSwatch = 14;
+    static constexpr int kGap = 5;
+    QString m_name;
+    QColor m_color;
+    bool m_dotted = false;
+};
+
+// A value with its unit, under a key.
+class ValueBlock : public QWidget
+{
+public:
+    ValueBlock(const QColor &color, QWidget *parent)
+        : QWidget(parent)
+    {
+        key = new Key(this);
+
+        value = new QLabel(this);
+        QFont big = font();
+        big.setPointSizeF(big.pointSizeF() * 1.5);
+        big.setBold(true);
+        big.setStyleHint(QFont::Monospace);
+        big.setFamilies({QStringLiteral("Noto Sans Mono"), QStringLiteral("monospace")});
+        value->setFont(big);
+        setValueColor(color);
+        // A fixed width keeps a new value from changing the layout, which
+        // would repaint the whole card.
+        value->setMinimumWidth(QFontMetrics(big).horizontalAdvance(QStringLiteral("00000")));
+        value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+
+        unit = new QLabel(this);
+
+        row = new QHBoxLayout;
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(8);
+        row->addStretch();
+        row->addWidget(value, 0, Qt::AlignBaseline);
+        row->addWidget(unit, 0, Qt::AlignBaseline);
+
+        auto *column = new QVBoxLayout(this);
+        column->setContentsMargins(0, 0, 0, 0);
+        column->setSpacing(0);
+        column->addWidget(key);
+        column->addStretch();
+        column->addLayout(row);
+    }
+
+    // Called with true when the mouse or the keyboard focus enters the
+    // block, false when it leaves.
+    std::function<void(bool)> onHover;
+
+    void setValueColor(const QColor &color)
+    {
+        value->setForegroundRole(QPalette::WindowText);
+        QPalette p = value->palette();
+        p.setColor(QPalette::WindowText, color);
+        value->setPalette(p);
+    }
+
+    void setValue(const QString &v, const QString &u)
+    {
+        if (value->text() != v)
+            value->setText(v);
+        if (unit->text() != u)
+            unit->setText(u);
+    }
+
+    // Tooltip: the description of the series and its average.
+    void setDescription(const QString &text)
+    {
+        description = text;
+        updateToolTip();
+    }
+
+    void setAverage(const QString &text)
+    {
+        if (average == text)
+            return;
+        average = text;
+        updateToolTip();
+    }
+
+    Key *key;
+    QLabel *value;
+    QLabel *unit;
+    QHBoxLayout *row;
+
+protected:
+    void enterEvent(QEnterEvent *) override { hover(true, m_focus); }
+    void leaveEvent(QEvent *) override { hover(false, m_focus); }
+    void focusInEvent(QFocusEvent *) override { hover(m_mouse, true); }
+    void focusOutEvent(QFocusEvent *) override { hover(m_mouse, false); }
+
+private:
+    void hover(bool mouse, bool focus)
+    {
+        const bool before = m_mouse || m_focus;
+        m_mouse = mouse;
+        m_focus = focus;
+        if ((m_mouse || m_focus) != before && onHover)
+            onHover(m_mouse || m_focus);
+    }
+
+    void updateToolTip()
+    {
+        QString tip = description;
+        if (!average.isEmpty())
+            tip += (tip.isEmpty() ? QString() : QStringLiteral("\n")) + average;
+        setToolTip(tip);
+    }
+
+    QString description;
+    QString average;
+    bool m_mouse = false;
+    bool m_focus = false;
+};
+
+} // namespace sensorcard
+
+using sensorcard::ValueBlock;
+
+namespace {
+constexpr double kRadius = 10;  // corner radius of a card, logical px
+} // namespace
+
+SensorCard::SensorCard(const QString &title, const QString &source, Category category,
+                       QWidget *parent)
+    : QFrame(parent)
+    , m_title(title)
+    , m_sourceText(source)
+    , m_category(category)
+{
+    // Background and outline are painted in paintEvent(), the outline
+    // snapped to device pixels.
+    setFrameShape(QFrame::NoFrame);
+    setBackgroundRole(QPalette::Base);
+    setAttribute(Qt::WA_OpaquePaintEvent);
+
+    const QColor color = Theme::fromPalette(palette()).color(category);
+    auto *dot = m_dot = new QLabel(this);
+    dot->setFixedSize(10, 10);
+
+    auto *titleLabel = new QLabel(title, this);
+    QFont titleFont = titleLabel->font();
+    titleFont.setPointSizeF(titleFont.pointSizeF() * 1.25);
+    titleFont.setWeight(QFont::DemiBold);
+    titleLabel->setFont(titleFont);
+
+    m_source = new QLabel(source, this);
+    QFont small = m_source->font();
+    small.setPointSizeF(small.pointSizeF() * 0.8);
+    m_source->setFont(small);
+
+    m_first = new ValueBlock(color, this);
+
+    // Fixed width as for the value, so the 4 Hz updates don't relayout.
+    m_average = new QLabel(this);
+    m_average->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_average->setMinimumWidth(m_average->fontMetrics().horizontalAdvance(
+        tr("avg 10 s: %1 %2").arg(QStringLiteral("00000.0"), QStringLiteral("MB/s"))));
+    m_first->row->insertWidget(1, m_average, 0, Qt::AlignBaseline);
+    m_first->row->insertSpacing(2, 12);
+
+    m_second = new ValueBlock(color, this);
+    m_second->hide();
+
+    // The title cell spans the key and the value line: the title with its
+    // dot, the source small under it, centred against the values.
+    auto *titleCell = new QGridLayout;
+    titleCell->setHorizontalSpacing(8);
+    titleCell->setVerticalSpacing(0);
+    titleCell->addWidget(dot, 0, 0, Qt::AlignVCenter);
+    titleCell->addWidget(titleLabel, 0, 1);
+    titleCell->addWidget(m_source, 1, 1);
+    titleCell->setColumnStretch(1, 1);
+    auto *titleColumn = new QVBoxLayout;
+    titleColumn->setSpacing(0);
+    titleColumn->addStretch();
+    titleColumn->addLayout(titleCell);
+    titleColumn->addStretch();
+
+    // The values form one right-aligned group with a fixed gap; spare
+    // width goes to the title side.
+    m_first->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    m_second->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    auto *header = new QHBoxLayout;
+    header->setSpacing(16);
+    header->addLayout(titleColumn, 1);
+    header->addWidget(m_second, 0, Qt::AlignBottom);
+    header->addWidget(m_first, 0, Qt::AlignBottom);
+
+    m_chart = new ChartWidget(this);
+
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(14, 12, 14, 10);
+    layout->setSpacing(8);
+    layout->addLayout(header);
+    layout->addWidget(m_chart, 1);
+
+    setValue(QStringLiteral("–"), QString());
+    applyColors();
+}
+
+QColor SensorCard::color() const
+{
+    return Theme::fromPalette(palette()).color(m_category);
+}
+
+void SensorCard::applyColors()
+{
+    if (!m_second)
+        return;     // a palette change while the constructor runs
+    const Theme theme = Theme::fromPalette(palette());
+    m_dot->setStyleSheet(QStringLiteral("background: %1; border-radius: 3px;")
+                             .arg(theme.color(m_category).name()));
+    m_first->setValueColor(theme.color(m_category));
+    if (m_two) {
+        m_first->key->set(m_keys[0], theme.color(m_category), false);
+        m_second->key->set(m_keys[1], theme.color(m_secondColor), true);
+        m_second->setValueColor(theme.color(m_secondColor));
+    }
+    const QColor muted = theme.muted;
+    for (QLabel *label : {m_source, m_average, m_first->unit, m_second->unit}) {
+        // On the Base background of the card a label draws with Text.
+        label->setForegroundRole(QPalette::WindowText);
+        QPalette p = label->palette();
+        if (p.color(QPalette::WindowText) != muted) {
+            p.setColor(QPalette::WindowText, muted);
+            label->setPalette(p);
+        }
+    }
+}
+
+void SensorCard::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    paintCard(p, this);
+}
+
+void paintCard(QPainter &p, const QWidget *widget)
+{
+    const QRect rect = widget->rect();
+    const QPalette palette = widget->palette();
+    // Outside the rounded corners: the window background.
+    const QWidget *behind = widget->parentWidget() ? widget->parentWidget() : widget;
+    p.fillRect(rect, behind->palette().color(behind->backgroundRole()));
+
+    // At a fractional scale the card covers a fractional rectangle of
+    // device pixels, and Qt's own frames come out 0 or 2 pixels wide on
+    // some edges. Draw the card on the device pixels that lie wholly
+    // inside it, with the 1 pixel outline centred on the outermost ones,
+    // so the straight edges are exactly one pixel.
+    const QTransform device = p.deviceTransform();
+    const QRectF r = device.mapRect(QRectF(rect));
+    const double x0 = std::ceil(r.left() - 1e-6), y0 = std::ceil(r.top() - 1e-6);
+    const double x1 = std::floor(r.right() + 1e-6), y1 = std::floor(r.bottom() + 1e-6);
+    const QRectF card(x0, y0, x1 - x0, y1 - y0);
+    const double radius = std::round(kRadius * device.m11());
+    p.setWorldTransform(device.inverted());
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(palette.color(QPalette::Base));
+    p.drawRoundedRect(card, radius, radius);
+    p.setPen(QPen(Theme::fromPalette(palette).frame, 1.0));
+    p.setBrush(Qt::NoBrush);
+    p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), radius - 0.5, radius - 0.5);
+}
+
+void SensorCard::changeEvent(QEvent *event)
+{
+    if (event->type() == QEvent::PaletteChange)
+        applyColors();
+    QFrame::changeEvent(event);
+}
+
+QStringList SensorCard::seriesNames() const
+{
+    if (!m_two)
+        return {m_title};
+    return {m_keys[0], m_keys[1]};
+}
+
+void SensorCard::reserveValueWidth(const QString &widest)
+{
+    m_widest = widest;
+    for (auto *m : m_mirrors)
+        m->reserveValueWidth(widest);
+    for (ValueBlock *block : {m_first, m_second})
+        block->value->setMinimumWidth(block->value->fontMetrics().horizontalAdvance(widest));
+}
+
+void SensorCard::addMirror(SensorCard *mirror)
+{
+    m_mirrors.push_back(mirror);
+    if (!m_widest.isEmpty())
+        mirror->reserveValueWidth(m_widest);
+    m_chart->addMirror(mirror->chart());
+    if (m_two)
+        mirror->setSeriesKeys(m_keys[0], m_keyTips[0], m_keys[1], m_secondColor, m_keyTips[1]);
+    mirror->setValue(m_values[0], m_units[0]);
+    mirror->setAverage(m_averages[0]);
+    if (m_two) {
+        mirror->setSecondValue(m_values[1], m_units[1]);
+        mirror->setSecondAverage(m_averages[1]);
+    }
+}
+
+void SensorCard::setValue(const QString &value, const QString &unit)
+{
+    m_values[0] = value;
+    m_units[0] = unit;
+    for (auto *m : m_mirrors)
+        m->setValue(value, unit);
+    m_first->setValue(value, unit);
+}
+
+void SensorCard::setAverage(const QString &text)
+{
+    m_averages[0] = text;
+    for (auto *m : m_mirrors)
+        m->setAverage(text);
+    if (m_average->isHidden()) {    // two values: the averages are tooltips
+        m_first->setAverage(text);
+        return;
+    }
+    if (m_average->text() != text)
+        m_average->setText(text);
+}
+
+void SensorCard::setSeriesKeys(const QString &first, const QString &firstToolTip,
+                               const QString &second, Category secondColor,
+                               const QString &secondToolTip)
+{
+    m_two = true;
+    m_keys[0] = first;
+    m_keys[1] = second;
+    m_keyTips[0] = firstToolTip;
+    m_keyTips[1] = secondToolTip;
+    m_secondColor = secondColor;
+    for (auto *m : m_mirrors)
+        m->setSeriesKeys(first, firstToolTip, second, secondColor, secondToolTip);
+    const Theme theme = Theme::fromPalette(palette());
+    m_first->key->set(first, theme.color(m_category), false);
+    m_first->setDescription(firstToolTip);
+    m_second->key->set(second, theme.color(secondColor), true);
+    m_second->setValueColor(theme.color(secondColor));
+    m_second->setDescription(secondToolTip);
+    m_second->setValue(QStringLiteral("–"), QString());
+    // As high as the first block: keys on one line, values on the bottom.
+    m_second->setFixedHeight(m_first->sizeHint().height());
+    m_second->show();
+    // Pointing at a value (or tabbing to it) brings its series forward.
+    int index = 0;
+    for (ValueBlock *block : {m_first, m_second}) {
+        block->setFocusPolicy(Qt::TabFocus);
+        block->onHover = [this, index](bool on) { m_chart->setHighlight(on ? index : -1); };
+        ++index;
+    }
+    // The averages move into the tooltips.
+    m_average->hide();
+    m_average->clear();
+}
+
+void SensorCard::setSecondValue(const QString &value, const QString &unit)
+{
+    m_values[1] = value;
+    m_units[1] = unit;
+    for (auto *m : m_mirrors)
+        m->setSecondValue(value, unit);
+    m_second->setValue(value, unit);
+}
+
+void SensorCard::setSecondAverage(const QString &text)
+{
+    m_averages[1] = text;
+    for (auto *m : m_mirrors)
+        m->setSecondAverage(text);
+    m_second->setAverage(text);
+}
