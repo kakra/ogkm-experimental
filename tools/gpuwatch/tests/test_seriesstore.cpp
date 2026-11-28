@@ -194,6 +194,38 @@ private slots:
         QCOMPARE(s.recentMean(21 * second, window), 15.5);
     }
 
+    void rangeSamplesKeepTheirExtremesThroughMerges()
+    {
+        SeriesStore s(SeriesStore::Config{4, 2, 4});
+        // Frame times: mean 16.7 ms, one sample with a 120 ms spike that
+        // ends up in a merged bucket.
+        for (int i = 0; i < 40; ++i)
+            s.addRange(kStep * (i + 1), 16.0, i == 30 ? 120.0 : 17.5, 16.7, kStep);
+        double hi = 0, lo = 1e9, sum = 0;
+        uint32_t n = 0;
+        s.forEachNewestFirst([&](const Bucket &b, int) {
+            hi = std::max(hi, b.max);
+            lo = std::min(lo, b.min);
+            sum += b.sum;
+            n += b.n;
+        });
+        QCOMPARE(hi, 120.0);
+        QCOMPARE(lo, 16.0);
+        QVERIFY(std::abs(sum / n - 16.7) < 1e-9);
+        const auto stats = s.windowStats(kStep * 40, kStep * 2);
+        QCOMPARE(stats.max, 17.5);
+    }
+
+    void rangeSampleWithoutDataIsAGap()
+    {
+        SeriesStore s;
+        s.addRange(kStep, NAN, NAN, NAN, kStep);
+        QVERIFY(s.tier(0).back().empty());
+        s.addRange(2 * kStep, NAN, NAN, 5.0, kStep);
+        QCOMPARE(s.tier(0).back().min, 5.0);
+        QCOMPARE(s.tier(0).back().max, 5.0);
+    }
+
     void windowStatsAndBucketAt()
     {
         SeriesStore s;

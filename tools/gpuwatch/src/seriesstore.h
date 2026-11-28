@@ -59,6 +59,11 @@ public:
     // "no data". interval_ns is the time since the previous sample; 0
     // uses the distance to the previous sample's time.
     void add(int64_t t_ns, double value, int64_t interval_ns = 0);
+    // A sample that summarizes several values of its interval, e.g. the
+    // frame times of a quarter second: its bucket spans min..max with the
+    // given mean, so a single spike survives every merge. NaN mean for no
+    // data.
+    void addRange(int64_t t_ns, double min, double max, double mean, int64_t interval_ns = 0);
 
     int tierCount() const { return static_cast<int>(m_tiers.size()); }
     // Buckets of one tier, oldest first.

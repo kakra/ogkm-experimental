@@ -45,6 +45,11 @@ int SeriesStore::capacity(int index) const
 
 void SeriesStore::add(int64_t t_ns, double value, int64_t interval_ns)
 {
+    addRange(t_ns, value, value, value, interval_ns);
+}
+
+void SeriesStore::addRange(int64_t t_ns, double min, double max, double mean, int64_t interval_ns)
+{
     if (interval_ns <= 0)
         interval_ns = m_haveLast ? std::max<int64_t>(t_ns - m_lastNs, 0) : 0;
 
@@ -52,9 +57,11 @@ void SeriesStore::add(int64_t t_ns, double value, int64_t interval_ns)
     b.end_ns = t_ns;
     b.span_ns = interval_ns;
     b.samples = 1;
-    if (!std::isnan(value)) {
+    if (!std::isnan(mean)) {
         b.n = 1;
-        b.min = b.max = b.sum = b.last = value;
+        b.sum = b.last = mean;
+        b.min = std::isnan(min) ? mean : std::min(min, mean);
+        b.max = std::isnan(max) ? mean : std::max(max, mean);
     }
 
     m_lastNs = t_ns;
