@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <QColor>
+#include <QPoint>
+#include <QString>
+#include <QWidget>
+
+#include <cstdint>
+#include <vector>
+
+#include "statestrip.h"
+
+class ChartWidget;
+class QGridLayout;
+class QVBoxLayout;
+class QButtonGroup;
+class QHBoxLayout;
+class QLabel;
+class QStackedWidget;
+class QTimer;
+class SensorCard;
+class SeriesStore;
+
+// The detail page of one category: the card's header and chart in large,
+// mirrored from the overview card, and a table of min, max and mean of
+// each series over the last 10 s, minute and quarter hour.
+class DetailView : public QWidget
+{
+public:
+    struct Series
+    {
+        QString name;
+        const SeriesStore *store = nullptr;
+        QString unit;
+        int decimals = 0;
+        bool counter = false;   // counts per sample: shown as rate per second
+        double scale = 1.0;     // stored value * scale = shown value
+    };
+
+    DetailView(SensorCard *overview, std::vector<Series> series, QWidget *parent = nullptr);
+
+    SensorCard *card() const { return m_card; }
+    ChartWidget *mainChart() const;
+    const std::vector<Series> &series() const { return m_series; }
+
+    // A reference chart option under the main chart: the series `only`
+    // (all if empty) of another card's chart, on the same time axis. The
+    // first option added is shown first; chips switch between them, and
+    // the choice stays for the session. value describes the series whose
+    // current value the reference line shows.
+    void addReference(const QString &label, SensorCard *source, std::vector<int> only,
+                      const Series &value);
+
+    // State bands under the main chart (see StateStrip).
+    void addStateStrip(std::vector<StateStrip::Row> rows);
+
+    // Updates the table; cheap when the page is hidden.
+    void refresh(int64_t now_ns);
+
+    // Updates the current value of the reference; also cheap when hidden.
+    void refreshLive(int64_t now_ns);
+    // Removes the crosshair and its tooltip, e.g. before a screenshot.
+    void clearCrosshair();
+
+protected:
+    // Mouse moves over the charts and strips drive the crosshair.
+    bool eventFilter(QObject *watched, QEvent *event) override;
+    void changeEvent(QEvent *event) override;
+
+private:
+    QVBoxLayout *m_layout;
+    SensorCard *m_card;
+    std::vector<Series> m_series;
+    std::vector<std::vector<QLabel *>> m_cells;  // per series: 9 values
+    std::vector<QLabel *> m_mutedLabels;          // table headings
+
+    struct Reference
+    {
+        QString label;
+        Series value;
+        Category color;
+        ChartWidget *chart;
+    };
+    QWidget *m_stripPanel = nullptr;
+    StateStrip *m_strip = nullptr;
+    QWidget *m_refPanel = nullptr;
+    QLabel *m_refName = nullptr;
+    QLabel *m_refValue = nullptr;
+    QHBoxLayout *m_chips = nullptr;
+    QButtonGroup *m_chipGroup = nullptr;
+    QStackedWidget *m_refCharts = nullptr;
+    std::vector<Reference> m_refs;
+    int m_ref = -1;
+    void showReference(int index);
+
+    // The crosshair, set at most every 16 ms.
+    void track(QWidget *on);
+    void applyCrosshair();
+    QString describe(double age) const;
+    QTimer *m_crosshairTimer = nullptr;
+    double m_pendingAge = 0;
+    QPoint m_pendingGlobal;
+};

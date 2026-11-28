@@ -1,0 +1,358 @@
+// SPDX-License-Identifier: MIT
+#include "detailview.h"
+
+#include <QButtonGroup>
+#include <QFont>
+#include <QPainter>
+#include <QStackedWidget>
+#include <QMouseEvent>
+#include <QTimer>
+#include <QToolButton>
+#include <QToolTip>
+#include <QGridLayout>
+#include <QLabel>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+
+#include "chartwidget.h"
+#include "sensorcard.h"
+#include "seriesstore.h"
+#include "theme.h"
+
+namespace {
+
+constexpr double kSamplesPerSecond = 4;     // counters are summed per sample
+constexpr int64_t kSecond = 1'000'000'000;
+constexpr int64_t kWindows[] = {10 * kSecond, 60 * kSecond, 900 * kSecond};
+
+QString format(double v, int decimals)
+{
+    return std::isnan(v) ? QStringLiteral("–") : QString::number(v, 'f', decimals);
+}
+
+// A rounded panel like a card, for the reference chart.
+class Panel : public QWidget
+{
+public:
+    using QWidget::QWidget;
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        paintCard(p, this);
+    }
+};
+
+} // namespace
+
+DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget *parent)
+    : QWidget(parent)
+    , m_series(std::move(series))
+{
+    m_card = new SensorCard(overview->title(), overview->source(), overview->category(), this);
+    overview->addMirror(m_card);
+
+    // Min, max and mean per series and window, in tabular figures.
+    auto *table = new QWidget(this);
+    auto *grid = new QGridLayout(table);
+    grid->setContentsMargins(14, 4, 14, 4);
+    grid->setHorizontalSpacing(18);
+    grid->setVerticalSpacing(6);
+    QFont figures = font();
+    figures.setFeature(QFont::Tag("tnum"), 1);
+    QFont head = font();
+    head.setPointSizeF(head.pointSizeF() * 0.85);
+    const QColor muted = Theme::fromPalette(palette()).muted;
+    auto mutedLabel = [&](const QString &text, Qt::Alignment align) {
+        auto *l = new QLabel(text, table);
+        l->setFont(head);
+        l->setForegroundRole(QPalette::WindowText);
+        QPalette p = l->palette();
+        p.setColor(QPalette::WindowText, muted);
+        l->setPalette(p);
+        l->setAlignment(align);
+        m_mutedLabels.push_back(l);
+        return l;
+    };
+    const QString windows[] = {tr("10 s"), tr("1 min"), tr("15 min")};
+    for (int w = 0; w < 3; ++w)
+        grid->addWidget(mutedLabel(windows[w], Qt::AlignCenter), 0, 1 + 3 * w, 1, 3);
+    const QString columns[] = {tr("min"), tr("max"), tr("avg")};
+    for (int c = 0; c < 9; ++c)
+        grid->addWidget(mutedLabel(columns[c % 3], Qt::AlignRight), 1, 1 + c);
+    int row = 2;
+    for (const auto &s : m_series) {
+        auto *name = new QLabel(s.counter ? tr("%1 (/s)").arg(s.name)
+                                          : QStringLiteral("%1 (%2)").arg(s.name, s.unit),
+                                table);
+        name->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        grid->addWidget(name, row, 0);
+        std::vector<QLabel *> cells;
+        for (int c = 0; c < 9; ++c) {
+            auto *cell = new QLabel(QStringLiteral("–"), table);
+            cell->setFont(figures);
+            cell->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            grid->addWidget(cell, row, 1 + c);
+            cells.push_back(cell);
+        }
+        m_cells.push_back(std::move(cells));
+        ++row;
+    }
+    // A compact block: the names right next to the numbers, spare width
+    // outside the table.
+    auto *tableRow = new QHBoxLayout;
+    tableRow->setContentsMargins(0, 0, 0, 0);
+    tableRow->addStretch(1);
+    tableRow->addWidget(table);
+
+    // The reference: one line with name, value and chips, and the chart;
+    // hidden until an option is added.
+    m_refPanel = new Panel(this);
+    m_refPanel->setBackgroundRole(QPalette::Base);
+    m_refPanel->setAttribute(Qt::WA_OpaquePaintEvent);
+    m_refName = new QLabel(m_refPanel);
+    m_refValue = new QLabel(m_refPanel);
+    QFont bold = m_refValue->font();
+    bold.setWeight(QFont::DemiBold);
+    bold.setFeature(QFont::Tag("tnum"), 1);
+    m_refValue->setFont(bold);
+    m_refValue->setForegroundRole(QPalette::WindowText);
+    m_chips = new QHBoxLayout;
+    m_chips->setSpacing(6);
+    m_chipGroup = new QButtonGroup(this);
+    m_chipGroup->setExclusive(true);
+    m_refCharts = new QStackedWidget(m_refPanel);
+    auto *line = new QHBoxLayout;
+    line->setSpacing(10);
+    line->addWidget(m_refName);
+    line->addWidget(m_refValue);
+    line->addStretch();
+    line->addLayout(m_chips);
+    auto *refLayout = new QVBoxLayout(m_refPanel);
+    refLayout->setContentsMargins(14, 8, 14, 10);
+    refLayout->setSpacing(6);
+    refLayout->addLayout(line);
+    refLayout->addWidget(m_refCharts, 1);
+    m_refPanel->hide();
+
+    m_layout = new QVBoxLayout(this);
+    m_layout->setContentsMargins(20, 16, 20, 20);
+    m_layout->setSpacing(14);
+    m_stripPanel = new Panel(this);
+    m_stripPanel->setBackgroundRole(QPalette::Base);
+    m_stripPanel->setAttribute(Qt::WA_OpaquePaintEvent);
+    m_stripPanel->hide();
+
+    m_layout->addWidget(m_card, 55);
+    m_layout->addWidget(m_stripPanel);
+    m_layout->addWidget(m_refPanel, 18);
+    m_layout->addLayout(tableRow);
+
+    m_crosshairTimer = new QTimer(this);
+    m_crosshairTimer->setSingleShot(true);
+    m_crosshairTimer->setInterval(16);
+    connect(m_crosshairTimer, &QTimer::timeout, this, &DetailView::applyCrosshair);
+    track(mainChart());
+}
+
+void DetailView::track(QWidget *on)
+{
+    on->setMouseTracking(true);
+    on->installEventFilter(this);
+}
+
+bool DetailView::eventFilter(QObject *watched, QEvent *event)
+{
+    auto *widget = qobject_cast<QWidget *>(watched);
+    if (event->type() == QEvent::MouseMove && widget && widget->width() > 0) {
+        auto *move = static_cast<QMouseEvent *>(event);
+        // Charts and strips span the same x range; the plot is the full
+        // width of the widget.
+        const double x = std::clamp(move->position().x() / widget->width(), 0.0, 1.0);
+        m_pendingAge = mainChart()->timeAxis().ageOf(x);
+        m_pendingGlobal = move->globalPosition().toPoint();
+        if (!m_crosshairTimer->isActive())
+            m_crosshairTimer->start();
+    } else if (event->type() == QEvent::Leave) {
+        m_crosshairTimer->stop();
+        clearCrosshair();
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+void DetailView::applyCrosshair()
+{
+    const double age = m_pendingAge;
+    mainChart()->setCrosshair(age);
+    if (m_ref >= 0)
+        m_refs[size_t(m_ref)].chart->setCrosshair(age);
+    if (m_strip)
+        m_strip->setCrosshair(age);
+    QToolTip::showText(m_pendingGlobal, describe(age), this);
+}
+
+void DetailView::clearCrosshair()
+{
+    mainChart()->setCrosshair(std::nan(""));
+    for (const auto &r : m_refs)
+        r.chart->setCrosshair(std::nan(""));
+    if (m_strip)
+        m_strip->setCrosshair(std::nan(""));
+    QToolTip::hideText();
+}
+
+QString DetailView::describe(double age) const
+{
+    const int64_t now = mainChart()->now();
+    QStringList lines;
+    const int seconds = int(std::round(age));
+    lines << (seconds < 60 ? tr("-%1 s").arg(seconds)
+                           : tr("-%1:%2 min").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0')));
+    auto value = [&](const Series &s) {
+        const Bucket *b = s.store->bucketAt(now, int64_t(age * 1e9));
+        if (!b || b->empty())
+            return QStringLiteral("%1: –").arg(s.name);
+        if (s.counter)
+            return tr("%1: %2 events").arg(s.name).arg(b->sum, 0, 'f', 0);
+        return QStringLiteral("%1: %2 %3").arg(s.name, format(b->avg() * s.scale, s.decimals), s.unit);
+    };
+    for (const Series &s : m_series)
+        lines << value(s);
+    if (m_ref >= 0)
+        lines << value(m_refs[size_t(m_ref)].value);
+    if (m_strip) {
+        const QString states = m_strip->describe(age);
+        if (!states.isEmpty())
+            lines << states;
+    }
+    return lines.join(QLatin1Char('\n'));
+}
+
+void DetailView::addReference(const QString &label, SensorCard *source, std::vector<int> only,
+                              const Series &value)
+{
+    auto *chart = new ChartWidget(m_refCharts);
+    chart->setMinimumHeight(60);
+    track(chart);
+    source->chart()->addMirror(chart, only);
+    m_refCharts->addWidget(chart);
+    const int index = int(m_refs.size());
+    const int first = only.empty() ? 0 : only.front();
+    const Category color = source->chart()->series().size() > size_t(first)
+                               ? source->chart()->series()[size_t(first)].category
+                               : source->category();
+    m_refs.push_back({label, value, color, chart});
+
+    auto *chip = new QToolButton(m_refPanel);
+    chip->setText(label);
+    chip->setCheckable(true);
+    chip->setAutoRaise(true);
+    chip->setToolTip(tr("Show %1 under the chart").arg(label));
+    m_chipGroup->addButton(chip, index);
+    m_chips->addWidget(chip);
+    connect(chip, &QToolButton::clicked, this, [this, index]() { showReference(index); });
+    // A single option needs no chip.
+    for (auto *b : m_chipGroup->buttons())
+        b->setVisible(m_refs.size() > 1);
+
+    m_refPanel->show();
+    if (m_ref < 0)
+        showReference(0);
+}
+
+void DetailView::addStateStrip(std::vector<StateStrip::Row> rows)
+{
+    m_strip = new StateStrip(mainChart(), std::move(rows), m_stripPanel);
+    track(m_strip);
+    auto *layout = new QVBoxLayout(m_stripPanel);
+    layout->setContentsMargins(14, 8, 14, 8);
+    layout->addWidget(m_strip);
+}
+
+void DetailView::changeEvent(QEvent *event)
+{
+    // A colour scheme switch: the colours set on labels follow.
+    if (event->type() == QEvent::PaletteChange) {
+        const Theme theme = Theme::fromPalette(palette());
+        for (QLabel *l : m_mutedLabels) {
+            QPalette p = l->palette();
+            p.setColor(QPalette::WindowText, theme.muted);
+            l->setPalette(p);
+        }
+        if (m_ref >= 0) {
+            QPalette p = m_refValue->palette();
+            p.setColor(QPalette::WindowText, theme.color(m_refs[size_t(m_ref)].color));
+            m_refValue->setPalette(p);
+        }
+    }
+    QWidget::changeEvent(event);
+}
+
+void DetailView::showReference(int index)
+{
+    m_ref = index;
+    const Reference &r = m_refs[size_t(index)];
+    m_refCharts->setCurrentIndex(index);
+    m_chipGroup->button(index)->setChecked(true);
+    m_refName->setText(r.label);
+    QPalette p = m_refValue->palette();
+    p.setColor(QPalette::WindowText, Theme::fromPalette(palette()).color(r.color));
+    m_refValue->setPalette(p);
+    m_refValue->clear();
+    refreshLive(r.chart->now());
+}
+
+void DetailView::refreshLive(int64_t now_ns)
+{
+    if (!isVisible())
+        return;
+    if (m_strip) {
+        if (m_strip->updateRows()) {
+            m_stripPanel->setVisible(!m_strip->isEmpty());
+            m_stripPanel->setToolTip(m_strip->rowNames().join(QLatin1Char('\n')));
+        }
+        m_strip->update();
+    }
+    if (m_ref < 0)
+        return;
+    const Series &s = m_refs[size_t(m_ref)].value;
+    QString text;
+    if (s.counter) {
+        const double mean = s.store->recentMean(now_ns, kWindows[0]);
+        text = tr("%1 /s").arg(format(mean * kSamplesPerSecond, 1));
+    } else {
+        const auto &t0 = s.store->tier(0);
+        const double v = t0.empty() || t0.back().empty() ? std::nan("") : t0.back().last;
+        text = QStringLiteral("%1 %2").arg(format(v * s.scale, s.decimals), s.unit);
+    }
+    if (m_refValue->text() != text)
+        m_refValue->setText(text);
+}
+
+ChartWidget *DetailView::mainChart() const
+{
+    return m_card->chart();
+}
+
+void DetailView::refresh(int64_t now_ns)
+{
+    if (!isVisible())
+        return;
+    for (size_t i = 0; i < m_series.size(); ++i) {
+        const Series &s = m_series[i];
+        for (int w = 0; w < 3; ++w) {
+            auto st = s.store->windowStats(now_ns, kWindows[w]);
+            const double scale = s.counter ? kSamplesPerSecond : s.scale;
+            const double v[] = {st.min * scale, st.max * scale, st.avg * scale};
+            for (int c = 0; c < 3; ++c) {
+                QLabel *cell = m_cells[i][size_t(3 * w + c)];
+                const QString text = format(v[c], s.counter ? 1 : s.decimals);
+                if (cell->text() != text)
+                    cell->setText(text);
+            }
+        }
+    }
+}
