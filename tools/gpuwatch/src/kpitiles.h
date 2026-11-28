@@ -15,7 +15,9 @@ class KpiTile : public QWidget
 {
 public:
     KpiTile(const QString &label, const QString &toolTip, QWidget *parent = nullptr);
-    void setValue(const QString &value, const QString &unit, const QString &detail, bool warn = false);
+    // warn 0..1: how strongly the value shows in the warning colour (see
+    // Glow), 0 neutral.
+    void setValue(const QString &value, const QString &unit, const QString &detail, double warn = 0);
     // A tooltip that changes with the values, after the fixed one.
     void setDetails(const QString &text);
 
@@ -30,7 +32,7 @@ private:
     QLabel *m_value = nullptr;
     QLabel *m_unit = nullptr;
     QLabel *m_detail = nullptr;
-    bool m_warn = false;
+    double m_warn = 0;
     QString m_toolTip;
 };
 

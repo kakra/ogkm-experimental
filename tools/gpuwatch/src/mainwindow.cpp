@@ -1788,9 +1788,12 @@ void MainWindow::restartCpu()
     m_memoryCgroup.setPath(cgroup.empty() ? std::string() : cgroup + "/memory.pressure");
     m_ioSystem.setPath("/proc/pressure/io");
     m_memorySystem.setPath("/proc/pressure/memory");
+    m_cpuCgroup.setPath(cgroup.empty() ? std::string() : cgroup + "/cpu.pressure");
+    m_cpuSystem.setPath("/proc/pressure/cpu");
     for (SeriesStore *store : {m_gpuShareView, m_waitShareView, m_delayView, m_stallView,
                                m_verdictViews[0], m_verdictViews[1], m_verdictViews[2],
-                               m_verdictViews[3], m_verdictViews[4], m_verdictViews[5]}) {
+                               m_verdictViews[3], m_verdictViews[4], m_verdictViews[5],
+                               m_verdictViews[6]}) {
         if (store)
             *store = SeriesStore();
     }
@@ -1934,7 +1937,7 @@ void MainWindow::updateKpis(const FrameClient *c, int64_t now)
     };
     const double mean = m_fpsView->recentMean(now, 60'000'000'000LL);
     m_kpis[Low1]->setValue(fps(s.low1_60s), tr("fps"), tenSeconds(s.low1_10s, tr("fps")),
-                        !std::isnan(mean) && s.low1_60s < 0.5 * mean);
+                           m_kpiGlow[Low1].update(now, !std::isnan(mean) && s.low1_60s < 0.5 * mean));
     m_kpis[Low01]->setValue(fps(s.low01_60s), tr("fps"),
                         std::isnan(s.low01_60s) ? tr("needs 1000 frames")
                                                 : tenSeconds(s.low01_10s, tr("fps")));
@@ -1981,7 +1984,7 @@ void MainWindow::updateKpis(const FrameClient *c, int64_t now)
                                        : QStringLiteral("–"),
                               tr("%"),
                               m_cpu.ok ? QString::fromStdString(m_cpu.busiestName) : QString(),
-                              m_cpu.ok && m_cpu.busiest > 90);
+                              m_kpiGlow[Busiest].update(now, m_cpu.ok && m_cpu.busiest > 90));
     m_kpis[ProcessCpu]->setValue(m_cpu.ok ? number(smooth("kpi-process", m_cpu.process, now), 2)
                                           : QStringLiteral("–"),
                                  tr("cores"), tr("all threads"));
@@ -2098,13 +2101,15 @@ void MainWindow::buildBottleneckPage()
     // shares of the verdicts in their time.
     m_verdictStrip->setStack(0, {{tr("GPU"), m_verdictViews[1], Category::Utilization},
                                  {tr("CPU"), m_verdictViews[2], Category::ClockAlt},
+                                 {tr("CPU · all cores"), m_verdictViews[6], Category::Power},
                                  {tr("CPU contention"), m_verdictViews[3], Category::Pressure},
                                  {tr("I/O / memory stalls"), m_verdictViews[5], Category::Memory},
                                  {tr("VSync / cap"), m_verdictViews[0], Category::Clock},
                                  {tr("Unclear"), m_verdictViews[4], Category::Bus}});
 
     m_verdictStrip->setToolTip(tr("The bottleneck over time: blue VSync / cap, green GPU, orange "
-                                  "CPU, red CPU contention, purple I/O or memory stalls, beige "
+                                  "CPU (one thread), yellow CPU (all cores), red CPU contention, purple I/O or memory "
+                                  "stalls, beige "
                                   "unclear"));
     static_cast<QVBoxLayout *>(m_gpuShareCard->layout())->addWidget(m_verdictStrip);
 
@@ -2172,7 +2177,7 @@ void MainWindow::buildBottleneckPage()
     auto *grid = new QGridLayout;
     grid->setHorizontalSpacing(24);
     grid->setVerticalSpacing(1);
-    const QStringList heads = {tr("Thread"), tr("CPU, % of a core"), tr("Run delay, %"),
+    const QStringList heads = {tr("Thread"), tr("TID"), tr("CPU, % of a core"), tr("Run delay, %"),
                                tr("Major faults/s"), tr("I/O wait, %"), QString()};
     for (int c = 0; c < heads.size(); ++c) {
         auto *h = new QLabel(heads[c], table);
@@ -2187,12 +2192,12 @@ void MainWindow::buildBottleneckPage()
         for (int c = 0; c < int(heads.size()); ++c) {
             auto *l = new QLabel(table);
             l->setForegroundRole(QPalette::WindowText);
-            grid->addWidget(l, r + 1, c, c == 0 || c == 5 ? Qt::AlignLeft : Qt::AlignRight);
+            grid->addWidget(l, r + 1, c, c == 0 || c == 6 ? Qt::AlignLeft : Qt::AlignRight);
             cells.push_back(l);
         }
         m_threadRows.push_back(cells);
     }
-    grid->setColumnStretch(6, 1);
+    grid->setColumnStretch(7, 1);
     // Block I/O waits per thread need kernel.task_delayacct.
     m_threadGrid = grid;
     static_cast<QVBoxLayout *>(table->layout())->setContentsMargins(20, 10, 20, 10);
@@ -2226,6 +2231,8 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     FrameClient::Window w;
     const PressureSource::Share ioC = m_ioCgroup.sample(now), memC = m_memoryCgroup.sample(now);
     const PressureSource::Share ioS = m_ioSystem.sample(now), memS = m_memorySystem.sample(now);
+    const PressureSource::Share cpuC = m_cpuCgroup.sample(now), cpuS = m_cpuSystem.sample(now);
+    const double systemCores = m_systemCpu.sample();
     double faults = 0;
     for (const auto &u : m_cpu.top)
         faults += u.majorFaults;
@@ -2244,6 +2251,11 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
         in.systemIoStall = ioS.some;
         in.systemMemoryStall = memS.some;
         in.majorFaults = m_cpu.ok ? faults : NAN;
+        in.cpuPressure = cpuC.some;
+        in.systemCpuPressure = cpuS.some;
+        in.processCores = m_cpu.ok ? m_cpu.process : NAN;
+        in.systemBusyCores = systemCores;
+        in.busyThreads = m_cpu.ok ? m_cpu.busyThreads : 0;
         if (m_cpu.ok) {
             in.busiest = m_cpu.busiest;
             in.busiestName = m_cpu.busiestName;
@@ -2260,7 +2272,7 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
                              ? NAN
                              : 100 * std::max(std::isnan(io) ? 0.0 : io, std::isnan(memory) ? 0.0 : memory);
     m_stallView->add(now, c && !c->ended ? stall : NAN, interval);
-    for (int v = 0; v < 6; ++v)
+    for (int v = 0; v < 7; ++v)
         m_verdictViews[v]->add(now, result.verdict == Verdict::None ? NAN : double(int(result.verdict) == v + 1),
                                interval);
     m_ranking.update(now, m_cpu.top);
@@ -2270,8 +2282,8 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     m_verdicts.push_back(result);
     while (m_verdicts.size() > 8)
         m_verdicts.pop_front();
-    // One count per Verdict, Io the last.
-    constexpr int kVerdicts = int(Verdict::Io) + 1;
+    // One count per Verdict, CpuAll the last.
+    constexpr int kVerdicts = int(Verdict::CpuAll) + 1;
     int counts[kVerdicts] = {};
     for (const Result &r : m_verdicts)
         ++counts[int(r.verdict)];
@@ -2305,6 +2317,11 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
                    .arg(pct(ioC.some), pct(memC.some),
                         cgroupSeen ? QString() : tr(" (cgroup out of sight)"))
             << tr("I/O and memory stalls, system-wide: %1 % / %2 %").arg(pct(ioS.some), pct(memS.some))
+            << tr("Waits for a core, the application's cgroup: %1 %%2; system-wide: %3 %")
+                   .arg(pct(cpuC.some), cgroupSeen ? QString() : tr(" (out of sight)"), pct(cpuS.some))
+            << tr("Cores busy: %1 by the application, %2 of %3 in all")
+                   .arg(number(m_cpu.ok ? m_cpu.process : NAN, 1), number(systemCores, 1))
+                   .arg(m_systemCpu.cores())
             << tr("Major page faults: %1/s; longest frame %2 × the median")
                    .arg(number(faults, 0), number(w.spike, 1));
         if (!m_shownVerdict.certain)
@@ -2329,7 +2346,7 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     // The dot in the verdict's colour of the bar under the first chart.
     static const Category colors[] = {Category::Clock, Category::Clock, Category::Utilization,
                                       Category::ClockAlt, Category::Pressure, Category::Bus,
-                                      Category::Memory};
+                                      Category::Memory, Category::Power};
     const Theme theme = Theme::fromPalette(palette());
     QPalette dot = m_verdictDot->palette();
     if (const QColor c = theme.color(colors[int(m_shownVerdict.verdict)]); dot.color(QPalette::WindowText) != c) {
@@ -2358,16 +2375,43 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
         const bool have = r < rows.size();
         const auto *u = have ? &rows[r] : nullptr;
         m_threadRows[r][0]->setText(have ? QString::fromStdString(u->name) : QString());
-        m_threadRows[r][1]->setText(have ? number(u->cpu, 1) : QString());
-        m_threadRows[r][2]->setText(have ? number(u->delay, 1) : QString());
-        m_threadRows[r][3]->setText(have ? number(u->majorFaults, 0) : QString());
-        m_threadRows[r][4]->setText(have ? number(u->ioWait, 1) : QString());
-        m_threadRows[r][5]->setText(have && u->foreign ? tr("overlay, ignored") : QString());
+        m_threadRows[r][1]->setText(have ? QString::number(u->tid) : QString());
+        m_threadRows[r][2]->setText(have ? number(u->cpu, 1) : QString());
+        m_threadRows[r][3]->setText(have ? number(u->delay, 1) : QString());
+        m_threadRows[r][4]->setText(have ? number(u->majorFaults, 0) : QString());
+        m_threadRows[r][5]->setText(have ? number(u->ioWait, 1) : QString());
+        m_threadRows[r][6]->setText(have && u->foreign ? tr("overlay, ignored") : QString());
+        // A thread of the application that holds a core or waits for one
+        // shows red, and fades back after.
+        double glow = 0;
+        if (have) {
+            const bool hot = !u->foreign && (u->cpu >= bottleneck::kThreadBusy
+                                             || u->delay >= bottleneck::kContentionDelay);
+            glow = m_threadGlow[u->tid].update(now, hot);
+        }
+        const Theme theme = Theme::fromPalette(palette());
+        const QColor a = theme.text, red = theme.color(Category::Pressure);
+        const float t = float(glow);
+        const QColor color = QColor::fromRgbF(a.redF() + t * (red.redF() - a.redF()),
+                                              a.greenF() + t * (red.greenF() - a.greenF()),
+                                              a.blueF() + t * (red.blueF() - a.blueF()));
+        for (QLabel *cell : m_threadRows[r]) {
+            QPalette p = cell->palette();
+            if (p.color(QPalette::WindowText) != color) {
+                p.setColor(QPalette::WindowText, color);
+                cell->setPalette(p);
+            }
+        }
+    }
+    // Glows of threads that are gone.
+    for (auto it = m_threadGlow.begin(); it != m_threadGlow.end();) {
+        const bool listed = std::any_of(rows.begin(), rows.end(), [&](const auto &row) { return row.tid == it->first; });
+        it = listed ? std::next(it) : m_threadGlow.erase(it);
     }
     // The I/O wait column only with delay accounting.
     const bool ioWait = m_threadCpu.hasIoWait();
     for (int r = 0; r <= int(m_threadRows.size()); ++r) {
-        if (QLayoutItem *item = m_threadGrid->itemAtPosition(r, 4); item && item->widget())
+        if (QLayoutItem *item = m_threadGrid->itemAtPosition(r, 5); item && item->widget())
             item->widget()->setVisible(ioWait);
     }
 }

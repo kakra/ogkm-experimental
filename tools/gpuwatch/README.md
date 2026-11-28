@@ -229,9 +229,10 @@ ready but waited for a core, from `schedstat`). The rules, in this order:
 |---|---|
 | GPU | The GPU was busy for at least 90 % of the frame time. Checked first: when the GPU works through the frame, the CPU side's waits are waits for it. |
 | I/O / memory stalls | The application's tasks stalled on I/O or memory for at least 10 % of the time (pressure stall information of its cgroup, `io.pressure` and `memory.pressure`), and the frames show it: the longest frame at least twice the median, or at least 50 major page faults a second. Before the cap rules, as stalls explain bad frames that a cap does not. Where the application's cgroup is out of sight (gpuwatch in another cgroup namespace, e.g. a container), the system's pressure (`/proc/pressure/`) stands in and the verdict gets a "?". |
-| VSync / cap | With vsync (FIFO), the presenting thread waits for at least 30 % of the frame time. Or: steady frame times (P95 at most 1.1 × median) while the GPU stays below 75 % and no thread above 75 % of a core, e.g. a frame limiter in the game or in DXVK. |
-| CPU · *thread* | A thread of the application at 90 % of a core or more while the GPU stays below 75 %. |
-| CPU contention | The busiest thread waits for a core for at least 20 % of the time: other load takes the CPU. |
+| VSync / cap | With vsync (FIFO), the presenting thread waits for at least 30 % of the frame time and the frames are steady (P95 at most 1.25 × median, no frame twice the median). Load beside it does not hold such frames back; when at least 4 threads of the application are busy (75 % of a core) or its tasks wait for cores, the verdict says "· CPU busy in background", e.g. during shader compilation that the game keeps up with. Also: steady frame times (P95 at most 1.1 × median) while the GPU stays below 75 % and no thread above 75 % of a core, e.g. a frame limiter in the game or in DXVK. |
+| CPU · all cores | The frames suffer (unsteady, or not at the cap), the application's tasks wait for a core for at least 20 % of the time (`cpu.pressure` of its cgroup), and the application itself used at least 60 % of the busy core time of the system (`/proc/stat`): it saturates all cores, e.g. shader compilation. With fewer cores the same load hits this sooner. |
+| CPU · *thread* | A thread of the application at 90 % of a core or more while the GPU stays below 75 %: one thread limits, the cores beside it have room. |
+| CPU contention | As for all cores, but the busy core time is mostly other processes' (a build, a browser, a backup); without pressure information: the busiest thread waits for a core for at least 20 % of the time. |
 | Unclear | None of these: sync stalls, shader compilation, I/O, a limiter that does not keep the frames steady, or a driver-bound application. |
 
 Without GPU time (no measurement) the GPU rule cannot be checked and the
@@ -243,9 +244,12 @@ bar of the verdicts over time under it (one colour each, older merged
 stretches stacked by their shares, the shares in its tooltip), a second card
 the waits (present wait and run delay), and a table lists the busiest
 threads, smoothed over 3 s and sorted lazily so rows only move when a thread
-stays ahead for 2 s. A badge next to the application choice on the Frames
-page and on the Frames card of the overview shows the verdict; a click opens
-the page.
+stays ahead for 2 s. Threads of the application at 90 % of a core or waiting
+20 % of the time for one show red, with their thread id; as all warnings on
+the Frames and Bottleneck pages, the colour stays at half strength for 5 s
+after the condition ended and then fades back over 2 s. A badge next to the
+application choice on the Frames page and on the Frames card of the overview
+shows the verdict; a click opens the page.
 
 The Waiting card also shows, in purple, the share of time the
 application's tasks stalled on I/O or memory, taken from the increase of

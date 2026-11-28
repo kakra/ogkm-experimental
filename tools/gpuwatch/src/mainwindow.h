@@ -169,6 +169,7 @@ private:
     // GPU max, busiest thread, application CPU, waiting for images.
     enum Kpi { Low1, Low01, Slowest, GpuTime, GpuMax, Busiest, ProcessCpu, Waiting };
     std::vector<KpiTile *> m_kpis;
+    Glow m_kpiGlow[8];          // warnings fade back, per tile
     QStackedWidget *m_framesStack = nullptr;
 
     // What limits the frames, per sample over the last second, and the
@@ -186,6 +187,7 @@ private:
     SensorCard *m_waitCard = nullptr;
     std::vector<std::vector<QLabel *>> m_threadRows;   // name, CPU, delay, note
     ThreadRanking m_ranking;                           // the table's calm order
+    std::map<int, Glow> m_threadGlow;                  // red rows, by tid
     QGridLayout *m_threadGrid = nullptr;             // the table, for hiding a column
     static constexpr size_t kTableRows = 5;
     SeriesStore *m_gpuShareView = nullptr;      // % of the frame time
@@ -193,11 +195,15 @@ private:
     SeriesStore *m_delayView = nullptr;         // run delay of the busiest thread, %
     // Per verdict 0/1 each sample, in the order of bottleneck::Verdict from
     // Cap on; a bucket's mean is that verdict's share of its time.
-    SeriesStore *m_verdictViews[6] = {};
+    SeriesStore *m_verdictViews[7] = {};
     // I/O and memory pressure of the chosen application's cgroup and of
     // the system, and the stalls shown: the larger of I/O and memory, of
     // the cgroup where it is visible, in %.
     PressureSource m_ioCgroup, m_memoryCgroup, m_ioSystem, m_memorySystem;
+    // Waits for a core: of the cgroup and of the system; and the system's
+    // busy cores, to tell the application's own load from others'.
+    PressureSource m_cpuCgroup, m_cpuSystem;
+    SystemCpu m_systemCpu;
     SeriesStore *m_stallView = nullptr;
     std::deque<bottleneck::Result> m_verdicts;
     bottleneck::Result m_shownVerdict;

@@ -58,7 +58,7 @@ KpiTile::KpiTile(const QString &label, const QString &toolTip, QWidget *parent)
     applyColors();
 }
 
-void KpiTile::setValue(const QString &value, const QString &unit, const QString &detail, bool warn)
+void KpiTile::setValue(const QString &value, const QString &unit, const QString &detail, double warn)
 {
     if (m_value->text() != value)
         m_value->setText(value);
@@ -109,7 +109,11 @@ void KpiTile::applyColors()
     set(m_label, theme.muted);
     set(m_unit, theme.muted);
     set(m_detail, theme.muted);
-    set(m_value, m_warn ? theme.color(Category::Pressure) : theme.text);
+    // The warning colour mixed into the text colour by its strength.
+    const QColor a = theme.text, b = theme.color(Category::Pressure);
+    const float t = float(std::clamp(m_warn, 0.0, 1.0));
+    set(m_value, QColor::fromRgbF(a.redF() + t * (b.redF() - a.redF()), a.greenF() + t * (b.greenF() - a.greenF()),
+                                  a.blueF() + t * (b.blueF() - a.blueF())));
 }
 
 FlowLayout::FlowLayout(QWidget *parent, int spacing)
