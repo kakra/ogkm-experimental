@@ -8,3 +8,14 @@ foreach name : ['activity', 'bottleneck', 'ema', 'frameclients', 'framering', 'g
       src, qt6.compile_moc(sources : src, dependencies : qt6_test_dep),
       dependencies : [qt6_test_dep, core_dep]))
 endforeach
+
+# The layer's GPU timing against a fake driver, where the Vulkan headers are.
+if vulkan_dep.found()
+  src = files('test_gputiming.cpp')
+  test('gputiming',
+    executable('test_gputiming',
+      src, '../layer/gputiming.cpp',
+      qt6.compile_moc(sources : src, dependencies : qt6_test_dep),
+      include_directories : include_directories('../layer'),
+      dependencies : [qt6_test_dep, vulkan_dep.partial_dependency(compile_args : true, includes : true)]))
+endif
