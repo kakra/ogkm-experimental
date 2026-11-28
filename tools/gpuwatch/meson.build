@@ -6,7 +6,7 @@ project('gpuwatch', 'cpp',
   default_options : ['cpp_std=c++17', 'warning_level=3', 'buildtype=debugoptimized'])
 
 qt6 = import('qt6')
-qt6_dep = dependency('qt6', modules : ['Core', 'DBus', 'Gui', 'Widgets'])
+qt6_dep = dependency('qt6', modules : ['Core', 'DBus', 'Gui', 'Widgets'], include_type : 'system')
 # NVML is loaded with dlopen at run time; no build dependency on the driver.
 dl_dep = dependency('dl')
 

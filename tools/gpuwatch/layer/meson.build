@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # The implicit Vulkan layer that records present times. It needs the
 # Vulkan headers only; the loader provides everything else at run time.
-vulkan_dep = dependency('vulkan', required : get_option('vulkan_layer'))
+vulkan_dep = dependency('vulkan', required : get_option('vulkan_layer'), include_type : 'system')
 if vulkan_dep.found()
   layer_lib = shared_library('VkLayer_ogkm_gpuwatch', files('gputiming.cpp', 'layer.cpp'),
     dependencies : vulkan_dep.partial_dependency(compile_args : true, includes : true),
