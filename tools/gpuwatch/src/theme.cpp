@@ -17,6 +17,7 @@ QColor Theme::color(Category c) const
         /* ClockAlt    */ {"#FFB86B", "#C76A00"},
         /* UtilAlt     */ {"#E89BF2", "#A6329F"},
         /* FanAlt      */ {"#7FD8E6", "#0E7F93"},
+        /* Frames      */ {"#DCEB7A", "#6E8500"},
     };
     return QColor(QLatin1String(kColors[int(c)][dark ? 0 : 1]));
 }

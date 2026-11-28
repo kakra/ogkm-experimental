@@ -12,6 +12,7 @@ enum class Category {
     ClockAlt,       // memory clock next to the GPU clock
     UtilizationAlt, // memory controller next to the GPU utilization
     FanAlt,         // second fan, memory temperature
+    Frames,         // frame rate of a Vulkan client
 };
 
 struct Theme

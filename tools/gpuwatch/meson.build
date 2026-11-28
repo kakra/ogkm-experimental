@@ -29,7 +29,7 @@ resources = qt6.compile_resources(sources : files('data/gpuwatch.qrc'))
 
 executable('gpuwatch',
   files('src/accentstyle.cpp', 'src/chartwidget.cpp', 'src/detailview.cpp', 'src/keepabove.cpp',
-        'src/headerbadges.cpp', 'src/main.cpp',
+        'src/headerbadges.cpp', 'src/kpitiles.cpp', 'src/main.cpp',
         'src/mainwindow.cpp',
         'src/nvmlworker.cpp', 'src/screenshot.cpp', 'src/sensorcard.cpp', 'src/sidebar.cpp',
         'src/statestrip.cpp', 'src/statusleds.cpp', 'src/theme.cpp', 'src/windowframe.cpp'),

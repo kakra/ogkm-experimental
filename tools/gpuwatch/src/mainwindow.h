@@ -18,8 +18,13 @@
 #include "pcilink.h"
 #include "proccounters.h"
 #include "theme.h"
+#include "threadcpu.h"
 
 class DetailView;
+class FrameClient;
+class FrameClients;
+class KpiTile;
+class QComboBox;
 class HeaderBadges;
 class KeepAbove;
 class QActionGroup;
@@ -125,6 +130,44 @@ private:
     void showPage(int page);
     void refreshLeds(int64_t now);
     QString ledToolTip(int item) const;
+
+    // Frames of Vulkan clients, from the gpuwatch layer: the card, the
+    // detail page with the client choice, and the views of the chosen
+    // client's series, which the charts and the page show.
+    void buildFrames();
+    void sampleFrames(int64_t now);
+    void updateClients();
+    void selectClient(const FrameClient *client);
+    void restartCpu();
+    void updateKpis(const FrameClient *client, int64_t now);
+    // The GPU clock series of the Clocks card, if there is one.
+    const SeriesStore *gpuClockStore() const;
+    const FrameClient *selectedClient() const;
+    std::unique_ptr<FrameClients> m_frames;
+    SensorCard *m_framesCard = nullptr;
+    SensorCard *m_cpuCard = nullptr;    // not on the overview: a reference
+    SensorCard *m_gpuCard = nullptr;    // the same
+    SeriesStore *m_gpuView = nullptr;   // GPU time per frame, ms
+    SeriesStore *m_fpsView = nullptr;
+    SeriesStore *m_frameTimeView = nullptr;
+    // CPU of the chosen client's threads: the busiest one in % of a core,
+    // the whole process in cores; restarted when the choice changes.
+    SeriesStore *m_busiestView = nullptr;
+    SeriesStore *m_processCpuView = nullptr;
+    ThreadCpu m_threadCpu;
+    ThreadCpu::Result m_cpu;
+    QWidget *m_framesPage = nullptr;
+    QComboBox *m_clientBox = nullptr;
+    // Figures above the chart: 1 % and 0.1 % low, slowest frame, GPU time,
+    // GPU max, busiest thread, application CPU, waiting for images.
+    enum Kpi { Low1, Low01, Slowest, GpuTime, GpuMax, Busiest, ProcessCpu, Waiting };
+    std::vector<KpiTile *> m_kpis;
+    QStackedWidget *m_framesStack = nullptr;
+    DetailView *m_framesDetail = nullptr;
+    int m_clientPid = 0;
+    uint64_t m_clientStart = 0;
+    bool m_clientPicked = false;    // by the user, not just the newest
+    QStringList m_clientItems;
 
     Options m_options;
     HwmonDevice m_hwmon;

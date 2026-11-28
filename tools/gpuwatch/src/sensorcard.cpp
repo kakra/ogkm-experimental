@@ -388,6 +388,16 @@ void SensorCard::setValue(const QString &value, const QString &unit)
     m_first->setValue(value, unit);
 }
 
+void SensorCard::setSource(const QString &source)
+{
+    if (m_sourceText == source)
+        return;
+    m_sourceText = source;
+    m_source->setText(source);
+    for (auto *m : m_mirrors)
+        m->setSource(source);
+}
+
 void SensorCard::setAverage(const QString &text)
 {
     m_averages[0] = text;

@@ -47,6 +47,8 @@ public:
     bool hasTwoValues() const { return m_two; }
     QString title() const { return m_title; }
     QString source() const { return m_sourceText; }
+    // The source line under the title, also on the mirrors.
+    void setSource(const QString &source);
     Category category() const { return m_category; }
     // The colour of the category in the current colour scheme.
     QColor color() const;

@@ -16,6 +16,7 @@
 #include <QPainterPath>
 #include <QStyleHints>
 #include <QApplication>
+#include <QComboBox>
 #include <QMenu>
 #include <QEvent>
 #include <QFrame>
@@ -39,6 +40,8 @@
 
 #include "chartwidget.h"
 #include "detailview.h"
+#include "frameclients.h"
+#include "kpitiles.h"
 #include "keepabove.h"
 #include "gpuinfo.h"
 #include "headerbadges.h"
@@ -56,6 +59,68 @@ namespace {
 // Sampling stays at 4 Hz, the interval the store's tiers are sized for;
 // the rate buttons only change how often the charts are redrawn.
 constexpr int kSampleMs = 250;
+
+// A note in a card of its own, e.g. the Frames page without an
+// application: a larger title and a muted text, centred.
+class NoteCard : public QWidget
+{
+public:
+    NoteCard(const QString &title, const QString &text, QWidget *parent)
+        : QWidget(parent)
+    {
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(32, 28, 32, 32);
+        layout->setSpacing(12);
+        m_title = new QLabel(title, this);
+        QFont titleFont = m_title->font();
+        titleFont.setPointSizeF(titleFont.pointSizeF() * 1.4);
+        titleFont.setWeight(QFont::DemiBold);
+        m_title->setFont(titleFont);
+        m_text = new QLabel(text, this);
+        m_text->setTextFormat(Qt::RichText);
+        QFont textFont = m_text->font();
+        textFont.setPointSizeF(textFont.pointSizeF() * 1.1);
+        m_text->setFont(textFont);
+        for (QLabel *label : {m_title, m_text}) {
+            label->setAlignment(Qt::AlignCenter);
+            label->setWordWrap(true);
+            // On the card's Base background a label would draw with Text.
+            label->setForegroundRole(QPalette::WindowText);
+            layout->addWidget(label);
+        }
+        setMaximumWidth(640);
+        applyColors();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        paintCard(p, this);
+    }
+    void changeEvent(QEvent *event) override
+    {
+        QWidget::changeEvent(event);
+        if (event->type() == QEvent::PaletteChange)
+            applyColors();
+    }
+
+private:
+    void applyColors()
+    {
+        if (!m_text)
+            return;
+        const QColor muted = Theme::fromPalette(palette()).muted;
+        QPalette p = m_text->palette();
+        if (p.color(QPalette::WindowText) != muted) {
+            p.setColor(QPalette::WindowText, muted);
+            m_text->setPalette(p);
+        }
+    }
+
+    QLabel *m_title = nullptr;
+    QLabel *m_text = nullptr;
+};
 
 int64_t monotonicNs()
 {
@@ -388,6 +453,8 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
         setColorScheme(ColorScheme::Light);
     else if (scheme == QLatin1String("dark"))
         setColorScheme(ColorScheme::Dark);
+
+    m_frames = std::make_unique<FrameClients>();
 
     m_statusTimer = new QTimer(this);
     connect(m_statusTimer, &QTimer::timeout, this, &MainWindow::updateStatus);
@@ -741,6 +808,7 @@ void MainWindow::buildDetails()
     if (m_detailsBuilt)
         return;
     m_detailsBuilt = true;
+    buildFrames();
     const QString order[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"),
                              tr("Video memory"), tr("PCIe"), tr("Fans"), tr("Driver events")};
     for (const QString &title : order) {
@@ -770,6 +838,114 @@ void MainWindow::buildDetails()
         m_sidebar->addEntry(title, int(a.card->category()));
     }
 
+    {
+        std::vector<DetailView::Series> series = {
+            {tr("FPS"), m_fpsView, tr("fps"), 0},
+            {tr("Frame time"), m_frameTimeView, tr("ms"), 1},
+            {tr("GPU time"), m_gpuView, tr("ms"), 2},
+            {tr("Busiest thread"), m_busiestView, tr("%"), 0},
+            {tr("Application CPU"), m_processCpuView, tr("cores"), 2},
+        };
+        m_framesDetail = new DetailView(m_framesCard, std::move(series), this);
+        m_framesDetail->card()->chart()->setShowAverage(m_showAverage);
+        m_framesDetail->addReference(tr("GPU time"), m_gpuCard, {0}, m_framesDetail->series()[2]);
+        m_framesDetail->addReference(tr("Busiest thread"), m_cpuCard, {0}, m_framesDetail->series()[3]);
+
+        m_framesPage = new QWidget(this);
+        auto *layout = new QVBoxLayout(m_framesPage);
+        layout->setContentsMargins(0, 0, 0, 0);
+        auto *bar = new QHBoxLayout;
+        bar->setContentsMargins(20, 16, 20, 0);
+        m_clientBox = new QComboBox(m_framesPage);
+        m_clientBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        // Room for a typical "<game> · DXVK · 2560×1440 · FIFO" even while empty.
+        m_clientBox->setMinimumWidth(fontMetrics().horizontalAdvance(QLatin1Char('x')) * 40);
+        m_clientBox->setPlaceholderText(tr("No application"));
+        m_clientBox->setToolTip(tr("Application: the Vulkan applications that presented with the "
+                                   "gpuwatch layer"));
+        m_clientBox->setAccessibleName(tr("Application"));
+        connect(m_clientBox, &QComboBox::activated, this, [this](int index) {
+            const auto &clients = m_frames->clients();
+            if (index < 0 || size_t(index) >= clients.size())
+                return;
+            m_clientPicked = true;
+            selectClient(clients[size_t(index)].get());
+        });
+        bar->addWidget(m_clientBox);
+        bar->addStretch(1);
+        layout->addLayout(bar);
+        auto *kpis = new QWidget(m_framesPage);
+        auto *flow = new FlowLayout(kpis, 8);
+        flow->setContentsMargins(20, 12, 20, 0);
+        const std::pair<QString, QString> tiles[] = {
+            {tr("1 % low"), tr("P99 frame time as a frame rate (1000 / ms): 99 % of the frames of "
+                               "the last minute were at least this fast; below, over 10 s. Red "
+                               "below half the mean frame rate.")},
+            {tr("0.1 % low"), tr("P99.9 frame time as a frame rate (1000 / ms): 99.9 % of the "
+                                 "frames of the last minute were at least this fast; below, over "
+                                 "10 s. Needs at least 1000 frames in the window, else a single "
+                                 "frame decides it.")},
+            {tr("Slowest frame"), tr("The frame rate of the longest frame of the last minute; below, "
+                                     "of the last 10 s.")},
+            {tr("GPU time"), tr("The median time per frame the GPU was busy with the application's "
+                                "submissions over 10 s, measured with timestamp queries while "
+                                "gpuwatch reads; below, its share of the frame time, or "
+                                "\"GPU-limited\" from 90 % on.")},
+            {tr("GPU max (est.)"),
+             tr("1000 / GPU time: the frame rate the GPU could render at if nothing else "
+                "waited. An estimate at the clocks the GPU ran at (below): with a frame limiter or "
+                "vsync the GPU idles, clocks down, and each frame takes longer, so the estimate is "
+                "then low.")},
+            {tr("Busiest thread"), tr("The thread of the application that used the most CPU time in "
+                                      "the last sample, in % of one core, with its name. Near 100 % "
+                                      "it may limit the frame rate. Red above 90 %.")},
+            {tr("Application CPU"), tr("The CPU time of all threads of the application, in cores.")},
+            {tr("Waiting for images"),
+             tr("The median time per frame the presenting thread waited in vkAcquireNextImageKHR "
+                "over 10 s: with vsync most of the frame when the GPU is faster than the "
+                "display.")},
+        };
+        for (const auto &[label, tip] : tiles) {
+            m_kpis.push_back(new KpiTile(label, tip, kpis));
+            flow->addWidget(m_kpis.back());
+        }
+        layout->addWidget(kpis);
+
+        m_framesStack = new QStackedWidget(m_framesPage);
+        // Without an application: a note in a card, centred in the page.
+        auto *empty = new QWidget(m_framesStack);
+        auto *emptyLayout = new QVBoxLayout(empty);
+        emptyLayout->setContentsMargins(20, 16, 20, 20);
+        auto *note = new NoteCard(
+            tr("No Vulkan application with the gpuwatch layer is running"),
+            tr("The implicit layer VK_LAYER_OGKM_gpuwatch records the frames of Vulkan "
+               "applications, DXVK and vkd3d-proton games included. See the gpuwatch README "
+               "for installing it, or load it from the build directory with "
+               "<code>VK_ADD_IMPLICIT_LAYER_PATH</code>."),
+            empty);
+        // Centred by stretches, not by alignment, so the wrapped text gets
+        // its height for the width.
+        auto *row = new QHBoxLayout;
+        row->addStretch(1);
+        row->addWidget(note, 100);
+        row->addStretch(1);
+        emptyLayout->addStretch(1);
+        emptyLayout->addLayout(row);
+        emptyLayout->addStretch(2);
+        m_framesStack->addWidget(empty);
+        m_framesStack->addWidget(m_framesDetail);
+        layout->addWidget(m_framesStack, 1);
+
+        auto *scroll = new QScrollArea(this);
+        scroll->setWidget(m_framesPage);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        m_pages->addWidget(scroll);
+        m_details.push_back(m_framesDetail);
+        m_sidebar->addEntry(tr("Frames"), int(Category::Frames));
+        updateClients();
+    }
+
     // Reference charts: (page, label, source page, series of the source).
     auto find = [this](const QString &title) -> DetailView * {
         for (auto *d : m_details) {
@@ -797,6 +973,9 @@ void MainWindow::buildDetails()
         {tr("PCIe"), tr("Utilization"), tr("Utilization"), {0}},
         {tr("Driver events"), tr("PCIe RX"), tr("PCIe"), {0}},
         {tr("Driver events"), tr("Video memory"), tr("Video memory"), {0}},
+        {tr("Frames"), tr("Utilization"), tr("Utilization"), {0}},
+        {tr("Frames"), tr("GPU clock"), tr("Clocks"), {0}},
+        {tr("Frames"), tr("Power"), tr("Power"), {0}},
     };
     for (const Ref &r : refs) {
         DetailView *page = find(r.page), *source = find(r.source);
@@ -832,6 +1011,11 @@ void MainWindow::buildDetails()
             d->addStateStrip(reasons(true));
         if (auto *d = find(tr("Utilization")))
             d->addStateStrip({pstate});
+        if (auto *d = find(tr("Frames"))) {
+            auto rows = reasons(false);
+            rows.push_back(pstate);
+            d->addStateStrip(rows);
+        }
     }
     if (auto *d = find(tr("PCIe")))
         d->addStateStrip({link});
@@ -1325,6 +1509,7 @@ void MainWindow::sample()
         src.last = std::move(cur);
         src.haveLast = true;
     }
+    sampleFrames(now);
     refreshLeds(now);
     updateAverages(now);
     if (const int page = m_pages->currentIndex(); page > 0)
@@ -1348,6 +1533,10 @@ void MainWindow::redraw()
     const int64_t now = monotonicNs();
     for (auto *card : m_cards)
         card->chart()->setNow(now);
+    if (m_cpuCard)
+        m_cpuCard->chart()->setNow(now);
+    if (m_gpuCard)
+        m_gpuCard->chart()->setNow(now);
 }
 
 void MainWindow::setRedrawRate(int hz)
@@ -1377,6 +1566,30 @@ void MainWindow::updateStatus()
                            QString::fromStdString(src.path)});
     sources.push_back({QStringLiteral("NVML"),
                        m_nvmlState == NvmlState::Ok ? State::Ok : State::Missing, m_nvmlInfo});
+    m_frames->scan(monotonicNs());
+    updateClients();
+    {
+        QStringList names;
+        for (const auto &c : m_frames->clients()) {
+            if (c->ended)
+                continue;
+            names << QString::fromStdString(c->label());
+            if (const std::string gpu = c->gpuStatsText(); !gpu.empty())
+                names << QStringLiteral("  ") + QString::fromStdString(gpu);
+        }
+        QString tip = names.isEmpty() ? tr("No application with the gpuwatch layer")
+                                      : names.join(QLatin1Char('\n'));
+        const auto &other = m_frames->incompatible();
+        if (!other.empty())
+            tip += QLatin1Char('\n')
+                   + tr("%n file(s) of an incompatible layer version, not read; rebuild the layer "
+                        "and gpuwatch together", nullptr, int(other.size()));
+        sources.push_back({tr("Vulkan"),
+                           !names.isEmpty() ? State::Ok
+                           : other.empty()  ? State::Missing
+                                            : State::Failing,
+                           tip});
+    }
     m_sources->setSources(sources);
 
     if (!m_pciDir.empty()) {
@@ -1404,4 +1617,240 @@ void MainWindow::updateStatus()
     }
     m_lastCpuNs = cpu;
     m_lastWallNs = wall;
+}
+
+void MainWindow::buildFrames()
+{
+    // After all other cards: it shows only while a client presents.
+    m_framesCard = addCard(tr("Frames"), tr("Vulkan layer"), Category::Frames);
+    m_framesCard->chart()->setShowAverage(m_showAverage);
+    m_fpsView = newStore();
+    m_frameTimeView = newStore();
+    m_busiestView = newStore();
+    m_gpuView = newStore();
+    m_processCpuView = newStore();
+    m_framesCard->chart()->addSeries({m_fpsView, Category::Frames, ChartSeries::Kind::Gauge, false});
+    m_framesCard->chart()->addSeries({m_frameTimeView, Category::FanAlt, ChartSeries::Kind::Gauge, true});
+    // From zero: a steady 60 fps is a flat line, not jitter blown up.
+    m_framesCard->chart()->setRange(0, 0, tr("fps"), true);
+    m_framesCard->chart()->setRightRange(0, 0, tr("ms"), true);
+    m_framesCard->reserveValueWidth(QStringLiteral("9999.9"));
+    m_framesCard->setSeriesKeys(tr("FPS"), tr("Frames per second"), tr("Frame time"), Category::FanAlt,
+                                tr("Time between presents: the band spans the fastest to the "
+                                   "slowest frame, so single slow frames show"));
+    m_framesCard->setVisible(false);
+
+    // The reference chart of the Frames page; never on the overview.
+    m_cpuCard = new SensorCard(tr("Busiest thread"), tr("procfs"), Category::ClockAlt, this);
+    m_cpuCard->hide();
+    m_cpuCard->chart()->addSeries({m_busiestView, Category::ClockAlt, ChartSeries::Kind::Gauge, false});
+    m_cpuCard->chart()->setRange(0, 0, tr("%"), true);
+    m_gpuCard = new SensorCard(tr("GPU time"), tr("Vulkan layer"), Category::Utilization, this);
+    m_gpuCard->hide();
+    m_gpuCard->chart()->addSeries({m_gpuView, Category::Utilization, ChartSeries::Kind::Gauge, false});
+    m_gpuCard->chart()->setRange(0, 0, tr("ms"), true);
+}
+
+void MainWindow::restartCpu()
+{
+    m_threadCpu.reset(m_clientPid, m_clientStart);
+    m_cpu = ThreadCpu::Result();
+    if (m_busiestView) {
+        *m_busiestView = SeriesStore();
+        *m_processCpuView = SeriesStore();
+    }
+}
+
+const FrameClient *MainWindow::selectedClient() const
+{
+    for (const auto &c : m_frames->clients()) {
+        if (c->pid == m_clientPid && c->startTime == m_clientStart)
+            return c.get();
+    }
+    return nullptr;
+}
+
+void MainWindow::selectClient(const FrameClient *client)
+{
+    const int pid = client ? client->pid : 0;
+    const uint64_t start = client ? client->startTime : 0;
+    if (pid == m_clientPid && start == m_clientStart)
+        return;
+    m_clientPid = pid;
+    m_clientStart = start;
+    m_ema.erase("fps");
+    m_ema.erase("frametime");
+    restartCpu();
+    updateClients();
+    sampleFrames(monotonicNs());
+}
+
+void MainWindow::updateClients()
+{
+    const auto &clients = m_frames->clients();
+    // The newest presenting client, unless the user picked one that is
+    // still there.
+    const FrameClient *selected = selectedClient();
+    if (!selected || !m_clientPicked) {
+        const FrameClient *newest = nullptr;
+        for (const auto &c : clients) {
+            // The most recently started process, not the one found last.
+            if (!c->ended && (!newest || c->startTime > newest->startTime))
+                newest = c.get();
+        }
+        if (newest || !selected) {
+            if (!selected)
+                m_clientPicked = false;
+            selected = newest ? newest : (clients.empty() ? nullptr : clients.back().get());
+        }
+        if (selected && (selected->pid != m_clientPid || selected->startTime != m_clientStart)) {
+            m_clientPid = selected->pid;
+            m_clientStart = selected->startTime;
+            m_ema.erase("fps");
+            m_ema.erase("frametime");
+            restartCpu();
+        }
+    }
+
+    if (m_framesCard) {
+        m_framesCard->setVisible(m_frames->activeCount() > 0);
+        m_framesCard->setSource(selected ? QString::fromStdString(selected->name()) : tr("Vulkan layer"));
+        m_framesCard->setToolTip(selected ? QString::fromStdString(selected->label()) : QString());
+    }
+    if (!m_clientBox)
+        return;
+    QStringList items;
+    int current = -1;
+    for (size_t i = 0; i < clients.size(); ++i) {
+        const FrameClient &c = *clients[i];
+        items << (c.ended ? tr("%1 (ended)").arg(QString::fromStdString(c.label()))
+                          : QString::fromStdString(c.label()));
+        if (&c == selected)
+            current = int(i);
+    }
+    if (items != m_clientItems) {
+        m_clientItems = items;
+        const QSignalBlocker block(m_clientBox);
+        m_clientBox->clear();
+        m_clientBox->addItems(items);
+    }
+    if (m_clientBox->currentIndex() != current) {
+        const QSignalBlocker block(m_clientBox);
+        m_clientBox->setCurrentIndex(current);
+    }
+    m_clientBox->setEnabled(!items.isEmpty());
+    m_framesStack->setCurrentIndex(items.isEmpty() ? 0 : 1);
+    if (!m_kpis.empty())
+        m_kpis.front()->parentWidget()->setVisible(!items.isEmpty());
+}
+
+void MainWindow::sampleFrames(int64_t now)
+{
+    const int64_t interval = kSampleMs * int64_t(1000000);
+    m_frames->sample(now, interval);
+    if (!m_fpsView)
+        return;
+    const FrameClient *c = selectedClient();
+    if (c) {
+        // Copies of the chosen client's series: the charts keep their
+        // stores whichever client is shown.
+        *m_fpsView = c->fps;
+        *m_frameTimeView = c->frameTime;
+        *m_gpuView = c->gpuTime;
+    } else {
+        m_fpsView->add(now, NAN, interval);
+        m_frameTimeView->add(now, NAN, interval);
+        m_gpuView->add(now, NAN, interval);
+    }
+    // CPU time of the chosen client's threads, only of that one.
+    m_cpu = c && !c->ended ? m_threadCpu.sample(now) : ThreadCpu::Result();
+    m_busiestView->add(now, m_cpu.busiest, interval);
+    m_processCpuView->add(now, m_cpu.process, interval);
+
+    const bool live = c && c->presenting(now);
+    const Bucket *fps = live && !c->fps.tier(0).empty() ? &c->fps.tier(0).back() : nullptr;
+    const Bucket *ft = live && !c->frameTime.tier(0).empty() ? &c->frameTime.tier(0).back() : nullptr;
+    m_framesCard->setValue(number(fps && fps->n ? smooth("fps", fps->last, now) : NAN), tr("fps"));
+    m_framesCard->setSecondValue(number(ft && ft->n ? smooth("frametime", ft->last, now) : NAN, 1),
+                                 tr("ms"));
+    auto average = [](const SeriesStore *store, int64_t at, int decimals, const QString &unit) {
+        const double v = store->recentMean(at, kAverageWindow);
+        return std::isnan(v) ? QString() : tr("avg 10 s: %1 %2").arg(number(v, decimals), unit);
+    };
+    m_framesCard->setAverage(average(m_fpsView, now, 0, tr("fps")));
+    m_framesCard->setSecondAverage(average(m_frameTimeView, now, 1, tr("ms")));
+
+    if (m_framesDetail && m_pages->currentIndex() == int(m_details.size()))
+        updateKpis(c, now);
+}
+
+void MainWindow::updateKpis(const FrameClient *c, int64_t now)
+{
+    const FrameClient::Stats s = c ? c->stats(now) : FrameClient::Stats();
+    auto fps = [](double v) { return std::isnan(v) ? QStringLiteral("–") : number(v); };
+    auto tenSeconds = [&](double v, const QString &unit) {
+        return tr("10 s: %1 %2").arg(fps(v), unit);
+    };
+    const double mean = m_fpsView->recentMean(now, 60'000'000'000LL);
+    m_kpis[Low1]->setValue(fps(s.low1_60s), tr("fps"), tenSeconds(s.low1_10s, tr("fps")),
+                        !std::isnan(mean) && s.low1_60s < 0.5 * mean);
+    m_kpis[Low01]->setValue(fps(s.low01_60s), tr("fps"),
+                        std::isnan(s.low01_60s) ? tr("needs 1000 frames")
+                                                : tenSeconds(s.low01_10s, tr("fps")));
+    m_kpis[Slowest]->setValue(fps(s.min60s), tr("fps"), tenSeconds(s.min10s, tr("fps")));
+    // The percentiles behind the lows, for both windows.
+    auto percentiles = [&](int w) {
+        auto one = [](const char *name, double ms) {
+            return std::isnan(ms) ? QStringLiteral("%1: –").arg(QLatin1String(name))
+                                  : QStringLiteral("%1: %2 ms (%3 fps)")
+                                        .arg(QLatin1String(name), number(ms, 1), number(1000.0 / ms));
+        };
+        return QStringList{one("P95", s.p95[w]), one("P99", s.p99[w]), one("P99.9", s.p999[w])}
+            .join(QStringLiteral(", "));
+    };
+    const QString table = c ? tr("Frame time, 10 s: %1\nFrame time, 1 min: %2")
+                                  .arg(percentiles(0), percentiles(1))
+                            : QString();
+    m_kpis[Low1]->setDetails(table);
+    m_kpis[Low01]->setDetails(table);
+    // GPU time and what it would allow, with the clocks it was taken at.
+    const bool haveGpu = !std::isnan(s.gpu10s);
+    const double frameMs = s.frames10s ? 1000.0 / m_fpsView->recentMean(now, kAverageWindow) : NAN;
+    QString share;
+    if (!haveGpu)
+        share = tr("no measurement");
+    else if (s.gpuLimited)
+        share = tr("GPU-limited");
+    else if (!std::isnan(frameMs))
+    {
+        const double percent = 100 * s.gpu10s / frameMs;
+        share = tr("%1 % of the frame").arg(number(percent, percent < 10 ? 1 : 0));
+    }
+    m_kpis[GpuTime]->setValue(haveGpu ? number(s.gpu10s, 2) : QStringLiteral("–"), tr("ms"), share);
+    m_kpis[GpuTime]->setDetails(c ? QString::fromStdString(c->gpuStatsText()) : QString());
+    QString clocks;
+    if (const SeriesStore *clock = gpuClockStore(); clock && !clock->tier(0).empty()
+        && clock->tier(0).back().n)
+        clocks = tr("at %1 MHz").arg(number(clock->tier(0).back().last));
+    if (m_pstate >= 0)
+        clocks += (clocks.isEmpty() ? QString() : QStringLiteral(" · "))
+                  + QStringLiteral("P%1").arg(m_pstate);
+    m_kpis[GpuMax]->setValue(haveGpu ? number(s.gpuMax) : QStringLiteral("–"), tr("fps"), clocks);
+    m_kpis[Busiest]->setValue(m_cpu.ok ? number(m_cpu.busiest) : QStringLiteral("–"), tr("%"),
+                              m_cpu.ok ? QString::fromStdString(m_cpu.busiestName) : QString(),
+                              m_cpu.ok && m_cpu.busiest > 90);
+    m_kpis[ProcessCpu]->setValue(m_cpu.ok ? number(m_cpu.process, 2) : QStringLiteral("–"),
+                                 tr("cores"), tr("all threads"));
+    m_kpis[Waiting]->setValue(std::isnan(s.acquire10s) ? QStringLiteral("–")
+                                                       : number(s.acquire10s, 1),
+                              tr("ms"), tr("per frame, 10 s"));
+}
+
+const SeriesStore *MainWindow::gpuClockStore() const
+{
+    for (const auto &a : m_averages) {
+        if (a.card->title() == tr("Clocks"))
+            return a.stores.front();
+    }
+    return nullptr;
 }

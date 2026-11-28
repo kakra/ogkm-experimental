@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <QLayout>
+#include <QWidget>
+
+#include <vector>
+
+class QLabel;
+
+// A small card with one figure: a muted label, the value in large with its
+// unit, and a muted line below (e.g. the same figure over 10 s). The value
+// turns to the warning colour when it is worth a look.
+class KpiTile : public QWidget
+{
+public:
+    KpiTile(const QString &label, const QString &toolTip, QWidget *parent = nullptr);
+    void setValue(const QString &value, const QString &unit, const QString &detail, bool warn = false);
+    // A tooltip that changes with the values, after the fixed one.
+    void setDetails(const QString &text);
+
+protected:
+    void paintEvent(QPaintEvent *event) override;
+    void changeEvent(QEvent *event) override;
+
+private:
+    void applyColors();
+
+    QLabel *m_label = nullptr;
+    QLabel *m_value = nullptr;
+    QLabel *m_unit = nullptr;
+    QLabel *m_detail = nullptr;
+    bool m_warn = false;
+    QString m_toolTip;
+};
+
+// Lays out widgets left to right and wraps to further rows when the width
+// runs out; all items take their size hint.
+class FlowLayout : public QLayout
+{
+public:
+    explicit FlowLayout(QWidget *parent = nullptr, int spacing = 8);
+    ~FlowLayout() override;
+
+    void addItem(QLayoutItem *item) override;
+    int count() const override;
+    QLayoutItem *itemAt(int index) const override;
+    QLayoutItem *takeAt(int index) override;
+    Qt::Orientations expandingDirections() const override;
+    bool hasHeightForWidth() const override;
+    int heightForWidth(int width) const override;
+    void setGeometry(const QRect &rect) override;
+    QSize sizeHint() const override;
+    QSize minimumSize() const override;
+
+private:
+    int arrange(const QRect &rect, bool apply) const;
+
+    std::vector<QLayoutItem *> m_items;
+    int m_spacing;
+};
