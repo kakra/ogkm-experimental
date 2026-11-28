@@ -1781,9 +1781,15 @@ void MainWindow::restartCpu()
         *m_processCpuView = SeriesStore();
     }
     m_ranking.clear();
-    for (SeriesStore *store : {m_gpuShareView, m_waitShareView, m_delayView, m_verdictViews[0],
-                               m_verdictViews[1], m_verdictViews[2], m_verdictViews[3],
-                               m_verdictViews[4]}) {
+    // The application's cgroup for its pressure, if this gpuwatch sees it.
+    const std::string cgroup = m_clientPid ? cgroupDir(m_clientPid) : std::string();
+    m_ioCgroup.setPath(cgroup.empty() ? std::string() : cgroup + "/io.pressure");
+    m_memoryCgroup.setPath(cgroup.empty() ? std::string() : cgroup + "/memory.pressure");
+    m_ioSystem.setPath("/proc/pressure/io");
+    m_memorySystem.setPath("/proc/pressure/memory");
+    for (SeriesStore *store : {m_gpuShareView, m_waitShareView, m_delayView, m_stallView,
+                               m_verdictViews[0], m_verdictViews[1], m_verdictViews[2],
+                               m_verdictViews[3], m_verdictViews[4], m_verdictViews[5]}) {
         if (store)
             *store = SeriesStore();
     }
@@ -2017,6 +2023,7 @@ void MainWindow::buildBottleneckPage()
     m_gpuShareView = newStore();
     m_waitShareView = newStore();
     m_delayView = newStore();
+    m_stallView = newStore();
     for (SeriesStore *&store : m_verdictViews)
         store = newStore();
 
@@ -2091,23 +2098,38 @@ void MainWindow::buildBottleneckPage()
     m_verdictStrip->setStack(0, {{tr("GPU"), m_verdictViews[1], Category::Utilization},
                                  {tr("CPU"), m_verdictViews[2], Category::ClockAlt},
                                  {tr("CPU contention"), m_verdictViews[3], Category::Pressure},
+                                 {tr("I/O / memory stalls"), m_verdictViews[5], Category::Memory},
                                  {tr("VSync / cap"), m_verdictViews[0], Category::Clock},
                                  {tr("Unclear"), m_verdictViews[4], Category::Bus}});
+
     m_verdictStrip->setOwnToolTips(true);
     m_verdictStrip->setToolTip(tr("The bottleneck over time: blue VSync / cap, green GPU, orange "
-                                  "CPU, red CPU contention, beige unclear"));
+                                  "CPU, red CPU contention, purple I/O or memory stalls, beige "
+                                  "unclear"));
     static_cast<QVBoxLayout *>(m_gpuShareCard->layout())->addWidget(m_verdictStrip);
 
-    m_waitCard = new SensorCard(tr("Waiting"), tr("in % of the frame time, and the run delay"),
+    m_waitCard = new SensorCard(tr("Waiting"),
+                                tr("present wait in % of the frame time; run delay and I/O or memory "
+                                   "stalls in % of the time"),
                                 Category::Clock, content);
+    m_waitCard->setToolTip(tr("Purple: the share of time the application's tasks stalled on I/O or "
+                              "memory (pressure stall information of its cgroup, or of the system "
+                              "where the cgroup is out of sight)."));
     m_waitCard->chart()->addSeries({m_waitShareView, Category::Clock, ChartSeries::Kind::Gauge, false});
     m_waitCard->chart()->addSeries({m_delayView, Category::Pressure, ChartSeries::Kind::Gauge, false});
+    // Third, without a key: I/O and memory stalls, explained in the source
+    // line and the tooltip.
+    m_waitCard->chart()->addSeries({m_stallView, Category::Memory, ChartSeries::Kind::Gauge, false});
     m_waitCard->chart()->setRange(0, 100, tr("%"));
     m_waitCard->chart()->setShowAverage(m_showAverage);
     m_waitCard->setSeriesKeys(tr("Present wait"),
                               tr("Acquire, present and fence waits of the presenting thread"),
                               tr("Run delay"), Category::Pressure,
                               tr("Time the busiest thread was ready but waited for a core"));
+    m_waitCard->setThirdKey(tr("I/O / memory stalls"), Category::Memory,
+                            tr("The share of time the application's tasks stalled on I/O or memory "
+                               "(pressure stall information of its cgroup, or of the system where "
+                               "the cgroup is out of sight)"));
     m_waitCard->reserveValueWidth(QStringLiteral("100.0"));
 
     // The cards share the height 2:1, the table keeps its own.
@@ -2122,7 +2144,8 @@ void MainWindow::buildBottleneckPage()
     auto *grid = new QGridLayout;
     grid->setHorizontalSpacing(24);
     grid->setVerticalSpacing(1);
-    const QStringList heads = {tr("Thread"), tr("CPU, % of a core"), tr("Run delay, %"), QString()};
+    const QStringList heads = {tr("Thread"), tr("CPU, % of a core"), tr("Run delay, %"),
+                               tr("Major faults/s"), tr("I/O wait, %"), QString()};
     for (int c = 0; c < heads.size(); ++c) {
         auto *h = new QLabel(heads[c], table);
         QFont bold = h->font();
@@ -2133,15 +2156,17 @@ void MainWindow::buildBottleneckPage()
     }
     for (int r = 0; r < int(kTableRows); ++r) {
         std::vector<QLabel *> cells;
-        for (int c = 0; c < 4; ++c) {
+        for (int c = 0; c < int(heads.size()); ++c) {
             auto *l = new QLabel(table);
             l->setForegroundRole(QPalette::WindowText);
-            grid->addWidget(l, r + 1, c, c == 0 || c == 3 ? Qt::AlignLeft : Qt::AlignRight);
+            grid->addWidget(l, r + 1, c, c == 0 || c == 5 ? Qt::AlignLeft : Qt::AlignRight);
             cells.push_back(l);
         }
         m_threadRows.push_back(cells);
     }
-    grid->setColumnStretch(4, 1);
+    grid->setColumnStretch(6, 1);
+    // Block I/O waits per thread need kernel.task_delayacct.
+    m_threadGrid = grid;
     static_cast<QVBoxLayout *>(table->layout())->setContentsMargins(20, 10, 20, 10);
     static_cast<QVBoxLayout *>(table->layout())->addLayout(grid);
     col->addWidget(table);
@@ -2171,6 +2196,11 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     using namespace bottleneck;
     Result result;
     FrameClient::Window w;
+    const PressureSource::Share ioC = m_ioCgroup.sample(now), memC = m_memoryCgroup.sample(now);
+    const PressureSource::Share ioS = m_ioSystem.sample(now), memS = m_memorySystem.sample(now);
+    double faults = 0;
+    for (const auto &u : m_cpu.top)
+        faults += u.majorFaults;
     if (c && c->presenting(now)) {
         w = c->window(now, 1'000'000'000LL);
         Input in;
@@ -2180,6 +2210,12 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
         in.gpuMs = w.gpuMs;
         in.gpuShare = w.gpuShare;
         in.vsync = c->presentMode == 2 || c->presentMode == 3;    // FIFO, FIFO relaxed
+        in.spike = w.spike;
+        in.ioStall = ioC.some;
+        in.memoryStall = memC.some;
+        in.systemIoStall = ioS.some;
+        in.systemMemoryStall = memS.some;
+        in.majorFaults = m_cpu.ok ? faults : NAN;
         if (m_cpu.ok) {
             in.busiest = m_cpu.busiest;
             in.busiestName = m_cpu.busiestName;
@@ -2190,7 +2226,13 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     m_gpuShareView->add(now, 100 * w.gpuShare, interval);
     m_waitShareView->add(now, 100 * w.blockedMs / w.frameMs, interval);
     m_delayView->add(now, m_cpu.ok ? m_cpu.busiestDelay : NAN, interval);
-    for (int v = 0; v < 5; ++v)
+    const bool cgroupSeen = !m_ioCgroup.path().empty();
+    const double io = cgroupSeen ? ioC.some : ioS.some, memory = cgroupSeen ? memC.some : memS.some;
+    const double stall = std::isnan(io) && std::isnan(memory)
+                             ? NAN
+                             : 100 * std::max(std::isnan(io) ? 0.0 : io, std::isnan(memory) ? 0.0 : memory);
+    m_stallView->add(now, c && !c->ended ? stall : NAN, interval);
+    for (int v = 0; v < 6; ++v)
         m_verdictViews[v]->add(now, result.verdict == Verdict::None ? NAN : double(int(result.verdict) == v + 1),
                                interval);
     m_ranking.update(now, m_cpu.top);
@@ -2200,11 +2242,13 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     m_verdicts.push_back(result);
     while (m_verdicts.size() > 8)
         m_verdicts.pop_front();
-    int counts[6] = {};
+    // One count per Verdict, Io the last.
+    constexpr int kVerdicts = int(Verdict::Io) + 1;
+    int counts[kVerdicts] = {};
     for (const Result &r : m_verdicts)
         ++counts[int(r.verdict)];
     int best = 0;
-    for (int v = 1; v < 6; ++v) {
+    for (int v = 1; v < kVerdicts; ++v) {
         if (counts[v] > counts[best] || (best == 0 && counts[v] > 0))
             best = v;
     }
@@ -2228,8 +2272,19 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
             tip << tr("%1: %2 % of a core, run delay %3 %%4")
                        .arg(QString::fromStdString(u.name), number(u.cpu), number(u.delay),
                             u.foreign ? tr(" (overlay, ignored)") : QString());
+        auto pct = [](double v) { return std::isnan(v) ? QStringLiteral("–") : number(100 * v, 1); };
+        tip << tr("I/O and memory stalls, the application's cgroup: %1 % / %2 %%3")
+                   .arg(pct(ioC.some), pct(memC.some),
+                        cgroupSeen ? QString() : tr(" (cgroup out of sight)"))
+            << tr("I/O and memory stalls, system-wide: %1 % / %2 %").arg(pct(ioS.some), pct(memS.some))
+            << tr("Major page faults: %1/s; longest frame %2 × the median")
+                   .arg(number(faults, 0), number(w.spike, 1));
         if (!m_shownVerdict.certain)
-            tip << tr("No GPU time: the gpuwatch layer could not measure it, so the verdict is a guess.");
+            tip << (m_shownVerdict.verdict == Verdict::Io
+                        ? tr("The application's cgroup is out of sight: from the system's pressure, "
+                             "a guess.")
+                        : tr("No GPU time: the gpuwatch layer could not measure it, so the verdict is "
+                             "a guess."));
     }
     const QString toolTip = tip.join(QLatin1Char('\n'));
     for (ClickBadge *b : m_badgeWidgets)
@@ -2245,7 +2300,8 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     m_verdictRule->setFullText(rule);
     // The dot in the verdict's colour of the bar under the first chart.
     static const Category colors[] = {Category::Clock, Category::Clock, Category::Utilization,
-                                      Category::ClockAlt, Category::Pressure, Category::Bus};
+                                      Category::ClockAlt, Category::Pressure, Category::Bus,
+                                      Category::Memory};
     const Theme theme = Theme::fromPalette(palette());
     QPalette dot = m_verdictDot->palette();
     if (const QColor c = theme.color(colors[int(m_shownVerdict.verdict)]); dot.color(QPalette::WindowText) != c) {
@@ -2268,6 +2324,7 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     m_gpuShareCard->setSecondValue(shown("bn-busiest", m_cpu.ok ? m_cpu.busiest : NAN), tr("%"));
     m_waitCard->setValue(shown("bn-wait", 100 * w.blockedMs / w.frameMs), tr("%"));
     m_waitCard->setSecondValue(shown("bn-delay", m_cpu.ok ? m_cpu.busiestDelay : NAN), tr("%"));
+    m_waitCard->setThirdValue(shown("bn-stall", stall), tr("%"));
     const auto &rows = m_ranking.rows();
     for (size_t r = 0; r < m_threadRows.size(); ++r) {
         const bool have = r < rows.size();
@@ -2275,6 +2332,14 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
         m_threadRows[r][0]->setText(have ? QString::fromStdString(u->name) : QString());
         m_threadRows[r][1]->setText(have ? number(u->cpu, 1) : QString());
         m_threadRows[r][2]->setText(have ? number(u->delay, 1) : QString());
-        m_threadRows[r][3]->setText(have && u->foreign ? tr("overlay, ignored") : QString());
+        m_threadRows[r][3]->setText(have ? number(u->majorFaults, 0) : QString());
+        m_threadRows[r][4]->setText(have ? number(u->ioWait, 1) : QString());
+        m_threadRows[r][5]->setText(have && u->foreign ? tr("overlay, ignored") : QString());
+    }
+    // The I/O wait column only with delay accounting.
+    const bool ioWait = m_threadCpu.hasIoWait();
+    for (int r = 0; r <= int(m_threadRows.size()); ++r) {
+        if (QLayoutItem *item = m_threadGrid->itemAtPosition(r, 4); item && item->widget())
+            item->widget()->setVisible(ioWait);
     }
 }

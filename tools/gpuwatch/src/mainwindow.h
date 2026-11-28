@@ -19,6 +19,7 @@
 #include "nvml.h"
 #include "pcilink.h"
 #include "proccounters.h"
+#include "pressure.h"
 #include "theme.h"
 #include "threadcpu.h"
 
@@ -185,13 +186,19 @@ private:
     SensorCard *m_waitCard = nullptr;
     std::vector<std::vector<QLabel *>> m_threadRows;   // name, CPU, delay, note
     ThreadRanking m_ranking;                           // the table's calm order
+    QGridLayout *m_threadGrid = nullptr;             // the table, for hiding a column
     static constexpr size_t kTableRows = 5;
     SeriesStore *m_gpuShareView = nullptr;      // % of the frame time
     SeriesStore *m_waitShareView = nullptr;     // % of the frame time
     SeriesStore *m_delayView = nullptr;         // run delay of the busiest thread, %
     // Per verdict 0/1 each sample, in the order of bottleneck::Verdict from
     // Cap on; a bucket's mean is that verdict's share of its time.
-    SeriesStore *m_verdictViews[5] = {};
+    SeriesStore *m_verdictViews[6] = {};
+    // I/O and memory pressure of the chosen application's cgroup and of
+    // the system, and the stalls shown: the larger of I/O and memory, of
+    // the cgroup where it is visible, in %.
+    PressureSource m_ioCgroup, m_memoryCgroup, m_ioSystem, m_memorySystem;
+    SeriesStore *m_stallView = nullptr;
     std::deque<bottleneck::Result> m_verdicts;
     bottleneck::Result m_shownVerdict;
     std::vector<class ClickBadge *> m_badgeWidgets;

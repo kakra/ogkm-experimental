@@ -42,6 +42,10 @@ public:
     void setSeriesKeys(const QString &first, const QString &firstToolTip, const QString &second,
                        Category secondColor, const QString &secondToolTip);
     void setSecondValue(const QString &value, const QString &unit);
+    // A third value with its key, left of the second, for the third series
+    // of the chart; not on the mirrors.
+    void setThirdKey(const QString &key, Category color, const QString &toolTip);
+    void setThirdValue(const QString &value, const QString &unit);
     void setSecondAverage(const QString &text);
     // Room for values as wide as this text, so they don't shift.
     void reserveValueWidth(const QString &widest);
@@ -85,6 +89,9 @@ private:
     QString m_widest;
     sensorcard::ValueBlock *m_first = nullptr;
     sensorcard::ValueBlock *m_second = nullptr;
+    sensorcard::ValueBlock *m_third = nullptr;
+    QString m_thirdKey;
+    Category m_thirdColor = Category::Memory;
     ChartWidget *m_chart = nullptr;
 };
 

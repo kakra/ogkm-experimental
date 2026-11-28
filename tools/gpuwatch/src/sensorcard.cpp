@@ -237,6 +237,8 @@ SensorCard::SensorCard(const QString &title, const QString &source, Category cat
 
     m_second = new ValueBlock(color, this);
     m_second->hide();
+    m_third = new ValueBlock(color, this);
+    m_third->hide();
 
     // The title cell spans the key and the value line: the title with its
     // dot, the source small under it, centred against the values.
@@ -257,9 +259,11 @@ SensorCard::SensorCard(const QString &title, const QString &source, Category cat
     // width goes to the title side.
     m_first->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     m_second->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
+    m_third->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     auto *header = new QHBoxLayout;
     header->setSpacing(16);
     header->addLayout(titleColumn, 1);
+    header->addWidget(m_third, 0, Qt::AlignBottom);
     header->addWidget(m_second, 0, Qt::AlignBottom);
     header->addWidget(m_first, 0, Qt::AlignBottom);
 
@@ -293,8 +297,12 @@ void SensorCard::applyColors()
         m_second->key->set(m_keys[1], theme.color(m_secondColor), true);
         m_second->setValueColor(theme.color(m_secondColor));
     }
+    if (!m_thirdKey.isEmpty()) {
+        m_third->key->set(m_thirdKey, theme.color(m_thirdColor), true);
+        m_third->setValueColor(theme.color(m_thirdColor));
+    }
     const QColor muted = theme.muted;
-    for (QLabel *label : {m_source, m_average, m_first->unit, m_second->unit}) {
+    for (QLabel *label : {m_source, m_average, m_first->unit, m_second->unit, m_third->unit}) {
         // On the Base background of the card a label draws with Text.
         label->setForegroundRole(QPalette::WindowText);
         QPalette p = label->palette();
@@ -359,7 +367,7 @@ void SensorCard::reserveValueWidth(const QString &widest)
     m_widest = widest;
     for (auto *m : m_mirrors)
         m->reserveValueWidth(widest);
-    for (ValueBlock *block : {m_first, m_second})
+    for (ValueBlock *block : {m_first, m_second, m_third})
         block->value->setMinimumWidth(block->value->fontMetrics().horizontalAdvance(widest));
 }
 
@@ -462,6 +470,26 @@ void SensorCard::setSecondValue(const QString &value, const QString &unit)
     for (auto *m : m_mirrors)
         m->setSecondValue(value, unit);
     m_second->setValue(value, unit);
+}
+
+void SensorCard::setThirdKey(const QString &key, Category color, const QString &toolTip)
+{
+    m_thirdKey = key;
+    m_thirdColor = color;
+    const Theme theme = Theme::fromPalette(palette());
+    m_third->key->set(key, theme.color(color), true);
+    m_third->setValueColor(theme.color(color));
+    m_third->setDescription(toolTip);
+    m_third->setValue(QStringLiteral("–"), QString());
+    m_third->setFixedHeight(m_first->sizeHint().height());
+    m_third->setFocusPolicy(Qt::TabFocus);
+    m_third->onHover = [this](bool on) { m_chart->setHighlight(on ? 2 : -1); };
+    m_third->show();
+}
+
+void SensorCard::setThirdValue(const QString &value, const QString &unit)
+{
+    m_third->setValue(value, unit);
 }
 
 void SensorCard::setSecondAverage(const QString &text)

@@ -228,6 +228,7 @@ ready but waited for a core, from `schedstat`). The rules, in this order:
 | Verdict | Rule |
 |---|---|
 | GPU | The GPU was busy for at least 90 % of the frame time. Checked first: when the GPU works through the frame, the CPU side's waits are waits for it. |
+| I/O / memory stalls | The application's tasks stalled on I/O or memory for at least 10 % of the time (pressure stall information of its cgroup, `io.pressure` and `memory.pressure`), and the frames show it: the longest frame at least twice the median, or at least 50 major page faults a second. Before the cap rules, as stalls explain bad frames that a cap does not. Where the application's cgroup is out of sight (gpuwatch in another cgroup namespace, e.g. a container), the system's pressure (`/proc/pressure/`) stands in and the verdict gets a "?". |
 | VSync / cap | With vsync (FIFO), the presenting thread waits for at least 30 % of the frame time. Or: steady frame times (P95 at most 1.1 × median) while the GPU stays below 75 % and no thread above 75 % of a core, e.g. a frame limiter in the game or in DXVK. |
 | CPU · *thread* | A thread of the application at 90 % of a core or more while the GPU stays below 75 %. |
 | CPU contention | The busiest thread waits for a core for at least 20 % of the time: other load takes the CPU. |
@@ -245,6 +246,15 @@ threads, smoothed over 3 s and sorted lazily so rows only move when a thread
 stays ahead for 2 s. A badge next to the application choice on the Frames
 page and on the Frames card of the overview shows the verdict; a click opens
 the page.
+
+The Waiting card also shows, in purple, the share of time the
+application's tasks stalled on I/O or memory, taken from the increase of
+the pressure totals per sample rather than the kernel's 10 s averages; its
+tooltip and the verdict's tooltip give the cgroup's and the system's values
+side by side. The thread table shows major page faults per second (reads
+from disk, e.g. of memory that was swapped out or of mapped files) and,
+where the kernel counts it (`sysctl kernel.task_delayacct=1`), the time
+each thread waited for block I/O.
 
 Limits: a thread that spins while it waits (some engines and drivers do)
 looks busy; with SMT two busy threads may share a core and both look below
