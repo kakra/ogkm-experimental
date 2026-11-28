@@ -12,12 +12,13 @@ dl_dep = dependency('dl')
 
 # Everything that does not need a window, so the tests can link it.
 core_lib = static_library('gpuwatch-core',
-  files('src/activity.cpp', 'src/ema.cpp', 'src/gpuinfo.cpp', 'src/hwmon.cpp',
-        'src/labelmode.cpp', 'src/nvml.cpp', 'src/pcilink.cpp', 'src/proccounters.cpp',
-        'src/seriesstore.cpp', 'src/timeaxis.cpp'),
+  files('src/activity.cpp', 'src/ema.cpp', 'src/framering.cpp', 'src/gpuinfo.cpp',
+        'src/hwmon.cpp', 'src/labelmode.cpp', 'src/nvml.cpp', 'src/pcilink.cpp',
+        'src/proccounters.cpp', 'src/seriesstore.cpp', 'src/timeaxis.cpp'),
+  include_directories : include_directories('layer'),
   dependencies : dl_dep)
 core_dep = declare_dependency(link_with : core_lib, dependencies : dl_dep,
-  include_directories : include_directories('src'))
+  include_directories : include_directories('src', 'layer'))
 
 moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/mainwindow.h', 'src/nvmlworker.h',
                                       'src/sensorcard.h'),
