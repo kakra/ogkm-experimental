@@ -6,6 +6,7 @@ project('gpuwatch', 'cpp',
   default_options : ['cpp_std=c++17', 'warning_level=3', 'buildtype=debugoptimized'])
 
 qt6 = import('qt6')
+qt6_dep = dependency('qt6', modules : ['Core', 'Gui', 'Widgets'])
 # NVML is loaded with dlopen at run time; no build dependency on the driver.
 dl_dep = dependency('dl')
 
@@ -17,5 +18,14 @@ core_lib = static_library('gpuwatch-core',
   dependencies : dl_dep)
 core_dep = declare_dependency(link_with : core_lib, dependencies : dl_dep,
   include_directories : include_directories('src'))
+
+moc = qt6.compile_moc(headers : files('src/chartwidget.h'),
+                      dependencies : qt6_dep)
+
+# The widgets of the window, built on their own until the window uses them.
+widgets_lib = static_library('gpuwatch-widgets',
+  files('src/chartwidget.cpp', 'src/theme.cpp'),
+  moc,
+  dependencies : [qt6_dep, core_dep])
 
 subdir('tests')
