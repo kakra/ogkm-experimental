@@ -50,6 +50,8 @@ constexpr int kMaxSwapchains = 64;
 // screens come and go.
 constexpr uint64_t kCreateAfterNs = 2'000'000'000ULL;
 constexpr uint64_t kCreateAfterPresents = 120;
+// How often a swapchain checks that its file is still there.
+constexpr uint64_t kCheckFileNs = 2'000'000'000ULL;
 
 uint64_t monotonicNs()
 {
@@ -240,6 +242,7 @@ struct SwapchainData
     uint64_t createdNs = 0;
     uint64_t presents = 0;
     uint64_t lastReturnNs = 0;
+    uint64_t checkedNs = 0;
     std::atomic<uint64_t> acquireNs{0};
     uint32_t seq = 0;
     uint32_t width = 0, height = 0, format = 0, presentMode = 0, imageCount = 0;
@@ -704,6 +707,22 @@ VKAPI_ATTR VkResult VKAPI_CALL QueuePresentKHR(VkQueue queue, const VkPresentInf
                     && !g_forked.load(std::memory_order_relaxed))
                     openShm(*s);
             } else if (!g_forked.load(std::memory_order_relaxed)) {
+                // A file removed while the application runs (by hand, a
+                // cleaner): a new one, so a reader started later finds the
+                // application. One stat() every 2 s.
+                if (entry - s->checkedNs >= kCheckFileNs) {
+                    s->checkedNs = entry;
+                    if (access(s->path, F_OK) != 0) {
+                        munmap(s->shm, GPUWATCH_SHM_FILE_SIZE);
+                        s->shm = nullptr;
+                        s->seq = g_swapchainSeq.fetch_add(1, std::memory_order_relaxed);
+                        openShm(*s);
+                        if (!s->shm) {
+                            s->lastReturnNs = done;
+                            continue;
+                        }
+                    }
+                }
                 const uint64_t app = s->lastReturnNs ? entry - s->lastReturnNs : 0;
                 const uint64_t index = __atomic_load_n(&s->shm->write_index, __ATOMIC_RELAXED);
                 // The presenting thread, once per thread: forked children

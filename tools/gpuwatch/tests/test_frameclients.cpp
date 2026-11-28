@@ -195,6 +195,24 @@ private slots:
         QVERIFY(clients.incompatible().empty());
     }
 
+    void findsAnApplicationThatRanLongBeforeGpuwatch()
+    {
+        QTemporaryDir dir;
+        Writer w(dir.path(), self(), processStartTime(self()), 3, "Game.exe");
+        // Ten minutes at 60 fps: the ring wrapped many times.
+        int64_t t = w.frames(kSecond, 36000, 16'666'667);
+        FrameClients clients(dir.path().toStdString());
+        clients.scan(t);
+        QCOMPARE(clients.activeCount(), 1);
+        t = w.frames(t, 15, 16'666'667);
+        clients.sample(t, kStep);
+        const FrameClient &c = *clients.clients().front();
+        QVERIFY(c.presenting(t));
+        QCOMPARE(c.stats(t).frames10s, size_t(15));
+        QVERIFY(std::abs(c.fps.tier(0).back().last - 60.0) < 0.1);
+        QVERIFY(w.exists());
+    }
+
     void aVanishedFileEndsTheClient()
     {
         QTemporaryDir dir;
