@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 qt6_test_dep = dependency('qt6', modules : ['Core', 'Test'])
 
-foreach name : ['proccounters', 'seriesstore', 'timeaxis']
+foreach name : ['hwmon', 'proccounters', 'seriesstore', 'timeaxis']
   src = files('test_@0@.cpp'.format(name))
   test(name,
     executable('test_' + name,
