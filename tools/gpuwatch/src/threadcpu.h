@@ -59,6 +59,7 @@ public:
         int busiestTid = 0;
         double busiestDelay = NAN;  // its run delay, %
         double process = NAN;       // cores
+        int busyThreads = 0;        // own threads at 75 % of a core or more
         std::vector<Use> top;       // the busiest threads, own and foreign
     };
     static constexpr size_t kTop = 16;

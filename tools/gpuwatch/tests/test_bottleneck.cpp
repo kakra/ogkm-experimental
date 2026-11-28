@@ -146,6 +146,69 @@ private slots:
         QCOMPARE(label(r), std::string("I/O / memory stalls?"));
     }
 
+    void cpuSaturatedByTheApplicationOrByOthers()
+    {
+        // Shader compilation on all cores: frames fluctuate, the game's
+        // tasks wait for cores, and the game holds most of the busy time.
+        Input in = base();
+        in.vsync = true;
+        in.blockedMs = 1;       // far from the cap
+        in.jitter = 1.6;
+        in.spike = 2.4;
+        in.busiest = 97;
+        in.busiestDelay = 2;    // the busiest thread itself waits little
+        in.cpuPressure = 0.35;
+        in.processCores = 14.5;
+        in.systemBusyCores = 15.8;
+        in.busyThreads = 14;
+        Result r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::CpuAll));
+        QCOMPARE(label(r), std::string("CPU · all cores"));
+        // The same waits behind someone else's load: contention.
+        in.processCores = 3;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Contention));
+        // Without the cgroup's pressure the system's stands in, uncertain.
+        in.processCores = 14.5;
+        in.cpuPressure = NAN;
+        in.systemCpuPressure = 0.4;
+        r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::CpuAll));
+        QVERIFY(!r.certain);
+    }
+
+    void steadyCappedFramesOnlyGetANote()
+    {
+        // After the compilation: 60 fps held, the same load beside it.
+        Input in = base();
+        in.vsync = true;
+        in.blockedMs = 8;
+        in.jitter = 1.05;
+        in.spike = 1.2;
+        in.busiest = 99;
+        in.cpuPressure = 0.3;
+        in.processCores = 14;
+        in.systemBusyCores = 15;
+        in.busyThreads = 12;
+        Result r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Cap));
+        QCOMPARE(r.backgroundThreads, 12);
+        QCOMPARE(label(r), std::string("VSync / cap · CPU busy in background"));
+        // Nothing busy beside: no note.
+        in.busyThreads = 0;
+        in.cpuPressure = 0.01;
+        QCOMPARE(label(classify(in)), std::string("VSync / cap"));
+    }
+
+    void oneThreadWithCoresToSpare()
+    {
+        Input in = base();
+        in.busiest = 98;
+        in.cpuPressure = 0.02;
+        in.processCores = 1.4;
+        in.systemBusyCores = 2;
+        QCOMPARE(label(classify(in)), std::string("CPU · dxvk-cs"));
+    }
+
     void unclear()
     {
         const Result r = classify(base());

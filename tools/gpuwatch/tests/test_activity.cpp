@@ -45,6 +45,18 @@ private slots:
         // Older samples are dropped: a minute later nothing is in the window.
         QVERIFY(std::isnan(a.activeShare(200 * kS)));
     }
+
+    void glowHoldsThenFades()
+    {
+        Glow g;
+        QCOMPARE(g.update(0, false), 0.0);
+        QCOMPARE(g.update(1'000'000'000, true), 1.0);
+        QCOMPARE(g.update(2'000'000'000, false), 0.5);
+        QCOMPARE(g.update(6'000'000'000, false), 0.5);
+        QCOMPARE(g.update(7'000'000'000, false), 0.25);
+        QCOMPARE(g.update(8'000'000'000, false), 0.0);
+        QCOMPARE(g.update(9'000'000'000, true), 1.0);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestActivity)

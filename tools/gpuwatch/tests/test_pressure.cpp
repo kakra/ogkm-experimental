@@ -60,6 +60,24 @@ private slots:
         QVERIFY(std::isnan(src.sample(1'500'000'000).some));
     }
 
+    void busyCoresFromProcStat()
+    {
+        auto t = parseCpuTimes("cpu  100 0 50 800 50 0 0 0 0 0\ncpu0 1 2 3 4\n");
+        QVERIFY(t.ok);
+        QCOMPARE(t.total, uint64_t(1000));
+        QCOMPARE(t.busy, uint64_t(150));
+        QVERIFY(!parseCpuTimes("intr 1 2 3\n").ok);
+
+        QTemporaryDir dir;
+        const std::string path = dir.path().toStdString() + "/stat";
+        SystemCpu cpu(path);
+        write(path, "cpu  100 0 50 800 50 0 0 0 0 0\n");
+        QVERIFY(std::isnan(cpu.sample()));
+        // Of 1000 more ticks 500 busy: half of all cores.
+        write(path, "cpu  500 0 150 1200 150 0 0 0 0 0\n");
+        QVERIFY(std::abs(cpu.sample() - 0.5 * cpu.cores()) < 1e-9);
+    }
+
     void cgroupOfAProcess()
     {
         QTemporaryDir dir;

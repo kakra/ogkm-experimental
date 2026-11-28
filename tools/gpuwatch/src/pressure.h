@@ -40,6 +40,30 @@ private:
     int64_t m_lastNs = 0;
 };
 
+// The busy cores of the whole system from the first line of /proc/stat
+// ("cpu user nice system idle iowait irq softirq steal …"), between two
+// samples.
+struct CpuTimes
+{
+    bool ok = false;
+    uint64_t busy = 0, total = 0;   // clock ticks
+};
+CpuTimes parseCpuTimes(const std::string &procStat);
+
+class SystemCpu
+{
+public:
+    explicit SystemCpu(std::string path = "/proc/stat");
+    // Cores busy since the last sample; NaN on the first.
+    double sample();
+    int cores() const { return m_cores; }
+
+private:
+    std::string m_path;
+    CpuTimes m_last;
+    int m_cores;
+};
+
 // The cgroup v2 directory of a process under /sys/fs/cgroup, from
 // /proc/<pid>/cgroup ("0::/user.slice/…"). Empty when the process is in
 // no cgroup this gpuwatch can see, e.g. outside its cgroup namespace.

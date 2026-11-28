@@ -40,3 +40,19 @@ double Activity::activeShare(int64_t now_ns) const
     }
     return total > 0 ? double(active) / double(total) : std::nan("");
 }
+
+double Glow::update(int64_t now_ns, bool on)
+{
+    if (on) {
+        m_last = now_ns;
+        return 1.0;
+    }
+    if (m_last < 0)
+        return 0.0;
+    const int64_t since = now_ns - m_last;
+    if (since <= kGlowHold)
+        return 0.5;
+    if (since >= kGlowHold + kGlowFade)
+        return 0.0;
+    return 0.5 * (1.0 - double(since - kGlowHold) / double(kGlowFade));
+}

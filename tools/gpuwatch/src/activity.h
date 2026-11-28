@@ -4,6 +4,23 @@
 #include <cstdint>
 #include <deque>
 
+// How strongly a warning shows, 0..1, from whether it holds now and when
+// it last held: 1 while it holds, half for kGlowHold after it ended, then
+// fading to 0 over kGlowFade, so a short warning is seen and then goes
+// gently, as the status LEDs do.
+class Glow
+{
+public:
+    static constexpr int64_t kGlowHold = 5'000'000'000LL;
+    static constexpr int64_t kGlowFade = 2'000'000'000LL;
+
+    double update(int64_t now_ns, bool on);
+    void reset() { m_last = -1; }
+
+private:
+    int64_t m_last = -1;    // when it last held
+};
+
 // Whether something was active, sample by sample: drives an indicator LED
 // that stays on while active and glows on for a while afterwards, so a
 // short pulse between two redraws is not lost.

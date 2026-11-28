@@ -198,6 +198,10 @@ ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
         std::sort(uses.begin(), uses.end(), [](const Use &a, const Use &b) { return a.cpu > b.cpu; });
         r.ok = true;
         r.process = total / elapsed;
+        for (const Use &u : uses) {
+            if (!u.foreign && u.cpu >= 75.0)
+                ++r.busyThreads;
+        }
         r.busiest = 0;
         for (const Use &u : uses) {
             if (!u.foreign) {

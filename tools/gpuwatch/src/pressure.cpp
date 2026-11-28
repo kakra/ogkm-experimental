@@ -74,6 +74,42 @@ PressureSource::Share PressureSource::sample(int64_t now_ns)
     return s;
 }
 
+CpuTimes parseCpuTimes(const std::string &procStat)
+{
+    CpuTimes t;
+    if (procStat.compare(0, 4, "cpu ") != 0)
+        return t;
+    std::istringstream in(procStat.substr(4, procStat.find('\n') - 4));
+    uint64_t v[10] = {};
+    int n = 0;
+    while (n < 10 && in >> v[n])
+        ++n;
+    if (n < 4)
+        return t;
+    // user nice system idle iowait irq softirq steal (guest is in user)
+    const uint64_t idle = v[3] + v[4];
+    t.total = v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6] + v[7];
+    t.busy = t.total - idle;
+    t.ok = true;
+    return t;
+}
+
+SystemCpu::SystemCpu(std::string path)
+    : m_path(std::move(path))
+    , m_cores(int(sysconf(_SC_NPROCESSORS_ONLN)))
+{
+}
+
+double SystemCpu::sample()
+{
+    const CpuTimes t = parseCpuTimes(readFile(m_path));
+    double cores = NAN;
+    if (t.ok && m_last.ok && t.total > m_last.total && t.busy >= m_last.busy)
+        cores = double(t.busy - m_last.busy) / double(t.total - m_last.total) * m_cores;
+    m_last = t;
+    return cores;
+}
+
 std::string cgroupDir(int pid, const std::string &proc, const std::string &sys)
 {
     const std::string text = readFile(proc + "/" + std::to_string(pid) + "/cgroup");

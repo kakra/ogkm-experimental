@@ -26,6 +26,19 @@ constexpr double kNotBusy = 75.0;           // % of a core
 constexpr double kThreadBusy = 90.0;        // % of a core
 // A busy thread waiting this long for a core: other load takes the CPU.
 constexpr double kContentionDelay = 20.0;   // % of the time
+// Tasks of the application waited for a core this share of the time
+// (cpu.pressure "some"): the CPU is saturated …
+constexpr double kCpuPressure = 0.20;
+// … by the application itself when it used at least this share of the
+// busy core time of the system, else by other load.
+constexpr double kOwnShare = 0.60;
+// Frames suffer: steadier than this (P95 / median) and without spikes,
+// a capped application is not held back by the CPU load beside it.
+constexpr double kUnsteady = 1.25;
+// Threads of the application at least this busy count as busy, for the
+// "CPU busy in background" note.
+constexpr double kBusyThread = 75.0;
+constexpr int kBackgroundThreads = 4;
 // Tasks of the application's cgroup (or the system, where its cgroup is
 // out of sight) stalled on I/O or memory for this share of the time …
 constexpr double kStallShare = 0.10;
@@ -34,7 +47,7 @@ constexpr double kStallShare = 0.10;
 constexpr double kSpike = 2.0;
 constexpr double kFaultBurst = 50.0;
 
-enum class Verdict { None, Cap, Gpu, Cpu, Contention, Unclear, Io };
+enum class Verdict { None, Cap, Gpu, Cpu, Contention, Unclear, Io, CpuAll };
 
 struct Input
 {
@@ -55,6 +68,12 @@ struct Input
     double ioStall = NAN, memoryStall = NAN;
     double systemIoStall = NAN, systemMemoryStall = NAN;
     double majorFaults = NAN;   // per second, all threads of the application
+    // Share of the time the application's tasks (its cgroup, NaN where out
+    // of sight) or the system's waited for a core (PSI cpu "some").
+    double cpuPressure = NAN, systemCpuPressure = NAN;
+    double processCores = NAN;  // cores the application used
+    double systemBusyCores = NAN;   // cores the whole system used
+    int busyThreads = 0;        // threads of the application ≥ kBusyThread
 };
 
 struct Result
@@ -63,6 +82,7 @@ struct Result
     bool certain = true;        // false: a rule could not be checked (no GPU time)
     std::string thread;         // for Cpu and Contention
     bool systemWide = false;    // Io: from the system's pressure, not the cgroup's
+    int backgroundThreads = 0;  // Cap: busy threads beside the capped frames
     const char *rule = "";      // which rule decided, for the tooltip
 };
 

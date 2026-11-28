@@ -45,9 +45,51 @@ Result classify(const Input &in)
             return r;
         }
     }
-    if (in.vsync && waitShare >= kCapWaitShare) {
+    // Frames that keep their cap steadily are not held back by the CPU
+    // load beside them: that is a note, not the verdict.
+    const bool capped = in.vsync && waitShare >= kCapWaitShare;
+    const bool unsteady = (!std::isnan(in.spike) && in.spike >= kSpike)
+                          || (!std::isnan(in.jitter) && in.jitter > kUnsteady);
+    const bool background = in.busyThreads >= kBackgroundThreads
+                            || (!std::isnan(in.cpuPressure) && in.cpuPressure >= kCpuPressure);
+    if (capped && !unsteady) {
         r.verdict = Verdict::Cap;
         r.certain = haveGpu;
+        r.backgroundThreads = background ? std::max(in.busyThreads, 1) : 0;
+        r.rule = "vsync: the presenting thread waits for at least 30 % of the frame time "
+                 "(acquire, present, fences), and the frames are steady";
+        return r;
+    }
+    // The CPU saturated: tasks of the application wait for cores. By its
+    // own threads, when they used most of the busy core time (all cores,
+    // e.g. shader compilation), else by other load.
+    {
+        const bool cgroup = !std::isnan(in.cpuPressure);
+        const double pressure = cgroup ? in.cpuPressure : in.systemCpuPressure;
+        if (!std::isnan(pressure) && pressure >= kCpuPressure && (unsteady || !capped)) {
+            const bool own = !std::isnan(in.processCores) && !std::isnan(in.systemBusyCores)
+                             && in.systemBusyCores > 0
+                             && in.processCores >= kOwnShare * in.systemBusyCores;
+            r.verdict = own ? Verdict::CpuAll : Verdict::Contention;
+            r.certain = cgroup && haveGpu;
+            r.rule = own ? "the application's threads wait for a core for at least 20 % of the time, "
+                           "and the application itself keeps the cores busy"
+                         : "the application's threads wait for a core for at least 20 % of the time, "
+                           "mostly behind other load";
+            return r;
+        }
+    }
+    if (threadBusy && (!haveGpu || gpuShare < kGpuNotBusy)) {
+        r.verdict = Verdict::Cpu;
+        r.certain = haveGpu;
+        r.thread = in.busiestName;
+        r.rule = "a thread of the application at 90 % of a core or more, the GPU below 75 %";
+        return r;
+    }
+    if (capped) {
+        r.verdict = Verdict::Cap;
+        r.certain = haveGpu;
+        r.backgroundThreads = background ? std::max(in.busyThreads, 1) : 0;
         r.rule = "vsync: the presenting thread waits for at least 30 % of the frame time "
                  "(acquire, present, fences)";
         return r;
@@ -56,13 +98,6 @@ Result classify(const Input &in)
         && !std::isnan(in.busiest) && in.busiest < kNotBusy) {
         r.verdict = Verdict::Cap;
         r.rule = "steady frame times with neither the GPU nor a thread busy";
-        return r;
-    }
-    if (threadBusy && (!haveGpu || gpuShare < kGpuNotBusy)) {
-        r.verdict = Verdict::Cpu;
-        r.certain = haveGpu;
-        r.thread = in.busiestName;
-        r.rule = "a thread of the application at 90 % of a core or more, the GPU below 75 %";
         return r;
     }
     if (!std::isnan(in.busiestDelay) && in.busiestDelay >= kContentionDelay) {
@@ -85,6 +120,8 @@ std::string label(const Result &r)
         return {};
     case Verdict::Cap:
         s = "VSync / cap";
+        if (r.backgroundThreads)
+            s += " · CPU busy in background";
         break;
     case Verdict::Gpu:
         s = "GPU";
@@ -100,6 +137,9 @@ std::string label(const Result &r)
         break;
     case Verdict::Io:
         s = "I/O / memory stalls";
+        break;
+    case Verdict::CpuAll:
+        s = "CPU · all cores";
         break;
     }
     if (!r.certain)
