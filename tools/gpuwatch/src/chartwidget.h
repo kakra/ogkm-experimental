@@ -41,9 +41,10 @@ public:
     explicit ChartWidget(QWidget *parent = nullptr);
 
     void addSeries(const ChartSeries &series);
-    // Fixed range; lo == hi picks it from the visible values.
-    void setRange(double lo, double hi, const QString &unit);
-    void setRightRange(double lo, double hi, const QString &unit);
+    // Fixed range; lo == hi picks it from the visible values, from zero
+    // up if fromZero, else from about the lowest value.
+    void setRange(double lo, double hi, const QString &unit, bool fromZero = false);
+    void setRightRange(double lo, double hi, const QString &unit, bool fromZero = false);
     void setTimeAxis(const TimeAxis &axis);
     // Time of "now" (CLOCK_MONOTONIC ns); schedules a repaint.
     void setNow(int64_t now_ns);
@@ -80,6 +81,7 @@ private:
     {
         double lo = 0, hi = 0;
         QString unit;
+        bool fromZero = false;
     };
 
     Range resolved(const Range &r, bool right) const;

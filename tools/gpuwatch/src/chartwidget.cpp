@@ -67,8 +67,8 @@ void ChartWidget::addMirror(ChartWidget *mirror, std::vector<int> only)
         if (m.shows(int(i)))
             mirror->addSeries(m_series[i]);
     }
-    mirror->setRange(m_left.lo, m_left.hi, m_left.unit);
-    mirror->setRightRange(m_right.lo, m_right.hi, m_right.unit);
+    mirror->setRange(m_left.lo, m_left.hi, m_left.unit, m_left.fromZero);
+    mirror->setRightRange(m_right.lo, m_right.hi, m_right.unit, m_right.fromZero);
     mirror->setTimeAxis(m_axis);
     mirror->setSmooth(m_smooth);
     mirror->setShowAverage(m_showAverage);
@@ -87,23 +87,23 @@ void ChartWidget::addSeries(const ChartSeries &series)
     update();
 }
 
-void ChartWidget::setRange(double lo, double hi, const QString &unit)
+void ChartWidget::setRange(double lo, double hi, const QString &unit, bool fromZero)
 {
     for (const auto &m : m_mirrors)
-        m.chart->setRange(lo, hi, unit);
-    if (m_left.lo == lo && m_left.hi == hi && m_left.unit == unit)
+        m.chart->setRange(lo, hi, unit, fromZero);
+    if (m_left.lo == lo && m_left.hi == hi && m_left.unit == unit && m_left.fromZero == fromZero)
         return;
-    m_left = {lo, hi, unit};
+    m_left = {lo, hi, unit, fromZero};
     update();
 }
 
-void ChartWidget::setRightRange(double lo, double hi, const QString &unit)
+void ChartWidget::setRightRange(double lo, double hi, const QString &unit, bool fromZero)
 {
     for (const auto &m : m_mirrors)
-        m.chart->setRightRange(lo, hi, unit);
-    if (m_right.lo == lo && m_right.hi == hi && m_right.unit == unit)
+        m.chart->setRightRange(lo, hi, unit, fromZero);
+    if (m_right.lo == lo && m_right.hi == hi && m_right.unit == unit && m_right.fromZero == fromZero)
         return;
-    m_right = {lo, hi, unit};
+    m_right = {lo, hi, unit, fromZero};
     update();
 }
 
@@ -191,7 +191,7 @@ ChartWidget::Range ChartWidget::resolved(const Range &r, bool right) const
         });
     }
     if (!(hi >= lo))
-        return {0, 1, r.unit};
+        return {0, 1, r.unit, r.fromZero};
     double step = niceStep(std::max(hi - lo, std::abs(hi) * 0.02 + 1e-9));
     double nlo = std::floor(lo / step) * step;
     double nhi = std::ceil(hi / step) * step;
@@ -199,8 +199,8 @@ ChartWidget::Range ChartWidget::resolved(const Range &r, bool right) const
         nhi = nlo + step;
     // Values that can't go negative keep zero as the floor.
     if (lo >= 0)
-        nlo = std::max(0.0, nlo);
-    return {nlo, nhi, r.unit};
+        nlo = r.fromZero ? 0.0 : std::max(0.0, nlo);
+    return {nlo, nhi, r.unit, r.fromZero};
 }
 
 void ChartWidget::updateStaticLayer(const Range &left, const Range &right,
