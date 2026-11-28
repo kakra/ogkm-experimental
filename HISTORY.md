@@ -39,6 +39,13 @@ Built against Linux 7.3.6 and booted on the RTX 3080 Ti of
 kernel log after boot, all `fix_hits` counters 0, hwmon values plausible.
 Not tested under load yet.
 
+Under load, a Cyberpunk 2077 session on 2026-11-27
+([evidence](evidence/2026-11-27-cp77-va-space-reproduced/)) still had 103
+failed VA space maps next to 15594 refused video memory allocations, with
+every `fix_hits` counter at 0; the game crashed 2.5 minutes after the
+last failure. So the series does not fix the VA space failures (inferred,
+not measured).
+
 ### 2026-11-24: Tom Englund's fixes, hwmon, VRR ELV release, fix hit counters (172)
 
 Head `b36df213`. Patches 1 to 160 are unchanged; the new ones are
