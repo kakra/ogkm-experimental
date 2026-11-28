@@ -143,6 +143,9 @@ private:
     void updateClients();
     void selectClient(const FrameClient *client);
     void restartCpu();
+    // Holds the charts of the Frames and Bottleneck pages at a time (the
+    // end of the chosen client), 0 lets them go on.
+    void freezeFrames(int64_t at);
     void updateKpis(const FrameClient *client, int64_t now);
     // The GPU clock series of the Clocks card, if there is one.
     const SeriesStore *gpuClockStore() const;

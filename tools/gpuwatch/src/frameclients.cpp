@@ -478,10 +478,10 @@ void FrameClients::sample(int64_t now_ns, int64_t interval_ns)
         }
     }
     for (auto &c : m_clients) {
-        if (c->ended) {
-            c->addGap(now_ns, interval_ns);
+        // An ended client keeps its series as they were: the pages hold
+        // their last picture instead of running empty.
+        if (c->ended)
             continue;
-        }
         // One swapchain per client and interval: the one with the most
         // frames, the newest of equals.
         Swapchain *primary = nullptr;

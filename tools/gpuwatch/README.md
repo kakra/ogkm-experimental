@@ -180,6 +180,11 @@ when the application exits; files of crashed applications are removed by
 gpuwatch. Above about 16 000 fps the ring of 4096 records overflows between
 two gpuwatch samples and frames are lost from the statistics.
 
+When an application ends, the Frames and Bottleneck pages stop at its
+last frame and keep showing that snapshot (marked "(ended)" in the
+application choice) instead of scrolling it out of the charts; the other
+pages go on as before.
+
 **Trying it from the build directory**, without installing: the build
 writes a manifest pointing at the built library into `build/layer/devel/`.
 

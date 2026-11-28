@@ -48,6 +48,10 @@ public:
     void setTimeAxis(const TimeAxis &axis);
     // Time of "now" (CLOCK_MONOTONIC ns); schedules a repaint.
     void setNow(int64_t now_ns);
+    // Holds the chart at this time, e.g. the end of a process it shows:
+    // later setNow() calls only pass on to the mirrors. 0 lets it go on.
+    void freezeAt(int64_t now_ns);
+    bool isFrozen() const { return m_frozen != 0; }
     // Wide antialiased lines and bands; off draws a 1 px antialiased line
     // and plain bands, several times cheaper.
     void setSmooth(bool smooth);
@@ -96,6 +100,7 @@ private:
     bool m_haveRight = false;
     TimeAxis m_axis;
     int64_t m_now = 0;
+    int64_t m_frozen = 0;
     bool m_smooth = false;
     bool m_showAverage = true;
     int m_highlight = -1;

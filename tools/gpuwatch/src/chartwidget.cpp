@@ -115,11 +115,23 @@ void ChartWidget::setTimeAxis(const TimeAxis &axis)
     update();
 }
 
+void ChartWidget::freezeAt(int64_t now_ns)
+{
+    if (m_frozen == now_ns)
+        return;
+    m_frozen = now_ns;
+    if (now_ns)
+        m_now = now_ns;
+    update();
+}
+
 void ChartWidget::setNow(int64_t now_ns)
 {
-    m_now = now_ns;
     for (const auto &m : m_mirrors)
         m.chart->setNow(now_ns);
+    if (m_frozen)
+        return;
+    m_now = now_ns;
     // A hidden chart (another page) needs no repaint.
     if (isVisible())
         update();

@@ -309,6 +309,8 @@ void DetailView::refreshLive(int64_t now_ns)
 {
     if (!isVisible())
         return;
+    if (m_frozen)
+        now_ns = m_frozen;
     if (m_strip) {
         if (m_strip->updateRows()) {
             m_stripPanel->setVisible(!m_strip->isEmpty());
@@ -337,10 +339,25 @@ ChartWidget *DetailView::mainChart() const
     return m_card->chart();
 }
 
+void DetailView::freezeAt(int64_t now_ns)
+{
+    if (m_frozen == now_ns)
+        return;
+    m_frozen = now_ns;
+    mainChart()->freezeAt(now_ns);
+    for (const Reference &r : m_refs)
+        r.chart->freezeAt(now_ns);
+    if (m_strip)
+        m_strip->update();
+    refresh(now_ns ? now_ns : mainChart()->now());
+}
+
 void DetailView::refresh(int64_t now_ns)
 {
     if (!isVisible())
         return;
+    if (m_frozen)
+        now_ns = m_frozen;
     for (size_t i = 0; i < m_series.size(); ++i) {
         const Series &s = m_series[i];
         for (int w = 0; w < 3; ++w) {

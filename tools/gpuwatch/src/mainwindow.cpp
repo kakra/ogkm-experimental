@@ -1801,6 +1801,19 @@ void MainWindow::restartCpu()
     m_shownVerdict = bottleneck::Result();
 }
 
+void MainWindow::freezeFrames(int64_t at)
+{
+    if (!m_framesDetail)
+        return;
+    m_framesDetail->freezeAt(at);
+    for (SensorCard *card : {m_framesCard, m_gpuShareCard, m_waitCard}) {
+        if (card)
+            card->chart()->freezeAt(at);
+    }
+    if (m_verdictStrip)
+        m_verdictStrip->update();
+}
+
 const FrameClient *MainWindow::selectedClient() const
 {
     for (const auto &c : m_frames->clients()) {
@@ -1894,6 +1907,22 @@ void MainWindow::sampleFrames(int64_t now)
     if (!m_fpsView)
         return;
     const FrameClient *c = selectedClient();
+    // A client that ended: its pages hold their last picture, at the time
+    // of its last frame, and take no more samples; the other pages go on.
+    const int64_t frozen = c && c->ended ? std::max<int64_t>(c->lastFrameNs(), 1) : 0;
+    freezeFrames(frozen);
+    if (frozen) {
+        *m_fpsView = c->fps;
+        *m_frameTimeView = c->frameTime;
+        *m_gpuView = c->gpuTime;
+        for (ClickBadge *badge : m_badgeWidgets)
+            badge->setValue(QString(), QString());
+        m_framesCard->setValue(QStringLiteral("–"), tr("fps"));
+        m_framesCard->setSecondValue(QStringLiteral("–"), tr("ms"));
+        if (m_framesDetail && m_pages->currentIndex() == int(m_details.size()))
+            updateKpis(c, frozen);
+        return;
+    }
     if (c) {
         // Copies of the chosen client's series: the charts keep their
         // stores whichever client is shown.
@@ -2275,11 +2304,16 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     for (int v = 0; v < 7; ++v)
         m_verdictViews[v]->add(now, result.verdict == Verdict::None ? NAN : double(int(result.verdict) == v + 1),
                                interval);
-    m_ranking.update(now, m_cpu.top);
+    // Without frames (the client paused, or ending) the page keeps its last
+    // verdict, table and values rather than going blank.
+    const bool presenting = c && c->presenting(now);
+    if (presenting)
+        m_ranking.update(now, m_cpu.top);
 
     // Shown: the most frequent verdict of the last 2 s, so one odd
     // sample doesn't flip it.
-    m_verdicts.push_back(result);
+    if (presenting || !c)
+        m_verdicts.push_back(result);
     while (m_verdicts.size() > 8)
         m_verdicts.pop_front();
     // One count per Verdict, CpuAll the last.
@@ -2335,7 +2369,7 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     for (ClickBadge *b : m_badgeWidgets)
         b->setValue(text, toolTip.isEmpty() ? QString() : toolTip + tr("\nClick for the Bottleneck page."));
 
-    if (m_pages->currentIndex() != bottleneckPage())
+    if (m_pages->currentIndex() != bottleneckPage() || (!presenting && c))
         return;
     m_verdict->setText(text.isEmpty() ? tr("No frames") : text);
     const QString rule = m_shownVerdict.verdict == Verdict::None

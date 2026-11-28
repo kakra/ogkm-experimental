@@ -60,6 +60,9 @@ public:
 
     // Updates the current value of the reference; also cheap when hidden.
     void refreshLive(int64_t now_ns);
+    // Holds the page at this time (its charts, strips and table), e.g. at
+    // the end of the process it shows; 0 lets it go on.
+    void freezeAt(int64_t now_ns);
     // Removes the crosshair and its tooltip, e.g. before a screenshot.
     void clearCrosshair();
 
@@ -101,4 +104,5 @@ private:
     QTimer *m_crosshairTimer = nullptr;
     double m_pendingAge = 0;
     QPoint m_pendingGlobal;
+    int64_t m_frozen = 0;
 };
