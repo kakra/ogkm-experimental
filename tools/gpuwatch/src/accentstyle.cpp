@@ -13,6 +13,18 @@ AccentStyle::AccentStyle()
 {
 }
 
+namespace {
+
+// A button that opens its menu at once and draws the arrow itself, not the
+// split kind with its own arrow part.
+bool hasInlineArrow(const QStyleOptionToolButton &opt)
+{
+    return (opt.features & QStyleOptionToolButton::HasMenu)
+           && !(opt.features & QStyleOptionToolButton::MenuButtonPopup);
+}
+
+} // namespace
+
 void AccentStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *option,
                                 QPainter *painter, const QWidget *widget) const
 {
@@ -65,13 +77,27 @@ void AccentStyle::drawComplexControl(ComplexControl control, const QStyleOptionC
     QStyleOptionToolButton label = opt;
     label.state &= ~(State_Sunken | State_On | State_MouseOver | State_Raised);
     label.rect = subControlRect(CC_ToolButton, &opt, SC_ToolButton, widget);
-    // The menu arrow of a button with a menu, as the style draws it.
-    if (opt.features & QStyleOptionToolButton::HasMenu) {
-        QStyleOption arrow(opt);
+    // The menu arrow of a button with a menu, right of the text in the
+    // room sizeFromContents added.
+    if (hasInlineArrow(opt)) {
         const int size = pixelMetric(PM_MenuButtonIndicator, &opt, widget);
-        arrow.rect = QRect(label.rect.right() - size + 2, label.rect.bottom() - size + 2, size - 4,
-                           size - 4);
+        QStyleOption arrow(opt);
+        arrow.rect = QRect(label.rect.right() - size, label.rect.center().y() - size / 2 + 1, size - 2,
+                           size - 2);
         QProxyStyle::drawPrimitive(PE_IndicatorArrowDown, &arrow, painter, widget);
+        label.rect.adjust(0, 0, -(size - 2), 0);
     }
     drawControl(CE_ToolButtonLabel, &label, painter, widget);
+}
+
+QSize AccentStyle::sizeFromContents(ContentsType type, const QStyleOption *option, const QSize &size,
+                                    const QWidget *widget) const
+{
+    QSize s = QProxyStyle::sizeFromContents(type, option, size, widget);
+    if (type == CT_ToolButton && qobject_cast<const QToolButton *>(widget)) {
+        if (const auto *opt = qstyleoption_cast<const QStyleOptionToolButton *>(option);
+            opt && hasInlineArrow(*opt))
+            s.rwidth() += pixelMetric(PM_MenuButtonIndicator, opt, widget) - 2;
+    }
+    return s;
 }
