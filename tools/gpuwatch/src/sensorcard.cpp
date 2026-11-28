@@ -240,7 +240,7 @@ SensorCard::SensorCard(const QString &title, const QString &source, Category cat
 
     // The title cell spans the key and the value line: the title with its
     // dot, the source small under it, centred against the values.
-    auto *titleCell = new QGridLayout;
+    auto *titleCell = m_titleCell = new QGridLayout;
     titleCell->setHorizontalSpacing(8);
     titleCell->setVerticalSpacing(0);
     titleCell->addWidget(dot, 0, 0, Qt::AlignVCenter);
@@ -386,6 +386,16 @@ void SensorCard::setValue(const QString &value, const QString &unit)
     for (auto *m : m_mirrors)
         m->setValue(value, unit);
     m_first->setValue(value, unit);
+}
+
+void SensorCard::addTitleWidget(QWidget *widget)
+{
+    // Right after the title; the source line spans below it.
+    m_titleCell->removeWidget(m_source);
+    m_titleCell->addWidget(m_source, 1, 1, 1, 3);
+    m_titleCell->addWidget(widget, 0, 2, Qt::AlignLeft | Qt::AlignVCenter);
+    m_titleCell->setColumnStretch(1, 0);
+    m_titleCell->setColumnStretch(3, 1);
 }
 
 void SensorCard::setSource(const QString &source)

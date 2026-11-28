@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 #include "statestrip.h"
 
+#include <QHelpEvent>
+#include <QToolTip>
+
 #include <QPainter>
+
+#include <algorithm>
 #include <QStringList>
 
 #include "chartwidget.h"
@@ -26,6 +31,8 @@ double strength(const StateStrip::Row &row, const Bucket &b)
         const double gen = std::floor(b.last / 100);
         return std::clamp(gen / 5.0, 0.1, 1.0);
     }
+    case StateStrip::Row::Kind::Stack:
+        return 1.0;
     }
     return 0;
 }
@@ -36,6 +43,7 @@ StateStrip::StateStrip(const ChartWidget *chart, std::vector<Row> rows, QWidget 
     : QWidget(parent)
     , m_chart(chart)
     , m_rows(std::move(rows))
+    , m_stacks(m_rows.size())
 {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setAttribute(Qt::WA_OpaquePaintEvent);
@@ -104,6 +112,23 @@ QString StateStrip::describe(double age) const
             lines << QStringLiteral("%1 Gen%2 x%3").arg(row.name).arg(v / 100).arg(v % 100);
             break;
         }
+        case Row::Kind::Stack: {
+            // The shares of the states at that time, largest first.
+            std::vector<std::pair<double, QString>> shares;
+            for (const Part &part : m_stacks[i]) {
+                const Bucket *pb = part.store->bucketAt(now, int64_t(age * 1e9));
+                if (pb && !pb->empty() && pb->avg() > 0)
+                    shares.push_back({pb->avg(), part.name});
+            }
+            std::sort(shares.begin(), shares.end(),
+                      [](const auto &a, const auto &b) { return a.first > b.first; });
+            QStringList parts;
+            for (const auto &[share, name] : shares)
+                parts << QStringLiteral("%1 %2 %").arg(name).arg(share * 100, 0, 'f', 0);
+            if (!parts.isEmpty())
+                lines << QStringLiteral("%1: %2").arg(row.name, parts.join(QStringLiteral(", ")));
+            break;
+        }
         }
     }
     return lines.join(QLatin1Char('\n'));
@@ -119,6 +144,73 @@ QSize StateStrip::minimumSizeHint() const
     return sizeHint();
 }
 
+void StateStrip::setStack(size_t row, std::vector<Part> parts)
+{
+    m_stacks[row] = std::move(parts);
+    update();
+}
+
+bool StateStrip::event(QEvent *event)
+{
+    if (m_ownToolTips && event->type() == QEvent::ToolTip) {
+        auto *help = static_cast<QHelpEvent *>(event);
+        const double age = m_chart->timeAxis().ageOf(help->pos().x() / std::max(1.0, double(width())));
+        const QString text = describe(age);
+        if (text.isEmpty())
+            QToolTip::hideText();
+        else
+            QToolTip::showText(help->globalPos(), text, this);
+        return true;
+    }
+    return QWidget::event(event);
+}
+
+void StateStrip::paintStack(QPainter &p, const Theme &theme, size_t row, int y)
+{
+    const std::vector<Part> &parts = m_stacks[row];
+    if (parts.empty())
+        return;
+    const TimeAxis &axis = m_chart->timeAxis();
+    const int64_t now = m_chart->now();
+    const double w = width();
+    // The parts' buckets, newest first; their stores sample together.
+    std::vector<std::vector<const Bucket *>> buckets(parts.size());
+    for (size_t k = 0; k < parts.size(); ++k)
+        parts[k].store->forEachNewestFirst([&](const Bucket &b, int) { buckets[k].push_back(&b); });
+    size_t count = buckets[0].size();
+    for (const auto &list : buckets)
+        count = std::min(count, list.size());
+    std::vector<const Bucket *> column(parts.size());
+    for (size_t n = 0; n < count; ++n) {
+        const Bucket &b = *buckets[0][n];
+        const double age = double(now - b.end_ns) / 1e9;
+        if (age > axis.span)
+            break;
+        for (size_t k = 0; k < parts.size(); ++k)
+            column[k] = buckets[k][n];
+        const std::vector<double> shares = stackShares(column);
+        // Edges on whole device pixels: neighbouring buckets share them, so
+        // no seam shows between them.
+        const double dpr = devicePixelRatioF();
+        const double x1 = std::round(axis.xOf(age) * w * dpr) / dpr;
+        double x0 = std::round(axis.xOf(age + double(b.span_ns) / 1e9) * w * dpr) / dpr;
+        if (x1 - x0 < 1 / dpr)
+            x0 = x1 - 1 / dpr;
+        // Whole pixel rows from the bottom up, the rounding carried on, so
+        // the parts always fill the row exactly.
+        double sum = 0;
+        int done = 0;
+        for (size_t k = 0; k < parts.size(); ++k) {
+            sum += shares[k];
+            const int top = int(std::lround(sum * kRow));
+            if (top > done)
+                p.fillRect(QRectF(x0, y + kRow - top, x1 - x0, top - done),
+                           theme.color(parts[k].color));
+            done = std::max(done, top);
+        }
+    }
+}
+
 void StateStrip::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
@@ -132,6 +224,11 @@ void StateStrip::paintEvent(QPaintEvent *)
         const Row &row = m_rows[i];
         QColor track = theme.inset;
         p.fillRect(QRectF(0, y, w, kRow), track);
+        if (row.kind == Row::Kind::Stack) {
+            paintStack(p, theme, i, y);
+            y += kRow + kGap;
+            continue;
+        }
         row.store->forEachNewestFirst([&](const Bucket &b, int) {
             if (b.empty())
                 return;

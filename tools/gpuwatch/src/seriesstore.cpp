@@ -23,6 +23,22 @@ void Bucket::mergeOlder(const Bucket &older)
     end_ns = std::max(end_ns, older.end_ns);
 }
 
+std::vector<double> stackShares(const std::vector<const Bucket *> &buckets)
+{
+    std::vector<double> shares(buckets.size(), 0.0);
+    double total = 0;
+    for (size_t k = 0; k < buckets.size(); ++k) {
+        if (buckets[k] && !buckets[k]->empty())
+            shares[k] = buckets[k]->avg();
+        total += shares[k];
+    }
+    if (total > 0) {
+        for (double &s : shares)
+            s /= total;
+    }
+    return shares;
+}
+
 SeriesStore::SeriesStore()
     : SeriesStore(Config())
 {

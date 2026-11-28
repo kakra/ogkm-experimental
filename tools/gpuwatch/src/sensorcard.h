@@ -11,6 +11,7 @@
 #include "theme.h"
 
 class ChartWidget;
+class QGridLayout;
 class QLabel;
 
 namespace sensorcard {
@@ -49,6 +50,8 @@ public:
     QString source() const { return m_sourceText; }
     // The source line under the title, also on the mirrors.
     void setSource(const QString &source);
+    // A small widget right of the title, e.g. a badge; not on the mirrors.
+    void addTitleWidget(QWidget *widget);
     Category category() const { return m_category; }
     // The colour of the category in the current colour scheme.
     QColor color() const;
@@ -68,6 +71,7 @@ private:
     // after a palette change (a colour scheme switch).
     void applyColors();
 
+    QGridLayout *m_titleCell = nullptr;
     QLabel *m_dot = nullptr;
     QLabel *m_source = nullptr;
     QLabel *m_average = nullptr;

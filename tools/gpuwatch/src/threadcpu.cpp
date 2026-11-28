@@ -2,6 +2,7 @@
 #include "threadcpu.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
@@ -198,4 +199,49 @@ ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
     }
     m_lastNs = now_ns;
     return r;
+}
+
+void ThreadRanking::update(int64_t now_ns, const std::vector<ThreadCpu::Use> &uses)
+{
+    const double dt = m_last ? double(now_ns - m_last) / 1e9 : 0;
+    m_last = now_ns;
+    const double alpha = dt > 0 ? 1.0 - std::exp(-dt / kTau) : 1.0;
+    auto smooth = [alpha](double &value, double x) {
+        if (std::isnan(x))
+            return;
+        value = std::isnan(value) ? x : value + alpha * (x - value);
+    };
+    for (const ThreadCpu::Use &u : uses) {
+        auto it = std::find_if(m_rows.begin(), m_rows.end(), [&](const Row &r) { return r.tid == u.tid; });
+        if (it == m_rows.end()) {
+            Row r;
+            r.tid = u.tid;
+            r.name = u.name;
+            r.foreign = u.foreign;
+            m_rows.push_back(r);
+            it = m_rows.end() - 1;
+        }
+        smooth(it->cpu, u.cpu);
+        smooth(it->delay, u.delay);
+        it->seen = now_ns;
+    }
+    m_rows.erase(std::remove_if(m_rows.begin(), m_rows.end(),
+                                [&](const Row &r) { return now_ns - r.seen > kGone; }),
+                 m_rows.end());
+    // One step up at a time for a row that stayed ahead long enough.
+    for (size_t i = 1; i < m_rows.size(); ++i) {
+        Row &below = m_rows[i];
+        const Row &above = m_rows[i - 1];
+        const bool ahead = below.cpu > (std::isnan(above.cpu) ? -1 : above.cpu) + kMargin;
+        if (!ahead) {
+            below.aheadSince = 0;
+            continue;
+        }
+        if (!below.aheadSince)
+            below.aheadSince = now_ns;
+        if (now_ns - below.aheadSince >= kHold) {
+            below.aheadSince = 0;
+            std::swap(m_rows[i - 1], m_rows[i]);
+        }
+    }
 }

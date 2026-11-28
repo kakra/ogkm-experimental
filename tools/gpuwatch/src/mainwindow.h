@@ -5,6 +5,7 @@
 #include <QIcon>
 #include <QPalette>
 
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include "activity.h"
+#include "bottleneck.h"
 #include "ema.h"
 #include "hwmon.h"
 #include "nvml.h"
@@ -25,6 +27,7 @@ class FrameClient;
 class FrameClients;
 class KpiTile;
 class QComboBox;
+class StateStrip;
 class HeaderBadges;
 class KeepAbove;
 class QActionGroup;
@@ -157,12 +160,41 @@ private:
     ThreadCpu m_threadCpu;
     ThreadCpu::Result m_cpu;
     QWidget *m_framesPage = nullptr;
-    QComboBox *m_clientBox = nullptr;
+    // The application choice, one box on the Frames and one on the
+    // Bottleneck page, kept in step.
+    std::vector<QComboBox *> m_clientBoxes;
+    QComboBox *newClientBox(QWidget *parent);
     // Figures above the chart: 1 % and 0.1 % low, slowest frame, GPU time,
     // GPU max, busiest thread, application CPU, waiting for images.
     enum Kpi { Low1, Low01, Slowest, GpuTime, GpuMax, Busiest, ProcessCpu, Waiting };
     std::vector<KpiTile *> m_kpis;
     QStackedWidget *m_framesStack = nullptr;
+
+    // What limits the frames, per sample over the last second, and the
+    // verdict shown: the most frequent of the last 2 s.
+    void buildBottleneckPage();
+    void updateBottleneck(const FrameClient *client, int64_t now);
+    int bottleneckPage() const { return int(m_details.size()) + 1; }
+    QWidget *m_bottleneckPage = nullptr;
+    QStackedWidget *m_bottleneckStack = nullptr;
+    QLabel *m_verdict = nullptr;
+    class ElidedLabel *m_verdictRule = nullptr;
+    QLabel *m_verdictDot = nullptr;     // in the colour of the verdict bar
+    StateStrip *m_verdictStrip = nullptr;
+    SensorCard *m_gpuShareCard = nullptr;
+    SensorCard *m_waitCard = nullptr;
+    std::vector<std::vector<QLabel *>> m_threadRows;   // name, CPU, delay, note
+    ThreadRanking m_ranking;                           // the table's calm order
+    static constexpr size_t kTableRows = 5;
+    SeriesStore *m_gpuShareView = nullptr;      // % of the frame time
+    SeriesStore *m_waitShareView = nullptr;     // % of the frame time
+    SeriesStore *m_delayView = nullptr;         // run delay of the busiest thread, %
+    // Per verdict 0/1 each sample, in the order of bottleneck::Verdict from
+    // Cap on; a bucket's mean is that verdict's share of its time.
+    SeriesStore *m_verdictViews[5] = {};
+    std::deque<bottleneck::Result> m_verdicts;
+    bottleneck::Result m_shownVerdict;
+    std::vector<class ClickBadge *> m_badgeWidgets;
     DetailView *m_framesDetail = nullptr;
     int m_clientPid = 0;
     uint64_t m_clientStart = 0;

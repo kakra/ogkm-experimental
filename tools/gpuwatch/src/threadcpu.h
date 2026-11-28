@@ -57,7 +57,7 @@ public:
         double process = NAN;       // cores
         std::vector<Use> top;       // the busiest threads, own and foreign
     };
-    static constexpr size_t kTop = 5;
+    static constexpr size_t kTop = 16;
     Result sample(int64_t now_ns);
 
 private:
@@ -79,4 +79,37 @@ private:
     int64_t m_lastNs = 0;
     uint64_t m_generation = 0;
     std::map<int, Thread> m_threads;
+};
+
+// A calm list of the busiest threads for a table: values smoothed over a
+// few seconds, and rows that keep their places. A thread moves up past the
+// one above it only once it is ahead by kMargin points for kHold; new
+// threads join at the bottom, threads not seen for kGone leave.
+class ThreadRanking
+{
+public:
+    static constexpr double kTau = 3.0;         // s, smoothing
+    static constexpr double kMargin = 5.0;      // percentage points
+    static constexpr int64_t kHold = 2'000'000'000LL;
+    static constexpr int64_t kGone = 2'000'000'000LL;
+
+    struct Row
+    {
+        int tid = 0;
+        std::string name;
+        double cpu = NAN;       // smoothed, % of a core
+        double delay = NAN;     // smoothed run delay, %
+        bool foreign = false;
+        int64_t aheadSince = 0; // since when it is ahead of the row above
+        int64_t seen = 0;
+    };
+
+    void update(int64_t now_ns, const std::vector<ThreadCpu::Use> &uses);
+    void clear() { m_rows.clear(); m_last = 0; }
+    // Top to bottom.
+    const std::vector<Row> &rows() const { return m_rows; }
+
+private:
+    std::vector<Row> m_rows;
+    int64_t m_last = 0;
 };

@@ -115,6 +115,71 @@ private slots:
             QVERIFY(r.top.front().delay >= 0.0);
     }
 
+    void rankingKeepsRowsInPlace()
+    {
+        auto use = [](int tid, const char *name, double cpu) {
+            ThreadCpu::Use u;
+            u.tid = tid;
+            u.name = name;
+            u.cpu = cpu;
+            u.delay = 0;
+            return u;
+        };
+        ThreadRanking rank;
+        const int64_t step = 250'000'000;
+        int64_t t = step;
+        rank.update(t, {use(1, "render", 80), use(2, "audio", 10)});
+        QCOMPARE(rank.rows().size(), size_t(2));
+        QCOMPARE(rank.rows()[0].name, std::string("render"));
+        // A new thread joins at the bottom, even when busier.
+        t += step;
+        rank.update(t, {use(1, "render", 80), use(2, "audio", 10), use(3, "worker", 90)});
+        QCOMPARE(rank.rows()[2].name, std::string("worker"));
+        // Ahead by more than the margin: up one place after the hold
+        // time, not at once.
+        for (int i = 0; i < 4; ++i) {
+            t += step;
+            rank.update(t, {use(1, "render", 80), use(2, "audio", 10), use(3, "worker", 90)});
+        }
+        QCOMPARE(rank.rows()[2].name, std::string("worker"));
+        for (int i = 0; i < 12; ++i) {
+            t += step;
+            rank.update(t, {use(1, "render", 80), use(2, "audio", 10), use(3, "worker", 90)});
+        }
+        QCOMPARE(rank.rows()[1].name, std::string("worker"));
+        // Still ahead of render: one more step after another hold time.
+        for (int i = 0; i < 12; ++i) {
+            t += step;
+            rank.update(t, {use(1, "render", 80), use(2, "audio", 10), use(3, "worker", 90)});
+        }
+        QCOMPARE(rank.rows()[0].name, std::string("worker"));
+
+        // Within the margin a thread never moves up.
+        ThreadRanking calm;
+        int64_t u = step;
+        calm.update(u, {use(1, "render", 80)});
+        for (int i = 0; i < 40; ++i) {
+            u += step;
+            calm.update(u, {use(1, "render", 80), use(3, "worker", 84)});
+        }
+        QCOMPARE(calm.rows()[0].name, std::string("render"));
+
+        // Make render the top row again for the checks below.
+        rank.clear();
+        t += step;
+        rank.update(t, {use(1, "render", 80), use(2, "audio", 10), use(3, "worker", 83)});
+        // Values are smoothed: a jump shows only partly at first.
+        t += step;
+        rank.update(t, {use(1, "render", 0), use(2, "audio", 10), use(3, "worker", 83)});
+        QVERIFY(rank.rows()[0].cpu > 60 && rank.rows()[0].cpu < 80);
+        // A thread that is gone leaves after a while.
+        for (int i = 0; i < 12; ++i) {
+            t += step;
+            rank.update(t, {use(1, "render", 0), use(3, "worker", 83)});
+        }
+        QCOMPARE(rank.rows().size(), size_t(2));
+    }
+
     void dropsAnotherProcessWithTheSamePid()
     {
         const int pid = int(getpid());

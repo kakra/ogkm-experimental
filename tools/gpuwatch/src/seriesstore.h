@@ -34,6 +34,11 @@ struct Bucket
     void mergeOlder(const Bucket &older);
 };
 
+// Shares of exclusive states from buckets of 0/1 stores that sampled
+// together (one bucket per state, same time range): each bucket's mean,
+// normalized to sum to 1; all 0 where no bucket has data.
+std::vector<double> stackShares(const std::vector<const Bucket *> &buckets);
+
 // A series of samples on a logarithmically compressed time axis.
 //
 // Tier 0 keeps one bucket per sample. Each further tier keeps buckets of

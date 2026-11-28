@@ -216,6 +216,42 @@ Only 64-bit applications are covered for now: 32-bit games under Proton
 need a 32-bit build of the layer, which the meson build does not provide
 yet.
 
+## Bottleneck
+
+The Bottleneck page (under Frames, with the same application choice) tells
+what limits the frame rate of the chosen application. Every sample it looks
+at the last second: the median frame time and its P95, the median wait of
+the presenting thread in acquire, present and fences, the median GPU time,
+and the busiest thread of the application with its run delay (time it was
+ready but waited for a core, from `schedstat`). The rules, in this order:
+
+| Verdict | Rule |
+|---|---|
+| GPU | The GPU was busy for at least 90 % of the frame time. Checked first: when the GPU works through the frame, the CPU side's waits are waits for it. |
+| VSync / cap | With vsync (FIFO), the presenting thread waits for at least 30 % of the frame time. Or: steady frame times (P95 at most 1.1 × median) while the GPU stays below 75 % and no thread above 75 % of a core, e.g. a frame limiter in the game or in DXVK. |
+| CPU · *thread* | A thread of the application at 90 % of a core or more while the GPU stays below 75 %. |
+| CPU contention | The busiest thread waits for a core for at least 20 % of the time: other load takes the CPU. |
+| Unclear | None of these: sync stalls, shader compilation, I/O, a limiter that does not keep the frames steady, or a driver-bound application. |
+
+Without GPU time (no measurement) the GPU rule cannot be checked and the
+verdict gets a "?". Threads of overlays and capture layers (MangoHud, obs-
+vkcapture, the Steam overlay, gpuwatch) are listed but never the busiest
+thread. The verdict shown is the most frequent of the last 2 s; one card
+charts the GPU share of the frame time and the busiest thread, with a thin
+bar of the verdicts over time under it (one colour each, older merged
+stretches stacked by their shares, the shares in its tooltip), a second card
+the waits (present wait and run delay), and a table lists the busiest
+threads, smoothed over 3 s and sorted lazily so rows only move when a thread
+stays ahead for 2 s. A badge next to the application choice on the Frames
+page and on the Frames card of the overview shows the verdict; a click opens
+the page.
+
+Limits: a thread that spins while it waits (some engines and drivers do)
+looks busy; with SMT two busy threads may share a core and both look below
+100 %; a GPU running at low clocks looks less busy than it would at full
+clocks, so with a limiter the GPU share is not what it would be without.
+The thresholds are constants in `src/bottleneck.h`.
+
 ## Building and installing
 
 Needs Qt 6 (Core, DBus, Gui, Widgets; Test for the tests), meson and ninja;
@@ -252,7 +288,7 @@ Command line options:
 
 | Option | Meaning |
 |---|---|
-| `--page NAME` | start on a page, by its name in the sidebar (e.g. `power`, `frames`) |
+| `--page NAME` | start on a page, by its name in the sidebar (e.g. `power`, `frames`, `bottleneck`) |
 | `--server-decorations` | use the window manager's title bar and frame |
 | `--hwmon DIR` | hwmon directory to read (default: the first named `nvidia`) |
 | `--proc DIR` | directory of `vram_pressure` and `fix_hits` (default `/proc/driver/nvidia`) |

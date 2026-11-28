@@ -18,6 +18,7 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QEvent>
 #include <QFrame>
 #include <QGridLayout>
@@ -45,6 +46,7 @@
 #include "keepabove.h"
 #include "gpuinfo.h"
 #include "headerbadges.h"
+#include "statestrip.h"
 #include "nvmlworker.h"
 #include "screenshot.h"
 #include "sensorcard.h"
@@ -59,6 +61,84 @@ namespace {
 // Sampling stays at 4 Hz, the interval the store's tiers are sized for;
 // the rate buttons only change how often the charts are redrawn.
 constexpr int kSampleMs = 250;
+
+} // namespace
+
+// A badge as in the header ("Bottleneck [GPU]") that opens a page when
+// clicked; hidden without a value.
+class ClickBadge : public QWidget
+{
+public:
+    ClickBadge(const QString &label, QWidget *parent)
+        : QWidget(parent)
+    {
+        m_badges = new HeaderBadges(this);
+        m_index = m_badges->addBadge(label);
+        // Its own size, not what is left as in the header.
+        m_badges->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        auto *layout = new QHBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->addWidget(m_badges);
+        setCursor(Qt::PointingHandCursor);
+        hide();
+    }
+    void setValue(const QString &value, const QString &toolTip)
+    {
+        m_badges->setValue(m_index, value, toolTip);
+        setVisible(!value.isEmpty());
+    }
+    std::function<void()> onClick;
+
+protected:
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (event->button() == Qt::LeftButton && onClick)
+            onClick();
+    }
+
+private:
+    HeaderBadges *m_badges;
+    int m_index;
+};
+
+namespace {
+
+} // namespace
+
+// A one-line label that shortens its text with an ellipsis to the width
+// it gets, instead of asking for the width of all of it.
+class ElidedLabel : public QLabel
+{
+public:
+    explicit ElidedLabel(QWidget *parent)
+        : QLabel(parent)
+    {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    }
+    void setFullText(const QString &text)
+    {
+        if (m_text == text)
+            return;
+        m_text = text;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setPen(palette().color(QPalette::WindowText));
+        p.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter,
+                   fontMetrics().elidedText(m_text, Qt::ElideRight, width()));
+    }
+    QSize sizeHint() const override { return {0, fontMetrics().height()}; }
+    QSize minimumSizeHint() const override { return sizeHint(); }
+
+private:
+    QString m_text;
+};
+
+namespace {
 
 // A note in a card of its own, e.g. the Frames page without an
 // application: a larger title and a muted text, centred.
@@ -606,7 +686,7 @@ QIcon MainWindow::tinted(const QIcon &icon, bool checkable) const
 void MainWindow::takeScreenshot(bool ask)
 {
     const int page = m_pages->currentIndex();
-    if (page > 0)
+    if (page > 0 && size_t(page - 1) < m_details.size())
         m_details[size_t(page - 1)]->clearCrosshair();
     const QPixmap grab = m_pages->currentWidget()->grab();
 
@@ -813,7 +893,7 @@ void MainWindow::showPage(int page)
 {
     m_pages->setCurrentIndex(page);
     m_sidebar->setCurrent(page);
-    if (page > 0)
+    if (page > 0 && size_t(page - 1) < m_details.size())
         m_details[size_t(page - 1)]->refresh(monotonicNs());
 }
 
@@ -857,7 +937,7 @@ void MainWindow::buildDetails()
             {tr("FPS"), m_fpsView, tr("fps"), 0},
             {tr("Frame time"), m_frameTimeView, tr("ms"), 1},
             {tr("GPU time"), m_gpuView, tr("ms"), 2},
-            {tr("Busiest thread"), m_busiestView, tr("%"), 0},
+            {tr("Busiest thread"), m_busiestView, tr("%"), 1},
             {tr("Application CPU"), m_processCpuView, tr("cores"), 2},
         };
         m_framesDetail = new DetailView(m_framesCard, std::move(series), this);
@@ -870,22 +950,11 @@ void MainWindow::buildDetails()
         layout->setContentsMargins(0, 0, 0, 0);
         auto *bar = new QHBoxLayout;
         bar->setContentsMargins(20, 16, 20, 0);
-        m_clientBox = new QComboBox(m_framesPage);
-        m_clientBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-        // Room for a typical "<game> · DXVK · 2560×1440 · FIFO" even while empty.
-        m_clientBox->setMinimumWidth(fontMetrics().horizontalAdvance(QLatin1Char('x')) * 40);
-        m_clientBox->setPlaceholderText(tr("No application"));
-        m_clientBox->setToolTip(tr("Application: the Vulkan applications that presented with the "
-                                   "gpuwatch layer"));
-        m_clientBox->setAccessibleName(tr("Application"));
-        connect(m_clientBox, &QComboBox::activated, this, [this](int index) {
-            const auto &clients = m_frames->clients();
-            if (index < 0 || size_t(index) >= clients.size())
-                return;
-            m_clientPicked = true;
-            selectClient(clients[size_t(index)].get());
-        });
-        bar->addWidget(m_clientBox);
+        bar->addWidget(newClientBox(m_framesPage));
+        auto *framesBadge = new ClickBadge(tr("Bottleneck"), m_framesPage);
+        m_badgeWidgets.push_back(framesBadge);
+        bar->addSpacing(12);
+        bar->addWidget(framesBadge);
         bar->addStretch(1);
         layout->addLayout(bar);
         auto *kpis = new QWidget(m_framesPage);
@@ -957,6 +1026,7 @@ void MainWindow::buildDetails()
         m_pages->addWidget(scroll);
         m_details.push_back(m_framesDetail);
         m_sidebar->addEntry(tr("Frames"), int(Category::Frames));
+        buildBottleneckPage();
         updateClients();
     }
 
@@ -1065,6 +1135,8 @@ void MainWindow::buildDetails()
         if (m_details[i]->card()->title().compare(m_options.page, Qt::CaseInsensitive) == 0)
             showPage(int(i) + 1);
     }
+    if (m_options.page.compare(tr("Bottleneck"), Qt::CaseInsensitive) == 0)
+        showPage(bottleneckPage());
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
@@ -1555,7 +1627,7 @@ void MainWindow::sample()
     sampleFrames(now);
     refreshLeds(now);
     updateAverages(now);
-    if (const int page = m_pages->currentIndex(); page > 0)
+    if (const int page = m_pages->currentIndex(); page > 0 && size_t(page - 1) < m_details.size())
         m_details[size_t(page - 1)]->refreshLive(now);
     if (!m_counters.empty()) {
         // Events of the last 10 s, from tier 0 of the first source.
@@ -1580,6 +1652,12 @@ void MainWindow::redraw()
         m_cpuCard->chart()->setNow(now);
     if (m_gpuCard)
         m_gpuCard->chart()->setNow(now);
+    for (SensorCard *card : {m_gpuShareCard, m_waitCard}) {
+        if (card)
+            card->chart()->setNow(now);
+    }
+    if (m_verdictStrip && m_pages->currentIndex() == bottleneckPage())
+        m_verdictStrip->update();
 }
 
 void MainWindow::setRedrawRate(int hz)
@@ -1649,7 +1727,7 @@ void MainWindow::updateStatus()
     updateMinimumWidth();
 
     const int page = m_pages->currentIndex();
-    if (page > 0)
+    if (page > 0 && size_t(page - 1) < m_details.size())
         m_details[size_t(page - 1)]->refresh(monotonicNs());
 
     const int64_t cpu = cpuNs(), wall = monotonicNs();
@@ -1702,6 +1780,15 @@ void MainWindow::restartCpu()
         *m_busiestView = SeriesStore();
         *m_processCpuView = SeriesStore();
     }
+    m_ranking.clear();
+    for (SeriesStore *store : {m_gpuShareView, m_waitShareView, m_delayView, m_verdictViews[0],
+                               m_verdictViews[1], m_verdictViews[2], m_verdictViews[3],
+                               m_verdictViews[4]}) {
+        if (store)
+            *store = SeriesStore();
+    }
+    m_verdicts.clear();
+    m_shownVerdict = bottleneck::Result();
 }
 
 const FrameClient *MainWindow::selectedClient() const
@@ -1760,7 +1847,7 @@ void MainWindow::updateClients()
         m_framesCard->setSource(selected ? QString::fromStdString(selected->name()) : tr("Vulkan layer"));
         m_framesCard->setToolTip(selected ? QString::fromStdString(selected->label()) : QString());
     }
-    if (!m_clientBox)
+    if (m_clientBoxes.empty())
         return;
     QStringList items;
     int current = -1;
@@ -1771,18 +1858,21 @@ void MainWindow::updateClients()
         if (&c == selected)
             current = int(i);
     }
-    if (items != m_clientItems) {
-        m_clientItems = items;
-        const QSignalBlocker block(m_clientBox);
-        m_clientBox->clear();
-        m_clientBox->addItems(items);
+    const bool changed = items != m_clientItems;
+    m_clientItems = items;
+    for (QComboBox *box : m_clientBoxes) {
+        const QSignalBlocker block(box);
+        if (changed) {
+            box->clear();
+            box->addItems(items);
+        }
+        if (box->currentIndex() != current)
+            box->setCurrentIndex(current);
+        box->setEnabled(!items.isEmpty());
     }
-    if (m_clientBox->currentIndex() != current) {
-        const QSignalBlocker block(m_clientBox);
-        m_clientBox->setCurrentIndex(current);
-    }
-    m_clientBox->setEnabled(!items.isEmpty());
     m_framesStack->setCurrentIndex(items.isEmpty() ? 0 : 1);
+    if (m_bottleneckStack)
+        m_bottleneckStack->setCurrentIndex(items.isEmpty() ? 0 : 1);
     if (!m_kpis.empty())
         m_kpis.front()->parentWidget()->setVisible(!items.isEmpty());
 }
@@ -1809,6 +1899,7 @@ void MainWindow::sampleFrames(int64_t now)
     m_cpu = c && !c->ended ? m_threadCpu.sample(now) : ThreadCpu::Result();
     m_busiestView->add(now, m_cpu.busiest, interval);
     m_processCpuView->add(now, m_cpu.process, interval);
+    updateBottleneck(c, now);
 
     const bool live = c && c->presenting(now);
     const Bucket *fps = live && !c->fps.tier(0).empty() ? &c->fps.tier(0).back() : nullptr;
@@ -1866,7 +1957,7 @@ void MainWindow::updateKpis(const FrameClient *c, int64_t now)
         share = tr("GPU-limited");
     else if (!std::isnan(frameMs))
     {
-        const double percent = 100 * s.gpu10s / frameMs;
+        const double percent = std::min(100.0, 100 * s.gpu10s / frameMs);
         share = tr("%1 % of the frame").arg(number(percent, percent < 10 ? 1 : 0));
     }
     m_kpis[GpuTime]->setValue(haveGpu ? number(s.gpu10s, 2) : QStringLiteral("–"), tr("ms"), share);
@@ -1879,10 +1970,13 @@ void MainWindow::updateKpis(const FrameClient *c, int64_t now)
         clocks += (clocks.isEmpty() ? QString() : QStringLiteral(" · "))
                   + QStringLiteral("P%1").arg(m_pstate);
     m_kpis[GpuMax]->setValue(haveGpu ? number(s.gpuMax) : QStringLiteral("–"), tr("fps"), clocks);
-    m_kpis[Busiest]->setValue(m_cpu.ok ? number(m_cpu.busiest) : QStringLiteral("–"), tr("%"),
+    m_kpis[Busiest]->setValue(m_cpu.ok ? number(smooth("kpi-busiest", m_cpu.busiest, now), 1)
+                                       : QStringLiteral("–"),
+                              tr("%"),
                               m_cpu.ok ? QString::fromStdString(m_cpu.busiestName) : QString(),
                               m_cpu.ok && m_cpu.busiest > 90);
-    m_kpis[ProcessCpu]->setValue(m_cpu.ok ? number(m_cpu.process, 2) : QStringLiteral("–"),
+    m_kpis[ProcessCpu]->setValue(m_cpu.ok ? number(smooth("kpi-process", m_cpu.process, now), 2)
+                                          : QStringLiteral("–"),
                                  tr("cores"), tr("all threads"));
     m_kpis[Waiting]->setValue(std::isnan(s.acquire10s) ? QStringLiteral("–")
                                                        : number(s.acquire10s, 1),
@@ -1896,4 +1990,291 @@ const SeriesStore *MainWindow::gpuClockStore() const
             return a.stores.front();
     }
     return nullptr;
+}
+
+QComboBox *MainWindow::newClientBox(QWidget *parent)
+{
+    auto *box = new QComboBox(parent);
+    box->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    // Room for a typical "<game> · DXVK · 2560×1440 · FIFO" even while empty.
+    box->setMinimumWidth(fontMetrics().horizontalAdvance(QLatin1Char('x')) * 40);
+    box->setPlaceholderText(tr("No application"));
+    box->setToolTip(tr("Application: the Vulkan applications that presented with the gpuwatch layer"));
+    box->setAccessibleName(tr("Application"));
+    connect(box, &QComboBox::activated, this, [this](int index) {
+        const auto &clients = m_frames->clients();
+        if (index < 0 || size_t(index) >= clients.size())
+            return;
+        m_clientPicked = true;
+        selectClient(clients[size_t(index)].get());
+    });
+    m_clientBoxes.push_back(box);
+    return box;
+}
+
+void MainWindow::buildBottleneckPage()
+{
+    m_gpuShareView = newStore();
+    m_waitShareView = newStore();
+    m_delayView = newStore();
+    for (SeriesStore *&store : m_verdictViews)
+        store = newStore();
+
+    m_bottleneckPage = new QWidget(this);
+    auto *layout = new QVBoxLayout(m_bottleneckPage);
+    layout->setContentsMargins(0, 0, 0, 0);
+    auto *bar = new QHBoxLayout;
+    bar->setContentsMargins(20, 16, 20, 0);
+    bar->addWidget(newClientBox(m_bottleneckPage));
+    // The verdict on one line next to the choice: in bold, the rule that
+    // decided muted after it.
+    bar->addSpacing(16);
+    m_verdict = new QLabel(m_bottleneckPage);
+    QFont bold = m_verdict->font();
+    bold.setPointSizeF(bold.pointSizeF() * 1.15);
+    bold.setWeight(QFont::DemiBold);
+    m_verdict->setFont(bold);
+    m_verdictRule = new ElidedLabel(m_bottleneckPage);
+    m_verdictDot = new QLabel(QStringLiteral("●"), m_bottleneckPage);
+    m_verdictDot->setFont(bold);
+    m_verdictDot->hide();
+    bar->addWidget(m_verdictDot);
+    bar->addSpacing(4);
+    bar->addWidget(m_verdict);
+    bar->addSpacing(8);
+    bar->addWidget(m_verdictRule, 1);
+    layout->addLayout(bar);
+
+    m_bottleneckStack = new QStackedWidget(m_bottleneckPage);
+    auto *empty = new QWidget(m_bottleneckStack);
+    auto *emptyLayout = new QVBoxLayout(empty);
+    emptyLayout->setContentsMargins(20, 16, 20, 20);
+    auto *note = new NoteCard(
+        tr("No Vulkan application with the gpuwatch layer is running"),
+        tr("This page tells what limits the frame rate of a Vulkan application: the GPU, a "
+           "thread on the CPU, vsync or a frame limiter. It needs the gpuwatch layer; see the "
+           "Frames page."),
+        empty);
+    auto *row = new QHBoxLayout;
+    row->addStretch(1);
+    row->addWidget(note, 100);
+    row->addStretch(1);
+    emptyLayout->addStretch(1);
+    emptyLayout->addLayout(row);
+    emptyLayout->addStretch(2);
+    m_bottleneckStack->addWidget(empty);
+
+    auto *content = new QWidget(m_bottleneckStack);
+    auto *col = new QVBoxLayout(content);
+    col->setContentsMargins(20, 12, 20, 20);
+    col->setSpacing(12);
+
+    // GPU share of the frame time and the busiest thread, both in %, and
+    // under the chart a thin bar of the verdicts on its time axis.
+    m_gpuShareCard = new SensorCard(tr("GPU and CPU"), tr("GPU time in % of the frame time; "
+                                                          "busiest thread in % of a core"),
+                                    Category::Utilization, content);
+    m_gpuShareCard->chart()->addSeries({m_gpuShareView, Category::Utilization, ChartSeries::Kind::Gauge, false});
+    m_gpuShareCard->chart()->addSeries({m_busiestView, Category::ClockAlt, ChartSeries::Kind::Gauge, false});
+    m_gpuShareCard->chart()->setRange(0, 100, tr("%"));
+    m_gpuShareCard->chart()->setShowAverage(m_showAverage);
+    m_gpuShareCard->setSeriesKeys(tr("GPU share"), tr("GPU time in % of the frame time"),
+                                  tr("Busiest thread"), Category::ClockAlt,
+                                  tr("The application's busiest thread, in % of one core"));
+    m_gpuShareCard->reserveValueWidth(QStringLiteral("100.0"));
+    using Row = StateStrip::Row;
+    m_verdictStrip = new StateStrip(m_gpuShareCard->chart(),
+                                    {{tr("Bottleneck"), m_verdictViews[0], Category::Frames, Row::Kind::Stack}},
+                                    m_gpuShareCard);
+    // Stacked bottom to top in a fixed order; older buckets show the
+    // shares of the verdicts in their time.
+    m_verdictStrip->setStack(0, {{tr("GPU"), m_verdictViews[1], Category::Utilization},
+                                 {tr("CPU"), m_verdictViews[2], Category::ClockAlt},
+                                 {tr("CPU contention"), m_verdictViews[3], Category::Pressure},
+                                 {tr("VSync / cap"), m_verdictViews[0], Category::Clock},
+                                 {tr("Unclear"), m_verdictViews[4], Category::Bus}});
+    m_verdictStrip->setOwnToolTips(true);
+    m_verdictStrip->setToolTip(tr("The bottleneck over time: blue VSync / cap, green GPU, orange "
+                                  "CPU, red CPU contention, beige unclear"));
+    static_cast<QVBoxLayout *>(m_gpuShareCard->layout())->addWidget(m_verdictStrip);
+
+    m_waitCard = new SensorCard(tr("Waiting"), tr("in % of the frame time, and the run delay"),
+                                Category::Clock, content);
+    m_waitCard->chart()->addSeries({m_waitShareView, Category::Clock, ChartSeries::Kind::Gauge, false});
+    m_waitCard->chart()->addSeries({m_delayView, Category::Pressure, ChartSeries::Kind::Gauge, false});
+    m_waitCard->chart()->setRange(0, 100, tr("%"));
+    m_waitCard->chart()->setShowAverage(m_showAverage);
+    m_waitCard->setSeriesKeys(tr("Present wait"),
+                              tr("Acquire, present and fence waits of the presenting thread"),
+                              tr("Run delay"), Category::Pressure,
+                              tr("Time the busiest thread was ready but waited for a core"));
+    m_waitCard->reserveValueWidth(QStringLiteral("100.0"));
+
+    // The cards share the height 2:1, the table keeps its own.
+    col->addWidget(m_gpuShareCard, 2);
+    col->addWidget(m_waitCard, 1);
+
+    // The busiest threads right now.
+    auto *table = new NoteCard(QString(), QString(), content);
+    table->setMaximumWidth(QWIDGETSIZE_MAX);
+    for (QLabel *l : table->findChildren<QLabel *>())
+        l->hide();
+    auto *grid = new QGridLayout;
+    grid->setHorizontalSpacing(24);
+    grid->setVerticalSpacing(1);
+    const QStringList heads = {tr("Thread"), tr("CPU, % of a core"), tr("Run delay, %"), QString()};
+    for (int c = 0; c < heads.size(); ++c) {
+        auto *h = new QLabel(heads[c], table);
+        QFont bold = h->font();
+        bold.setBold(true);
+        h->setFont(bold);
+        h->setForegroundRole(QPalette::WindowText);
+        grid->addWidget(h, 0, c, c == 0 ? Qt::AlignLeft : Qt::AlignRight);
+    }
+    for (int r = 0; r < int(kTableRows); ++r) {
+        std::vector<QLabel *> cells;
+        for (int c = 0; c < 4; ++c) {
+            auto *l = new QLabel(table);
+            l->setForegroundRole(QPalette::WindowText);
+            grid->addWidget(l, r + 1, c, c == 0 || c == 3 ? Qt::AlignLeft : Qt::AlignRight);
+            cells.push_back(l);
+        }
+        m_threadRows.push_back(cells);
+    }
+    grid->setColumnStretch(4, 1);
+    static_cast<QVBoxLayout *>(table->layout())->setContentsMargins(20, 10, 20, 10);
+    static_cast<QVBoxLayout *>(table->layout())->addLayout(grid);
+    col->addWidget(table);
+    m_bottleneckStack->addWidget(content);
+    layout->addWidget(m_bottleneckStack, 1);
+
+    auto *scroll = new QScrollArea(this);
+    scroll->setWidget(m_bottleneckPage);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    m_pages->addWidget(scroll);
+    m_sidebar->addEntry(tr("Bottleneck"), int(Category::Frames));
+
+    // The badge on the overview's Frames card; both open this page.
+    auto *cardBadge = new ClickBadge(tr("Bottleneck"), m_framesCard);
+    m_framesCard->addTitleWidget(cardBadge);
+    m_badgeWidgets.push_back(cardBadge);
+    for (ClickBadge *b : m_badgeWidgets)
+        b->onClick = [this]() { showPage(bottleneckPage()); };
+}
+
+void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
+{
+    if (!m_gpuShareView)
+        return;
+    const int64_t interval = kSampleMs * int64_t(1000000);
+    using namespace bottleneck;
+    Result result;
+    FrameClient::Window w;
+    if (c && c->presenting(now)) {
+        w = c->window(now, 1'000'000'000LL);
+        Input in;
+        in.frameMs = w.frameMs;
+        in.jitter = w.jitter;
+        in.blockedMs = w.blockedMs;
+        in.gpuMs = w.gpuMs;
+        in.gpuShare = w.gpuShare;
+        in.vsync = c->presentMode == 2 || c->presentMode == 3;    // FIFO, FIFO relaxed
+        if (m_cpu.ok) {
+            in.busiest = m_cpu.busiest;
+            in.busiestName = m_cpu.busiestName;
+            in.busiestDelay = m_cpu.busiestDelay;
+        }
+        result = classify(in);
+    }
+    m_gpuShareView->add(now, 100 * w.gpuShare, interval);
+    m_waitShareView->add(now, 100 * w.blockedMs / w.frameMs, interval);
+    m_delayView->add(now, m_cpu.ok ? m_cpu.busiestDelay : NAN, interval);
+    for (int v = 0; v < 5; ++v)
+        m_verdictViews[v]->add(now, result.verdict == Verdict::None ? NAN : double(int(result.verdict) == v + 1),
+                               interval);
+    m_ranking.update(now, m_cpu.top);
+
+    // Shown: the most frequent verdict of the last 2 s, so one odd
+    // sample doesn't flip it.
+    m_verdicts.push_back(result);
+    while (m_verdicts.size() > 8)
+        m_verdicts.pop_front();
+    int counts[6] = {};
+    for (const Result &r : m_verdicts)
+        ++counts[int(r.verdict)];
+    int best = 0;
+    for (int v = 1; v < 6; ++v) {
+        if (counts[v] > counts[best] || (best == 0 && counts[v] > 0))
+            best = v;
+    }
+    m_shownVerdict = Result();
+    for (auto it = m_verdicts.rbegin(); it != m_verdicts.rend(); ++it) {
+        if (int(it->verdict) == best) {
+            m_shownVerdict = *it;
+            break;
+        }
+    }
+    const QString text = QString::fromStdString(label(m_shownVerdict));
+
+    // The tooltip: what the verdict rests on.
+    QStringList tip;
+    if (m_shownVerdict.verdict != Verdict::None) {
+        tip << tr("Bottleneck: %1").arg(text) << tr("Rule: %1").arg(QLatin1String(m_shownVerdict.rule));
+        tip << tr("Frame time %1 ms, GPU time %2 ms (%3 %), waiting %4 ms per frame")
+                   .arg(number(w.frameMs, 1), number(w.gpuMs, 2), number(100 * w.gpuShare),
+                        number(w.blockedMs, 1));
+        for (const auto &u : m_cpu.top)
+            tip << tr("%1: %2 % of a core, run delay %3 %%4")
+                       .arg(QString::fromStdString(u.name), number(u.cpu), number(u.delay),
+                            u.foreign ? tr(" (overlay, ignored)") : QString());
+        if (!m_shownVerdict.certain)
+            tip << tr("No GPU time: the gpuwatch layer could not measure it, so the verdict is a guess.");
+    }
+    const QString toolTip = tip.join(QLatin1Char('\n'));
+    for (ClickBadge *b : m_badgeWidgets)
+        b->setValue(text, toolTip.isEmpty() ? QString() : toolTip + tr("\nClick for the Bottleneck page."));
+
+    if (m_pages->currentIndex() != bottleneckPage())
+        return;
+    m_verdict->setText(text.isEmpty() ? tr("No frames") : text);
+    const QString rule = m_shownVerdict.verdict == Verdict::None
+                             ? QString()
+                             : tr("over the last second: %1").arg(QLatin1String(m_shownVerdict.rule));
+    // Elided to the room it has; the whole rule is in the tooltip.
+    m_verdictRule->setFullText(rule);
+    // The dot in the verdict's colour of the bar under the first chart.
+    static const Category colors[] = {Category::Clock, Category::Clock, Category::Utilization,
+                                      Category::ClockAlt, Category::Pressure, Category::Bus};
+    const Theme theme = Theme::fromPalette(palette());
+    QPalette dot = m_verdictDot->palette();
+    if (const QColor c = theme.color(colors[int(m_shownVerdict.verdict)]); dot.color(QPalette::WindowText) != c) {
+        dot.setColor(QPalette::WindowText, c);
+        m_verdictDot->setPalette(dot);
+    }
+    m_verdictDot->setVisible(m_shownVerdict.verdict != Verdict::None);
+    QPalette muted = m_verdictRule->palette();
+    if (const QColor c = Theme::fromPalette(palette()).muted; muted.color(QPalette::WindowText) != c) {
+        muted.setColor(QPalette::WindowText, c);
+        m_verdictRule->setPalette(muted);
+    }
+    m_verdict->setToolTip(toolTip);
+    m_verdictRule->setToolTip(toolTip);
+    if (m_verdictStrip->updateRows())
+        m_verdictStrip->updateGeometry();
+    // Shown numbers smoothed over about a second, as on the other cards.
+    auto shown = [&](const char *key, double v) { return number(smooth(key, v, now), 1); };
+    m_gpuShareCard->setValue(shown("bn-gpu", 100 * w.gpuShare), tr("%"));
+    m_gpuShareCard->setSecondValue(shown("bn-busiest", m_cpu.ok ? m_cpu.busiest : NAN), tr("%"));
+    m_waitCard->setValue(shown("bn-wait", 100 * w.blockedMs / w.frameMs), tr("%"));
+    m_waitCard->setSecondValue(shown("bn-delay", m_cpu.ok ? m_cpu.busiestDelay : NAN), tr("%"));
+    const auto &rows = m_ranking.rows();
+    for (size_t r = 0; r < m_threadRows.size(); ++r) {
+        const bool have = r < rows.size();
+        const auto *u = have ? &rows[r] : nullptr;
+        m_threadRows[r][0]->setText(have ? QString::fromStdString(u->name) : QString());
+        m_threadRows[r][1]->setText(have ? number(u->cpu, 1) : QString());
+        m_threadRows[r][2]->setText(have ? number(u->delay, 1) : QString());
+        m_threadRows[r][3]->setText(have && u->foreign ? tr("overlay, ignored") : QString());
+    }
 }

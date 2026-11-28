@@ -226,6 +226,37 @@ private slots:
         QCOMPARE(s.tier(0).back().max, 5.0);
     }
 
+    void stackSharesOfMergedBuckets()
+    {
+        // Two exclusive states sampled together, 0/1 each: of the first
+        // four samples three GPU, one CPU; then samples without data until
+        // the four are merged into one bucket.
+        SeriesStore::Config c{2, 2, 4};
+        SeriesStore gpu(c), cpu(c);
+        for (int i = 0; i < 12; ++i) {
+            const double g = i < 3 ? 1.0 : i == 3 ? 0.0 : NAN;
+            const double u = i < 3 ? 0.0 : i == 3 ? 1.0 : NAN;
+            gpu.add(kStep * (i + 1), g, kStep);
+            cpu.add(kStep * (i + 1), u, kStep);
+        }
+        std::vector<const Bucket *> gb, ub;
+        gpu.forEachNewestFirst([&](const Bucket &b, int) { gb.push_back(&b); });
+        cpu.forEachNewestFirst([&](const Bucket &b, int) { ub.push_back(&b); });
+        QCOMPARE(gb.size(), ub.size());
+        // The oldest bucket holds the four samples with data.
+        const Bucket *g = gb.back(), *u = ub.back();
+        QCOMPARE(g->n, 4u);
+        auto shares = stackShares({g, u});
+        QCOMPARE(shares[0], 0.75);
+        QCOMPARE(shares[1], 0.25);
+        // Buckets without data: no shares.
+        shares = stackShares({gb.front(), ub.front()});
+        QCOMPARE(shares[0] + shares[1], 0.0);
+        // A missing bucket counts as nothing.
+        shares = stackShares({g, nullptr});
+        QCOMPARE(shares[0], 1.0);
+    }
+
     void windowStatsAndBucketAt()
     {
         SeriesStore s;
