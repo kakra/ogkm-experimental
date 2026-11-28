@@ -12,23 +12,26 @@ dl_dep = dependency('dl')
 
 # Everything that does not need a window, so the tests can link it.
 core_lib = static_library('gpuwatch-core',
-  files('src/activity.cpp', 'src/ema.cpp', 'src/gpuinfo.cpp', 'src/hwmon.cpp', 'src/labelmode.cpp',
-        'src/nvml.cpp', 'src/pcilink.cpp', 'src/proccounters.cpp', 'src/seriesstore.cpp',
-        'src/timeaxis.cpp'),
+  files('src/activity.cpp', 'src/ema.cpp', 'src/gpuinfo.cpp', 'src/hwmon.cpp',
+        'src/labelmode.cpp', 'src/nvml.cpp', 'src/pcilink.cpp', 'src/proccounters.cpp',
+        'src/seriesstore.cpp', 'src/timeaxis.cpp'),
   dependencies : dl_dep)
 core_dep = declare_dependency(link_with : core_lib, dependencies : dl_dep,
   include_directories : include_directories('src'))
 
-moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/nvmlworker.h', 'src/sensorcard.h'),
+moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/mainwindow.h', 'src/nvmlworker.h',
+                                      'src/sensorcard.h'),
                       dependencies : qt6_dep)
 
-# The widgets of the window, built on their own until the window uses them.
-widgets_lib = static_library('gpuwatch-widgets',
-  files('src/accentstyle.cpp', 'src/chartwidget.cpp', 'src/detailview.cpp', 'src/headerbadges.cpp',
-        'src/keepabove.cpp', 'src/nvmlworker.cpp', 'src/screenshot.cpp', 'src/sensorcard.cpp',
-        'src/sidebar.cpp', 'src/statestrip.cpp', 'src/statusleds.cpp', 'src/theme.cpp',
-        'src/windowframe.cpp'),
+executable('gpuwatch',
+  files('src/accentstyle.cpp', 'src/chartwidget.cpp', 'src/detailview.cpp', 'src/keepabove.cpp',
+        'src/headerbadges.cpp', 'src/main.cpp',
+        'src/mainwindow.cpp',
+        'src/nvmlworker.cpp', 'src/screenshot.cpp', 'src/sensorcard.cpp', 'src/sidebar.cpp',
+        'src/statestrip.cpp', 'src/statusleds.cpp', 'src/theme.cpp', 'src/windowframe.cpp'),
   moc,
-  dependencies : [qt6_dep, core_dep])
+  dependencies : [qt6_dep, core_dep],
+  cpp_args : ['-DGPUWATCH_VERSION="@0@"'.format(meson.project_version())],
+  install : true)
 
 subdir('tests')

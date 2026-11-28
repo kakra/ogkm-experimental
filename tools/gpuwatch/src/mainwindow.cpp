@@ -1,0 +1,1407 @@
+// SPDX-License-Identifier: MIT
+#include "mainwindow.h"
+
+#include <QActionGroup>
+#include <QDateTime>
+#include <QUrl>
+#include <QFileInfo>
+#include <QDir>
+#include <QClipboard>
+#include <QStandardPaths>
+#include <QFileDialog>
+#include <QDesktopServices>
+#include <QSettings>
+#include <QGuiApplication>
+#include <QPixmap>
+#include <QPainterPath>
+#include <QStyleHints>
+#include <QApplication>
+#include <QMenu>
+#include <QEvent>
+#include <QFrame>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include <QIcon>
+#include <QLabel>
+#include <QPainter>
+#include <QScrollArea>
+#include <QShortcut>
+#include <QStackedWidget>
+#include <QStatusBar>
+#include <QTimer>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+#include <ctime>
+#include <tuple>
+
+#include "chartwidget.h"
+#include "detailview.h"
+#include "keepabove.h"
+#include "gpuinfo.h"
+#include "headerbadges.h"
+#include "nvmlworker.h"
+#include "screenshot.h"
+#include "sensorcard.h"
+#include "sidebar.h"
+#include "statusleds.h"
+#include "windowframe.h"
+#include "seriesstore.h"
+#include "theme.h"
+
+namespace {
+
+// Sampling stays at 4 Hz, the interval the store's tiers are sized for;
+// the rate buttons only change how often the charts are redrawn.
+constexpr int kSampleMs = 250;
+
+int64_t monotonicNs()
+{
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return int64_t(ts.tv_sec) * 1000000000 + ts.tv_nsec;
+}
+
+int64_t cpuNs()
+{
+    timespec ts;
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts);
+    return int64_t(ts.tv_sec) * 1000000000 + ts.tv_nsec;
+}
+
+QString number(double v, int decimals = 0)
+{
+    return std::isnan(v) ? QStringLiteral("–") : QString::number(v, 'f', decimals);
+}
+
+// A data rate in MB/s with one decimal; a fixed unit, as a switching one
+// would make the number jump.
+QString megabytesPerSec(double bytesPerSec)
+{
+    return number(bytesPerSec / 1e6, 1);
+}
+
+} // namespace
+
+MainWindow::MainWindow(const Options &options, QWidget *parent)
+    : QMainWindow(parent)
+    , m_options(options)
+{
+    setWindowTitle(tr("gpuwatch"));
+    // Our own title bar unless the window manager's frame is asked for.
+    {
+        QSettings settings;
+        m_clientDecorations = !m_options.serverDecorations
+                              && settings.value(QStringLiteral("decorations"), QStringLiteral("client"))
+                                     .toString() != QLatin1String("server");
+    }
+    if (m_clientDecorations) {
+        setWindowFlag(Qt::FramelessWindowHint);
+        // Transparent outside the rounded corners.
+        setAttribute(Qt::WA_TranslucentBackground);
+    }
+    resize(1280, 860);
+
+    std::string hwmonDir = m_options.hwmonDir;
+    if (hwmonDir.empty()) {
+        auto dirs = HwmonDevice::find("/sys/class/hwmon", "nvidia");
+        if (!dirs.empty())
+            hwmonDir = dirs.front();
+    }
+    std::string error;
+    if (!hwmonDir.empty())
+        m_hwmon.open(hwmonDir, error);
+
+    // Header: device, redraw rate, pause
+    m_device = new QLabel(this);
+    QFont bold = m_device->font();
+    bold.setBold(true);
+    m_device->setFont(bold);
+    // The name from procfs works without NVML; NVML's comes later if
+    // procfs has none.
+    if (m_hwmon.isOpen()) {
+        GpuInfo info;
+        if (readGpuInfo(m_options.procDir, m_hwmon.device(), info)) {
+            m_gpuName = QString::fromStdString(shortModelName(info.model));
+            m_gpuMinor = info.minor;
+            m_vbios = QString::fromStdString(info.vbios);
+        }
+        m_driverVersion = QString::fromStdString(readDriverVersion(m_options.procDir));
+    }
+    updateDeviceLabel();
+
+    auto *header = new QHBoxLayout;
+    header->setSpacing(8);
+    header->addWidget(m_device);
+    // Performance state and PCIe link next to the name; they take the
+    // room that is left and shrink first.
+    m_badges = new HeaderBadges(this);
+    m_pstateBadge = m_badges->addBadge(tr("Perf"));
+    m_linkBadge = m_badges->addBadge(tr("PCIe"));
+    header->addWidget(m_badges, 1);
+
+    // One button for the redraw rate, with the rates in its menu.
+    m_rateButton = new QToolButton(this);
+    m_rateButton->setPopupMode(QToolButton::InstantPopup);
+    m_rateButton->setToolTip(tr("How often the charts are redrawn; sampling stays at 4 Hz"));
+    auto *rateMenu = new QMenu(m_rateButton);
+    m_rateActions = new QActionGroup(this);
+    m_rateActions->setExclusive(true);
+    const std::pair<int, QString> rates[] = {
+        {1, tr("1 Hz")}, {4, tr("4 Hz")}, {30, tr("30 fps")}, {60, tr("60 fps")}};
+    for (const auto &[hz, label] : rates) {
+        QAction *a = rateMenu->addAction(label);
+        a->setCheckable(true);
+        a->setData(hz);
+        m_rateActions->addAction(a);
+        connect(a, &QAction::triggered, this, [this, hz]() { setRedrawRate(hz); });
+    }
+    m_rateButton->setMenu(rateMenu);
+    header->addWidget(m_rateButton);
+
+    auto *smooth = new QToolButton(this);
+    smooth->setText(tr("Smooth"));
+    smooth->setCheckable(true);
+    smooth->setToolTip(tr("Wider antialiased lines and bands; costs several times the drawing time"));
+    connect(smooth, &QToolButton::toggled, this, [this](bool on) {
+        for (auto *card : m_cards)
+            card->chart()->setSmooth(on);
+        QSettings().setValue(QStringLiteral("smooth"), on);
+    });
+    header->addSpacing(8);
+    header->addWidget(smooth);
+
+    auto *average = new QToolButton(this);
+    average->setText(tr("Avg"));
+    average->setCheckable(true);
+    average->setChecked(true);
+    average->setToolTip(tr("Dashed line at the mean of the last 10 s"));
+    connect(average, &QToolButton::toggled, this, [this](bool on) {
+        m_showAverage = on;
+        for (auto *card : m_cards)
+            card->chart()->setShowAverage(on);
+        QSettings().setValue(QStringLiteral("average"), on);
+    });
+    header->addWidget(average);
+
+    auto *pause = m_pause = new QToolButton(this);
+    if (QIcon::fromTheme(QStringLiteral("media-playback-pause")).isNull())
+        pause->setText(tr("Pause"));
+    else
+        updatePauseIcon();
+    pause->setCheckable(true);
+    pause->setToolTip(tr("Freeze the charts; sampling goes on"));
+    connect(pause, &QToolButton::toggled, this, [this](bool on) {
+        m_paused = on;
+        // The displayed numbers start afresh after a pause.
+        for (auto &[key, ema] : m_ema)
+            ema.reset();
+        if (!on)
+            redraw();
+    });
+    header->addWidget(pause);
+
+    // Screenshot of the current page; Shift asks where to save it.
+    m_shotButton = new QToolButton(this);
+    m_shotButton->setToolTip(tr("Save the current page as PNG (Ctrl+S)"));
+    connect(m_shotButton, &QToolButton::clicked, this, [this]() {
+        takeScreenshot(QGuiApplication::keyboardModifiers() & Qt::ShiftModifier);
+    });
+    for (const QKeySequence &key : {QKeySequence(QKeySequence::Save), QKeySequence(Qt::Key_Print)}) {
+        auto *shortcut = new QShortcut(key, this);
+        connect(shortcut, &QShortcut::activated, this, [this]() { takeScreenshot(false); });
+    }
+    header->addWidget(m_shotButton);
+    updatePauseIcon();      // also sets the camera icon
+
+    // Colour scheme: one button cycling Auto, Light, Dark.
+    m_systemPalette = QApplication::palette();
+    m_themeButton = new QToolButton(this);
+    connect(m_themeButton, &QToolButton::clicked, this, [this]() {
+        setColorScheme(ColorScheme((int(m_scheme) + 1) % 3));
+    });
+    header->addWidget(m_themeButton);
+    updateThemeButton();
+
+    m_fullScreen = new QToolButton(this);
+    m_fullScreen->setCheckable(true);
+    m_fullScreen->setToolTip(tr("Toggle fullscreen (F11)"));
+    connect(m_fullScreen, &QToolButton::clicked, this, [this](bool on) {
+        setWindowState(on ? windowState() | Qt::WindowFullScreen
+                          : windowState() & ~Qt::WindowFullScreen);
+    });
+    header->addWidget(m_fullScreen);
+    updateFullScreenButton();
+
+    // Keep above other windows: a window flag on X11; on Wayland there is
+    // no protocol for it, so it asks KWin through a script.
+    m_pin = new QToolButton(this);
+    m_pin->setCheckable(true);
+    m_keepAbove = new KeepAbove(this);
+    connect(m_pin, &QToolButton::toggled, this, [this](bool on) {
+        m_keepAbove->set(on);
+        QSettings().setValue(QStringLiteral("keepAbove"), on);
+    });
+    header->addWidget(m_pin);
+    updatePinButton();
+
+    if (m_clientDecorations) {
+        // A thin separator, then the window buttons.
+        auto *separator = new Separator(this);
+        header->addSpacing(5);
+        header->addWidget(separator);
+        header->addSpacing(5);
+        auto *minimize = new WindowButton(WindowButton::Kind::Minimize, this);
+        minimize->setToolTip(tr("Minimise"));
+        connect(minimize, &QAbstractButton::clicked, this, &QWidget::showMinimized);
+        m_maximize = new WindowButton(WindowButton::Kind::Maximize, this);
+        connect(m_maximize, &QAbstractButton::clicked, this, [this]() {
+            if (isFullScreen())
+                setWindowState(windowState() & ~Qt::WindowFullScreen);
+            else if (isMaximized())
+                showNormal();
+            else
+                showMaximized();
+        });
+        // F11 and Esc do fullscreen; the header needs no button for it.
+        m_fullScreen->hide();
+        auto *close = new WindowButton(WindowButton::Kind::Close, this);
+        close->setToolTip(tr("Close"));
+        connect(close, &QAbstractButton::clicked, this, &QWidget::close);
+        header->addWidget(minimize);
+        header->addWidget(m_maximize);
+        header->addWidget(close);
+    }
+    auto *toggle = new QShortcut(QKeySequence(Qt::Key_F11), this);
+    connect(toggle, &QShortcut::activated, this, [this]() {
+        setWindowState(windowState() ^ Qt::WindowFullScreen);
+    });
+    auto *leave = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+    connect(leave, &QShortcut::activated, this, [this]() {
+        if (isFullScreen())
+            setWindowState(windowState() & ~Qt::WindowFullScreen);
+    });
+
+    m_grid = new QGridLayout;
+    m_grid->setSpacing(14);
+
+    auto *content = new QWidget(this);
+    auto *layout = new QVBoxLayout(content);
+    layout->setContentsMargins(20, 12, 20, 20);
+    layout->addLayout(m_grid, 1);
+
+    auto *scroll = new QScrollArea(this);
+    scroll->setWidget(content);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+
+    // Sidebar on the left; the header with the controls above the pages.
+    m_pages = new QStackedWidget(this);
+    m_pages->addWidget(scroll);
+    m_sidebar = new Sidebar(this);
+    m_sidebar->addEntry(tr("Overview"));
+    m_sidebar->setCurrent(0);
+    m_sidebar->onSelect = [this](int page) { showPage(page); };
+    m_header = new QWidget(this);
+    header->setContentsMargins(20, m_clientDecorations ? 10 : 16, m_clientDecorations ? 12 : 20, 0);
+    m_header->setLayout(header);
+    if (m_clientDecorations) {
+        m_frame = new WindowFrame(this, {m_header, m_device, m_badges});
+        updateFrame();
+    }
+    auto *right = new QVBoxLayout;
+    right->setContentsMargins(0, 0, 0, 0);
+    right->setSpacing(0);
+    right->addWidget(m_header);
+    right->addWidget(m_pages, 1);
+    auto *central = new QWidget(this);
+    auto *columns = new QHBoxLayout(central);
+    columns->setContentsMargins(0, 0, 0, 0);
+    columns->setSpacing(0);
+    columns->addWidget(m_sidebar);
+    columns->addLayout(right, 1);
+    setCentralWidget(central);
+
+    // Status bar with the margins of the content; fixed widths so the 1 Hz
+    // text updates don't relayout the window.
+    m_sources = new StatusSources(this);
+    m_self = new QLabel(this);
+    m_self->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_self->setToolTip(tr("CPU use of gpuwatch itself"));
+    auto *status = m_status = new QWidget(this);
+    status->installEventFilter(this);
+    auto *statusLayout = new QHBoxLayout(status);
+    statusLayout->setContentsMargins(20, 6, 20, 8);
+    m_leds = new StatusLeds(this);
+    // Left the badges and LEDs; right, after thin separators, the data
+    // sources and our own CPU use.
+    statusLayout->addWidget(m_leds, 1);
+    // "Saved ...", for a few seconds after a screenshot; a click opens the
+    // folder.
+    m_shotLabel = new QLabel(this);
+    m_shotLabel->setTextFormat(Qt::RichText);
+    m_shotLabel->hide();
+    connect(m_shotLabel, &QLabel::linkActivated, this, [](const QString &link) {
+        QDesktopServices::openUrl(QUrl(link));
+    });
+    m_shotTimer = new QTimer(this);
+    m_shotTimer->setSingleShot(true);
+    m_shotTimer->setInterval(4000);
+    connect(m_shotTimer, &QTimer::timeout, m_shotLabel, &QWidget::hide);
+    statusLayout->addWidget(m_shotLabel);
+    statusLayout->addSpacing(10);
+    statusLayout->addWidget(new Separator(this));
+    statusLayout->addSpacing(10);
+    statusLayout->addWidget(m_sources);
+    statusLayout->addSpacing(10);
+    statusLayout->addWidget(new Separator(this));
+    statusLayout->addSpacing(10);
+    statusLayout->addWidget(m_self);
+    statusBar()->setSizeGripEnabled(false);
+    statusBar()->addWidget(status, 1);
+
+    buildCards();
+    buildLeds();
+    updateMinimumWidth();
+    startNvml();
+
+    m_sampleTimer = new QTimer(this);
+    m_sampleTimer->setTimerType(Qt::PreciseTimer);
+    connect(m_sampleTimer, &QTimer::timeout, this, &MainWindow::sample);
+    m_sampleTimer->start(kSampleMs);
+
+    // The choices of the last run.
+    QSettings settings;
+    m_redrawTimer = new QTimer(this);
+    connect(m_redrawTimer, &QTimer::timeout, this, &MainWindow::redraw);
+    setRedrawRate(settings.value(QStringLiteral("redrawRate"), 4).toInt());
+    smooth->setChecked(settings.value(QStringLiteral("smooth"), false).toBool());
+    average->setChecked(settings.value(QStringLiteral("average"), true).toBool());
+    if (m_keepAbove->isAvailable() && settings.value(QStringLiteral("keepAbove"), false).toBool()) {
+        // KWin needs the window to exist; set it once it is shown.
+        QTimer::singleShot(500, this, [this]() { m_pin->setChecked(true); });
+    }
+    const QString scheme = settings.value(QStringLiteral("colorScheme")).toString();
+    if (scheme == QLatin1String("light"))
+        setColorScheme(ColorScheme::Light);
+    else if (scheme == QLatin1String("dark"))
+        setColorScheme(ColorScheme::Dark);
+
+    m_statusTimer = new QTimer(this);
+    connect(m_statusTimer, &QTimer::timeout, this, &MainWindow::updateStatus);
+    m_statusTimer->start(1000);
+
+    sample();
+    updateStatus();
+}
+
+MainWindow::~MainWindow()
+{
+    if (m_nvml)
+        m_nvml->stop();
+}
+
+namespace {
+
+// A palette for a forced colour scheme, in the tones of Breeze.
+QPalette schemePalette(bool dark)
+{
+    QPalette p;
+    auto set = [&p](QPalette::ColorRole role, const char *color) {
+        p.setColor(role, QColor(QLatin1String(color)));
+    };
+    if (dark) {
+        set(QPalette::Window, "#202326");
+        set(QPalette::WindowText, "#fcfcfc");
+        set(QPalette::Base, "#141618");
+        set(QPalette::AlternateBase, "#1d1f22");
+        set(QPalette::Text, "#fcfcfc");
+        set(QPalette::Button, "#292c30");
+        set(QPalette::ButtonText, "#fcfcfc");
+        set(QPalette::PlaceholderText, "#a1a9b1");
+        set(QPalette::ToolTipBase, "#292c30");
+        set(QPalette::ToolTipText, "#fcfcfc");
+        set(QPalette::Light, "#3b4045");
+        set(QPalette::Midlight, "#32363b");
+        set(QPalette::Mid, "#1c1e21");
+        set(QPalette::Dark, "#141618");
+        set(QPalette::Shadow, "#0a0b0c");
+    } else {
+        set(QPalette::Window, "#eff0f1");
+        set(QPalette::WindowText, "#232629");
+        set(QPalette::Base, "#fcfcfc");
+        set(QPalette::AlternateBase, "#eff0f1");
+        set(QPalette::Text, "#232629");
+        set(QPalette::Button, "#fcfcfc");
+        set(QPalette::ButtonText, "#232629");
+        set(QPalette::PlaceholderText, "#707d8a");
+        set(QPalette::ToolTipBase, "#f7f7f7");
+        set(QPalette::ToolTipText, "#232629");
+        set(QPalette::Light, "#ffffff");
+        set(QPalette::Midlight, "#f6f7f7");
+        set(QPalette::Mid, "#c4c9cd");
+        set(QPalette::Dark, "#888e93");
+        set(QPalette::Shadow, "#474a4c");
+    }
+    set(QPalette::Highlight, "#3daee9");
+    set(QPalette::HighlightedText, "#fcfcfc");
+    set(QPalette::Link, "#2980b9");
+    set(QPalette::BrightText, "#ffffff");
+    return p;
+}
+
+// Small icons for the colour scheme button when the icon theme has none:
+// a half-filled circle, a sun, a moon.
+QIcon schemeIcon(int scheme, const QColor &color, qreal dpr)
+{
+    const int size = 16;
+    QPixmap pm(QSize(size, size) * dpr);
+    pm.setDevicePixelRatio(dpr);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(color, 1.5));
+    const QPointF c(8, 8);
+    if (scheme == 0) {
+        p.setBrush(Qt::NoBrush);
+        p.drawEllipse(c, 6, 6);
+        QPainterPath half;
+        half.moveTo(c);
+        half.arcTo(QRectF(2, 2, 12, 12), 90, 180);
+        half.closeSubpath();
+        p.fillPath(half, color);
+    } else if (scheme == 1) {
+        p.setBrush(color);
+        p.drawEllipse(c, 3, 3);
+        for (int i = 0; i < 8; ++i) {
+            const double a = i * M_PI / 4;
+            p.drawLine(c + QPointF(5 * std::cos(a), 5 * std::sin(a)),
+                       c + QPointF(7 * std::cos(a), 7 * std::sin(a)));
+        }
+    } else {
+        QPainterPath moon;
+        moon.addEllipse(c, 6, 6);
+        QPainterPath bite;
+        bite.addEllipse(QPointF(11, 5), 5, 5);
+        p.setPen(Qt::NoPen);
+        p.fillPath(moon.subtracted(bite), color);
+    }
+    return QIcon(pm);
+}
+
+} // namespace
+
+QIcon MainWindow::tinted(const QIcon &icon, bool checkable) const
+{
+    // The icon theme's monochrome icons in our colours, so they read on a
+    // dark palette too: for a checkable button muted when off and in the
+    // accent colour when on, as AccentStyle draws its text.
+    if (icon.isNull())
+        return icon;
+    const Theme theme = Theme::fromPalette(palette());
+    const qreal dpr = devicePixelRatioF();
+    QIcon result;
+    auto add = [&](const QColor &color, QIcon::State state) {
+        for (int size : {16, 22, 24, 32}) {
+            QPixmap pm = icon.pixmap(QSize(size, size), dpr);
+            QPainter p(&pm);
+            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
+            p.fillRect(pm.rect(), color);
+            p.end();
+            result.addPixmap(pm, QIcon::Normal, state);
+        }
+    };
+    if (checkable) {
+        add(theme.muted, QIcon::Off);
+        add(theme.color(Category::Clock), QIcon::On);
+    } else {
+        add(palette().color(QPalette::ButtonText), QIcon::Off);
+    }
+    return result;
+}
+
+void MainWindow::takeScreenshot(bool ask)
+{
+    const int page = m_pages->currentIndex();
+    if (page > 0)
+        m_details[size_t(page - 1)]->clearCrosshair();
+    const QPixmap grab = m_pages->currentWidget()->grab();
+
+    QStringList footer{QStringLiteral("gpuwatch"), m_device->text()};
+    if (!m_driverVersion.isEmpty())
+        footer << tr("driver %1").arg(m_driverVersion);
+    const QDateTime now = QDateTime::currentDateTime();
+    footer << now.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+    const QImage image = composeScreenshot(grab, footer.join(QStringLiteral(" · ")), palette());
+
+    const QString name = screenshotFileName(m_sidebar->entryName(page), now);
+    const QString dir = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation)
+                        + QStringLiteral("/gpuwatch");
+    QString path = dir + QLatin1Char('/') + name;
+    if (ask) {
+        path = QFileDialog::getSaveFileName(this, tr("Save screenshot"), path,
+                                            tr("PNG images (*.png)"));
+        if (path.isEmpty())
+            return;
+    } else {
+        QDir().mkpath(dir);
+    }
+    const bool saved = image.save(path, "PNG");
+    QGuiApplication::clipboard()->setImage(image);
+
+    const QFileInfo file(path);
+    m_shotLabel->setText(saved ? tr("<a href=\"%1\">Saved %2</a>")
+                                     .arg(QUrl::fromLocalFile(file.absolutePath()).toString(),
+                                          file.fileName().toHtmlEscaped())
+                               : tr("Could not save %1").arg(file.fileName().toHtmlEscaped()));
+    m_shotLabel->setToolTip(saved ? tr("Open the folder; the image is also on the clipboard")
+                                  : QString());
+    m_shotLabel->show();
+    m_shotTimer->start();
+}
+
+void MainWindow::updatePinButton()
+{
+    if (!m_pin)
+        return;
+    // Hidden where no backend can do it.
+    m_pin->setVisible(m_keepAbove->isAvailable());
+    m_pin->setToolTip(tr("Keep above other windows"));
+    // A pushpin, round head and needle: outlined and muted when off,
+    // filled in the accent colour when on.
+    const Theme theme = Theme::fromPalette(palette());
+    const qreal dpr = devicePixelRatioF();
+    auto pin = [dpr](const QColor &color, bool filled) {
+        QPixmap pm(QSize(16, 16) * dpr);
+        pm.setDevicePixelRatio(dpr);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setPen(QPen(color, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawLine(QPointF(3, 13), QPointF(7.5, 8.5));
+        p.setBrush(filled ? QBrush(color) : QBrush(Qt::NoBrush));
+        p.drawPolygon(QPolygonF{{6, 6}, {10, 2}, {14, 6}, {10, 10}});
+        return pm;
+    };
+    QIcon icon;
+    icon.addPixmap(pin(theme.muted, false), QIcon::Normal, QIcon::Off);
+    icon.addPixmap(pin(theme.color(Category::Clock), true), QIcon::Normal, QIcon::On);
+    m_pin->setIcon(icon);
+}
+
+void MainWindow::updatePauseIcon()
+{
+    const QIcon icon = QIcon::fromTheme(QStringLiteral("media-playback-pause"));
+    if (!icon.isNull() && m_pause)
+        m_pause->setIcon(tinted(icon, true));
+    if (m_shotButton) {
+        QIcon camera = QIcon::fromTheme(QStringLiteral("camera-photo"));
+        if (camera.isNull())
+            camera = QIcon::fromTheme(QStringLiteral("document-save"));
+        if (camera.isNull())
+            m_shotButton->setText(tr("Save"));
+        else
+            m_shotButton->setIcon(tinted(camera));
+    }
+}
+
+void MainWindow::setColorScheme(ColorScheme scheme)
+{
+    m_scheme = scheme;
+    const Qt::ColorScheme requested = scheme == ColorScheme::Light  ? Qt::ColorScheme::Light
+                                      : scheme == ColorScheme::Dark ? Qt::ColorScheme::Dark
+                                                                    : Qt::ColorScheme::Unknown;
+    QGuiApplication::styleHints()->setColorScheme(requested);
+    const char *const names[] = {"auto", "light", "dark"};
+    QSettings().setValue(QStringLiteral("colorScheme"), QLatin1String(names[int(scheme)]));
+    if (scheme == ColorScheme::Auto) {
+        QApplication::setPalette(m_systemPalette);
+    } else {
+        // Not every platform theme follows the request (the gtk3 one and
+        // none at all don't); then our own palette does it.
+        const bool dark = scheme == ColorScheme::Dark;
+        const bool isDark = QApplication::palette().color(QPalette::Window).lightness() < 128;
+        if (QGuiApplication::styleHints()->colorScheme() != requested || isDark != dark)
+            QApplication::setPalette(schemePalette(dark));
+    }
+    updateThemeButton();
+}
+
+void MainWindow::updateThemeButton()
+{
+    const int s = int(m_scheme);
+    // Own icons: the icon themes draw these in colour, or not at all.
+    const QIcon icon = schemeIcon(s, palette().color(QPalette::ButtonText), devicePixelRatioF());
+    m_themeButton->setIcon(icon);
+    const QString state[] = {tr("Auto"), tr("Light"), tr("Dark")};
+    m_themeButton->setToolTip(tr("Colour scheme: %1").arg(state[s]));
+}
+
+void MainWindow::updateDeviceLabel()
+{
+    if (!m_hwmon.isOpen()) {
+        m_device->setText(tr("No nvidia hwmon device"));
+        return;
+    }
+    const QString pci = QString::fromStdString(m_hwmon.device());
+    const QString gpu = m_gpuMinor >= 0 ? tr("GPU %1").arg(m_gpuMinor) : tr("GPU");
+    m_device->setText(m_gpuName.isEmpty() ? tr("GPU %1").arg(pci)
+                                          : QStringLiteral("%1 · %2").arg(gpu, m_gpuName));
+    QStringList tip;
+    tip << tr("PCI %1").arg(pci);
+    if (!m_driverVersion.isEmpty())
+        tip << tr("Driver %1").arg(m_driverVersion);
+    if (!m_vbios.isEmpty())
+        tip << tr("VBIOS %1").arg(m_vbios);
+    m_device->setToolTip(tip.join(QLatin1Char('\n')));
+}
+
+void MainWindow::changeEvent(QEvent *event)
+{
+    // Also when the window manager changes the state.
+    if (event->type() == QEvent::WindowStateChange) {
+        updateFullScreenButton();
+        updateFrame();
+    }
+    if (event->type() == QEvent::PaletteChange && m_themeButton) {
+        // Theme icons don't follow a palette we set; recolour them.
+        updateThemeButton();
+        updateFullScreenButton();
+        updatePauseIcon();
+        updatePinButton();
+    }
+    QMainWindow::changeEvent(event);
+}
+
+void MainWindow::updateFrame()
+{
+    if (!m_clientDecorations)
+        return;
+    const bool restore = isMaximized() || isFullScreen();
+    m_maximize->setKind(restore ? WindowButton::Kind::Restore : WindowButton::Kind::Maximize);
+    m_maximize->setToolTip(isFullScreen() ? tr("Leave fullscreen")
+                           : isMaximized() ? tr("Restore")
+                                           : tr("Maximise (F11: fullscreen)"));
+    m_sidebar->setTopLeftRadius(m_frame->isFramed() ? WindowFrame::kRadius : 0);
+    update();
+}
+
+void MainWindow::paintEvent(QPaintEvent *event)
+{
+    if (!m_clientDecorations) {
+        QMainWindow::paintEvent(event);
+        return;
+    }
+    // The window background, with rounded top corners while framed.
+    QPainter p(this);
+    const QColor window = palette().color(QPalette::Window);
+    if (!m_frame->isFramed()) {
+        p.fillRect(rect(), window);
+        return;
+    }
+    const double r = WindowFrame::kRadius;
+    QPainterPath path;
+    path.setFillRule(Qt::WindingFill);
+    path.addRoundedRect(QRectF(rect()).adjusted(0, 0, 0, r), r, r);
+    path.addRect(QRectF(rect()).adjusted(0, r, 0, 0));
+    p.setRenderHint(QPainter::Antialiasing);
+    p.fillPath(path.simplified(), window);
+}
+
+void MainWindow::updateFullScreenButton()
+{
+    const bool on = isFullScreen();
+    m_fullScreen->setChecked(on);
+    const QIcon icon = tinted(QIcon::fromTheme(on ? QStringLiteral("view-restore")
+                                                  : QStringLiteral("view-fullscreen")),
+                              true);
+    m_fullScreen->setIcon(icon);
+    m_fullScreen->setText(icon.isNull() ? tr("Fullscreen") : QString());
+}
+
+void MainWindow::resizeEvent(QResizeEvent *event)
+{
+    QMainWindow::resizeEvent(event);
+    // Below this the sidebar shows its colour squares only.
+    m_sidebar->setCollapsed(width() < 1000);
+}
+
+void MainWindow::showPage(int page)
+{
+    m_pages->setCurrentIndex(page);
+    m_sidebar->setCurrent(page);
+    if (page > 0)
+        m_details[size_t(page - 1)]->refresh(monotonicNs());
+}
+
+void MainWindow::buildDetails()
+{
+    if (m_detailsBuilt)
+        return;
+    m_detailsBuilt = true;
+    const QString order[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"),
+                             tr("Video memory"), tr("PCIe"), tr("Fans"), tr("Driver events")};
+    for (const QString &title : order) {
+        auto it = std::find_if(m_averages.begin(), m_averages.end(),
+                               [&](const AverageSource &a) { return a.card->title() == title; });
+        if (it == m_averages.end())
+            continue;
+        const AverageSource &a = *it;
+        std::vector<DetailView::Series> series;
+        if (a.counter) {
+            for (const auto &src : m_counters)
+                series.push_back({src.name, src.store, a.unit, 1, true});
+        } else {
+            const QStringList names = a.card->seriesNames();
+            series.push_back({names.value(0), a.stores.front(), a.unit, a.decimals, false, a.scale});
+            if (a.second)
+                series.push_back({names.value(1), a.second, a.unit, a.decimals, false, a.scale});
+        }
+        auto *detail = new DetailView(a.card, std::move(series), this);
+        detail->card()->chart()->setShowAverage(m_showAverage);
+        auto *scroll = new QScrollArea(this);
+        scroll->setWidget(detail);
+        scroll->setWidgetResizable(true);
+        scroll->setFrameShape(QFrame::NoFrame);
+        m_pages->addWidget(scroll);
+        m_details.push_back(detail);
+        m_sidebar->addEntry(title, int(a.card->category()));
+    }
+
+    // Reference charts: (page, label, source page, series of the source).
+    auto find = [this](const QString &title) -> DetailView * {
+        for (auto *d : m_details) {
+            if (d->card()->title() == title)
+                return d;
+        }
+        return nullptr;
+    };
+    struct Ref
+    {
+        QString page, label, source;
+        std::vector<int> only;
+    };
+    const Ref refs[] = {
+        {tr("Power"), tr("GPU clock"), tr("Clocks"), {0}},
+        {tr("Power"), tr("Utilization"), tr("Utilization"), {0}},
+        {tr("Clocks"), tr("Utilization"), tr("Utilization"), {0}},
+        {tr("Clocks"), tr("Power"), tr("Power"), {0}},
+        {tr("Temperature"), tr("Fans"), tr("Fans"), {}},
+        {tr("Temperature"), tr("Power"), tr("Power"), {0}},
+        {tr("Fans"), tr("Temperature"), tr("Temperature"), {0}},
+        {tr("Utilization"), tr("GPU clock"), tr("Clocks"), {0}},
+        {tr("Video memory"), tr("Driver events"), tr("Driver events"), {}},
+        {tr("PCIe"), tr("Video memory"), tr("Video memory"), {0}},
+        {tr("PCIe"), tr("Utilization"), tr("Utilization"), {0}},
+        {tr("Driver events"), tr("PCIe RX"), tr("PCIe"), {0}},
+        {tr("Driver events"), tr("Video memory"), tr("Video memory"), {0}},
+    };
+    for (const Ref &r : refs) {
+        DetailView *page = find(r.page), *source = find(r.source);
+        if (!page || !source)
+            continue;
+        page->addReference(r.label, source->card(), r.only, source->series().front());
+    }
+
+    // State strips: clock event reasons, thermal ones only for Temperature,
+    // the performance state, the PCIe link.
+    auto reasons = [&](bool thermalOnly) {
+        std::vector<StateStrip::Row> rows;
+        for (const auto &r : m_reasonLeds) {
+            if (thermalOnly && r.bit != NvmlReason::SwThermal && r.bit != NvmlReason::HwThermal)
+                continue;
+            rows.push_back({r.name, r.store, r.color, StateStrip::Row::Kind::Share});
+        }
+        return rows;
+    };
+    const StateStrip::Row pstate{tr("P-state"), m_pstateStore, Category::Clock,
+                                 StateStrip::Row::Kind::PState};
+    const StateStrip::Row link{tr("PCIe link"), m_linkStore, Category::Bus,
+                               StateStrip::Row::Kind::Link};
+    if (m_nvmlState == NvmlState::Ok) {
+        if (auto *d = find(tr("Power")))
+            d->addStateStrip(reasons(false));
+        if (auto *d = find(tr("Clocks"))) {
+            auto rows = reasons(false);
+            rows.push_back(pstate);
+            d->addStateStrip(rows);
+        }
+        if (auto *d = find(tr("Temperature")))
+            d->addStateStrip(reasons(true));
+        if (auto *d = find(tr("Utilization")))
+            d->addStateStrip({pstate});
+    }
+    if (auto *d = find(tr("PCIe")))
+        d->addStateStrip({link});
+
+    // Clicking an LED opens the page of its cause: power reasons Power,
+    // thermal ones Temperature, the other reasons Clocks, the counters
+    // Driver events.
+    auto pageOf = [this](const QString &title) {
+        for (size_t i = 0; i < m_details.size(); ++i) {
+            if (m_details[i]->card()->title() == title)
+                return int(i) + 1;
+        }
+        return -1;
+    };
+    m_leds->onClick = [this, pageOf](int item) {
+        QString title;
+        for (const auto &r : m_reasonLeds) {
+            if (r.led == item)
+                title = r.color == Category::Power         ? tr("Power")
+                        : r.color == Category::Temperature ? tr("Temperature")
+                                                            : tr("Clocks");
+        }
+        for (const auto &src : m_counters) {
+            if (src.led == item)
+                title = tr("Driver events");
+        }
+        if (const int page = title.isEmpty() ? -1 : pageOf(title); page > 0)
+            showPage(page);
+    };
+    m_leds->setCursor(Qt::PointingHandCursor);
+
+    for (size_t i = 0; i < m_details.size(); ++i) {
+        if (m_details[i]->card()->title().compare(m_options.page, Qt::CaseInsensitive) == 0)
+            showPage(int(i) + 1);
+    }
+}
+
+bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == m_status && event->type() == QEvent::Resize)
+        updateStatusLayout();
+    return QMainWindow::eventFilter(watched, event);
+}
+
+void MainWindow::updateStatusLayout()
+{
+    // Everything at full width: the LEDs with full labels, the sources with
+    // names, the long self CPU text. Short of that the sources and the self
+    // text shrink first; the LEDs then shorten their labels by themselves.
+    const QFontMetrics fm = m_self->fontMetrics();
+    const QMargins margins = m_status->layout()->contentsMargins();
+    const double fixed = margins.left() + margins.right() + 4 * 10 + 2 * 3;
+    // The LEDs and badges, the sources, then the self CPU text.
+    const double full = fixed + m_leds->fullWidth() + m_sources->fullWidth()
+                        + fm.horizontalAdvance(tr("self CPU 100.0 %"));
+    const bool compact = m_status->width() < full;
+    if (compact == m_compactStatus && m_self->minimumWidth() > 0)
+        return;
+    m_compactStatus = compact;
+    m_sources->setShowNames(!compact);
+    m_self->setMinimumWidth(fm.horizontalAdvance(compact ? tr("100.0 %") : tr("self CPU 100.0 %")));
+    updateSelfText();
+}
+
+void MainWindow::updateSelfText()
+{
+    if (std::isnan(m_selfShare))
+        return;
+    m_self->setText(m_compactStatus ? tr("%1 %").arg(m_selfShare, 0, 'f', 1)
+                                    : tr("self CPU %1 %").arg(m_selfShare, 0, 'f', 1));
+}
+
+void MainWindow::updateMinimumWidth()
+{
+    // Never narrower than the status bar in its most compact form (LEDs
+    // alone, sources as LEDs, the short self CPU text), nor than the header
+    // next to the collapsed sidebar; the pages scroll.
+    const QMargins margins = m_status->layout()->contentsMargins();
+    const int status = margins.left() + margins.right() + 4 * 10 + 2 * 3
+                       + m_leds->minimumSizeHint().width()
+                       + int(std::ceil(m_sources->compactWidth()))
+                       + m_self->fontMetrics().horizontalAdvance(tr("100.0 %"));
+    const int width = std::max(status, Sidebar::collapsedWidth() + m_header->minimumSizeHint().width());
+    if (minimumWidth() != width)
+        setMinimumWidth(width);
+}
+
+void MainWindow::startNvml()
+{
+    if (m_hwmon.device().empty()) {
+        m_nvmlState = NvmlState::Unavailable;
+        m_nvmlInfo = tr("No PCI address of the GPU");
+        buildDetails();
+        return;
+    }
+    m_nvml = NvmlWorker::start(m_hwmon.device(), this);
+    connect(m_nvml, &NvmlWorker::opened, this,
+            [this](bool ok, const QString &error, int fans, const QStringList &report,
+                   const QString &name) {
+                if (m_gpuName.isEmpty() && !name.isEmpty()) {
+                    m_gpuName = QString::fromStdString(shortModelName(name.toStdString()));
+                    updateDeviceLabel();
+                }
+                m_nvmlState = ok ? NvmlState::Ok : NvmlState::Unavailable;
+                m_nvmlInfo = ok ? report.join(QLatin1Char('\n')) : error;
+                for (const auto &r : m_reasonLeds)
+                    m_leds->setLedVisible(r.led, ok);
+                if (ok)
+                    addNvmlCards(fans);
+                buildDetails();
+                updateMinimumWidth();
+                updateStatus();
+            });
+    connect(m_nvml, &NvmlWorker::sampled, this, &MainWindow::nvmlSampled);
+}
+
+void MainWindow::buildLeds()
+{
+    using namespace NvmlReason;
+    // Descriptions after the comments in nvml.h.
+    const std::tuple<uint64_t, QString, QString, Category, QString> reasons[] = {
+        {GpuIdle, tr("GPU idle"), tr("IDLE"), Category::Clock,
+         tr("Nothing runs on the GPU; the clocks drop to idle.")},
+        {ApplicationsClocks, tr("App clocks"), tr("APP"), Category::Clock,
+         tr("Clocks set to application clocks (no longer used by the driver).")},
+        {SwPowerCap, tr("SW power cap"), tr("PWR"), Category::Power,
+         tr("Clocks lowered to stay within the power limit.")},
+        {HwSlowdown, tr("HW slowdown"), tr("HWS"), Category::Clock,
+         tr("Hardware cut the clocks by half or more: too hot, power brake or\n"
+            "fast power trigger; may also show during P-state changes.")},
+        {SyncBoost, tr("Sync boost"), tr("SYNC"), Category::Clock,
+         tr("Held at the clocks of a sync boost group of GPUs.")},
+        {SwThermal, tr("SW thermal"), tr("STH"), Category::Temperature,
+         tr("Clocks lowered to keep GPU and memory below their maximum\n"
+            "operating temperature.")},
+        {HwThermal, tr("HW thermal"), tr("HTH"), Category::Temperature,
+         tr("Hardware cut the clocks by half or more: temperature too high.")},
+        {HwPowerBrake, tr("HW power brake"), tr("BRK"), Category::Power,
+         tr("Hardware cut the clocks by half or more: an external power\n"
+            "brake (e.g. from the power supply) was asserted.")},
+        {DisplayClocks, tr("Display clocks"), tr("DISP"), Category::Clock,
+         tr("Clocks limited by the display clock setting.")},
+        {BoardLimit, tr("Board limit"), tr("BRD"), Category::Power,
+         tr("The board's operating limit policy limits the clocks.")},
+        {Reliability, tr("Reliability"), tr("REL"), Category::Clock,
+         tr("The reliability policy limits the clocks.")},
+    };
+    for (const auto &[bit, name, shortName, category, description] : reasons) {
+        ReasonLed r{bit, name, description, Activity(), -1, newStore(), category};
+        r.led = m_leds->addLed(name, shortName, category);
+        m_leds->setLedVisible(r.led, false);    // until NVML is open
+        m_reasonLeds.push_back(std::move(r));
+    }
+    for (auto &src : m_counters) {
+        const bool fix = src.name == QLatin1String("fix_hits");
+        src.led = m_leds->addLed(src.name, fix ? tr("FIX") : tr("VRAM"),
+                                 fix ? Category::FixHits : Category::Pressure, 1);
+    }
+    m_pstateStore = newStore();
+    m_linkStore = newStore();
+    m_leds->setToolTipProvider([this](int item) { return ledToolTip(item); });
+
+    if (m_hwmon.isOpen())
+        m_pciDir = m_hwmon.dir() + "/device";
+}
+
+void MainWindow::addNvmlCards(int fans)
+{
+    // New cards follow the Avg button.
+    auto addCard = [this](const QString &title, const QString &source, Category color) {
+        SensorCard *card = MainWindow::addCard(title, source, color);
+        card->chart()->setShowAverage(m_showAverage);
+        return card;
+    };
+    const QString nvml = QStringLiteral("NVML");
+
+    m_pcieCard = addCard(tr("PCIe"), nvml, Category::Bus);
+    m_rxStore = newStore();
+    m_txStore = newStore();
+    m_pcieCard->chart()->addSeries({m_rxStore, Category::Bus, ChartSeries::Kind::Gauge, false});
+    m_pcieCard->chart()->addSeries({m_txStore, Category::Clock, ChartSeries::Kind::Gauge, false});
+    m_pcieCard->chart()->setRange(0, 0, tr("MB/s"));
+    setAverageSource(m_pcieCard, {m_rxStore}, tr("MB/s"), 1, false);
+    m_averages.back().second = m_txStore;
+    m_pcieCard->reserveValueWidth(QStringLiteral("25000.0"));
+    m_pcieCard->setSeriesKeys(tr("RX"), tr("Received by the GPU"), tr("TX"),
+                              Category::Clock, tr("Sent by the GPU"));
+
+    // Only with fan readings; some boards report none.
+    if (fans > 0) {
+        // The card's colour is that of the first fan, whose value it shows.
+        const Category colors[] = {Category::Temperature, Category::FanAlt};
+        m_fanCard = addCard(tr("Fans"), nvml, colors[0]);
+        for (int i = 0; i < fans; ++i) {
+            m_fanStores.push_back(newStore());
+            m_fanCard->chart()->addSeries({m_fanStores.back(), colors[i % 2],
+                                           ChartSeries::Kind::Gauge, false});
+        }
+        m_fanCard->chart()->setRange(0, 100, tr("%"));
+        setAverageSource(m_fanCard, {m_fanStores.front()}, tr("%"), 0, false);
+        if (fans > 1) {
+            m_averages.back().second = m_fanStores[1];
+            m_fanCard->setSeriesKeys(tr("Fan 1"), QString(), tr("Fan 2"),
+                                     colors[1], QString());
+        }
+    }
+}
+
+void MainWindow::nvmlSampled(const NvmlSample &s)
+{
+    const int64_t interval = kSampleMs * int64_t(1000000);
+    if (m_rxStore) {
+        const double rx = s.rxBytesPerSec / 1e6, tx = s.txBytesPerSec / 1e6;
+        m_rxStore->add(s.t_ns, rx, interval);
+        m_txStore->add(s.t_ns, tx, interval);
+        m_pcieCard->setValue(megabytesPerSec(smooth("rx", s.rxBytesPerSec, s.t_ns)), tr("MB/s"));
+        m_pcieCard->setSecondValue(megabytesPerSec(smooth("tx", s.txBytesPerSec, s.t_ns)),
+                                   tr("MB/s"));
+    }
+    if (m_fanCard && s.fanPercent.size() == m_fanStores.size()) {
+        // Fans are read once a second.
+        for (size_t i = 0; i < m_fanStores.size(); ++i)
+            m_fanStores[i]->add(s.t_ns, s.fanPercent[i], 4 * interval);
+        m_fanCard->setValue(number(smooth("fan1", s.fanPercent.front(), s.t_ns)), tr("%"));
+        if (s.fanPercent.size() > 1)
+            m_fanCard->setSecondValue(number(smooth("fan2", s.fanPercent[1], s.t_ns)), tr("%"));
+    }
+    const int64_t tick = kSampleMs * int64_t(1000000);
+    for (auto &r : m_reasonLeds) {
+        const bool on = s.haveReasons && (s.reasons & r.bit) != 0;
+        if (s.haveReasons)
+            r.activity.add(s.t_ns, on, tick);
+        r.store->add(s.t_ns, s.haveReasons ? double(on) : NAN, tick);
+    }
+    m_pstateStore->add(s.t_ns, s.pstate >= 0 ? double(s.pstate) : NAN, tick);
+    if (s.pstate != m_pstate) {
+        m_pstate = s.pstate;
+        m_badges->setValue(m_pstateBadge, m_pstate >= 0 ? QStringLiteral("P%1").arg(m_pstate) : QString(),
+                           tr("Performance state (P0 is the fastest)"));
+    }
+    refreshLeds(s.t_ns);
+}
+
+void MainWindow::refreshLeds(int64_t now)
+{
+    for (const auto &r : m_reasonLeds)
+        m_leds->setLevel(r.led, r.activity.level(now));
+    for (const auto &src : m_counters)
+        m_leds->setLevel(src.led, src.activity.level(now));
+}
+
+QString MainWindow::ledToolTip(int item) const
+{
+    const int64_t now = monotonicNs();
+    auto describe = [&](const QString &name, const Activity &a) {
+        const double share = a.activeShare(now);
+        QString text = name;
+        if (!std::isnan(share))
+            text += QLatin1Char('\n') + tr("active %1 % of the last minute").arg(share * 100, 0, 'f', 0);
+        if (a.lastActiveNs() >= 0)
+            text += QLatin1Char('\n') + tr("last seen %1 s ago").arg(double(now - a.lastActiveNs()) / 1e9, 0, 'f', 1);
+        else
+            text += QLatin1Char('\n') + tr("not seen since start");
+        return text;
+    };
+    for (const auto &r : m_reasonLeds) {
+        if (r.led == item)
+            return describe(tr("Clock event reason: %1\n%2").arg(r.name, r.description), r.activity);
+    }
+    for (const auto &src : m_counters) {
+        if (src.led == item)
+            return describe(tr("%1 counters increased").arg(src.name), src.activity);
+    }
+    return {};
+}
+
+SeriesStore *MainWindow::newStore()
+{
+    m_stores.push_back(std::make_unique<SeriesStore>());
+    return m_stores.back().get();
+}
+
+SensorCard *MainWindow::addCard(const QString &title, const QString &source, Category color)
+{
+    auto *card = new SensorCard(title, source, color, this);
+    int n = int(m_cards.size());
+    m_grid->addWidget(card, n / 2, n % 2);
+    m_cards.push_back(card);
+    return card;
+}
+
+int MainWindow::findSensor(const char *type, const char *attr, const char *label) const
+{
+    const auto &sensors = m_hwmon.sensors();
+    for (size_t i = 0; i < sensors.size(); ++i) {
+        const auto &s = sensors[i];
+        if (s.type == type && s.attr == attr && (!label || s.label == label))
+            return int(i);
+    }
+    return -1;
+}
+
+void MainWindow::buildCards()
+{
+    const QString hwmon = QStringLiteral("hwmon");
+
+    auto bind = [&](SensorCard *card, int sensor, Category c, bool right = false) {
+        auto *store = newStore();
+        m_bindings.push_back({size_t(sensor), store});
+        card->chart()->addSeries({store, c, ChartSeries::Kind::Gauge, right});
+        return store;
+    };
+
+    if (int in = findSensor("power", "input"); in >= 0) {
+        auto *card = addCard(tr("Power"), hwmon, Category::Power);
+        setAverageSource(card, {bind(card, in, Category::Power)}, tr("W"), 0, false);
+        int cap = findSensor("power", "cap");
+        card->chart()->setRange(0, 400, tr("W"));
+        // hwmon reports power in µW with 1 mW steps here: one decimal.
+        m_valueUpdaters.push_back([this, card, in, cap]() {
+            const double v = smooth("power", m_values[size_t(in)], m_sampleNs);
+            const double c = cap >= 0 ? m_values[size_t(cap)] : NAN;
+            if (!std::isnan(c))
+                card->chart()->setRange(0, std::ceil(c * 1.08 / 50) * 50, tr("W"));
+            card->setValue(number(v, 1), std::isnan(c) ? tr("W") : tr("W / %1 W cap").arg(number(c)));
+        });
+    }
+
+    if (int gpu = findSensor("freq", "input", "gpu"); gpu >= 0) {
+        auto *card = addCard(tr("Clocks"), hwmon, Category::Clock);
+        setAverageSource(card, {bind(card, gpu, Category::Clock)}, tr("MHz"), 0, false);
+        const int mem = findSensor("freq", "input", "mem");
+        if (mem >= 0) {
+            m_averages.back().second = bind(card, mem, Category::ClockAlt);
+            card->setSeriesKeys(tr("GPU"), tr("GPU clock"), tr("Memory"),
+                                Category::ClockAlt, tr("Memory clock"));
+        }
+        card->chart()->setRange(0, 0, tr("MHz"));
+        m_valueUpdaters.push_back([this, card, gpu, mem]() {
+            card->setValue(number(smooth("gpuclock", m_values[size_t(gpu)], m_sampleNs)), tr("MHz"));
+            if (mem >= 0)
+                card->setSecondValue(number(smooth("memclock", m_values[size_t(mem)], m_sampleNs)),
+                                     tr("MHz"));
+        });
+    }
+
+    if (int gpu = findSensor("temp", "input", "gpu"); gpu >= 0) {
+        auto *card = addCard(tr("Temperature"), hwmon, Category::Temperature);
+        setAverageSource(card, {bind(card, gpu, Category::Temperature)}, tr("°C"), 0, false);
+        const int mem = findSensor("temp", "input", "mem");
+        if (mem >= 0) {
+            m_averages.back().second = bind(card, mem, Category::FanAlt);
+            card->setSeriesKeys(tr("GPU"), tr("GPU temperature"), tr("Memory"),
+                                Category::FanAlt, tr("Memory temperature"));
+        }
+        card->chart()->setRange(20, 100, tr("°C"));
+        m_valueUpdaters.push_back([this, card, gpu, mem]() {
+            // Millidegrees with steps of 1/32 °C here: one decimal.
+            card->setValue(number(smooth("gputemp", m_values[size_t(gpu)], m_sampleNs), 1), tr("°C"));
+            if (mem >= 0)
+                card->setSecondValue(number(smooth("memtemp", m_values[size_t(mem)], m_sampleNs), 1),
+                                     tr("°C"));
+        });
+    }
+
+    if (int gpu = findSensor("busy", "input", "gpu"); gpu >= 0) {
+        auto *card = addCard(tr("Utilization"), hwmon, Category::Utilization);
+        setAverageSource(card, {bind(card, gpu, Category::Utilization)}, tr("%"), 0, false);
+        const int mem = findSensor("busy", "input", "mem");
+        if (mem >= 0) {
+            m_averages.back().second = bind(card, mem, Category::UtilizationAlt);
+            card->setSeriesKeys(tr("GPU"), tr("GPU busy"), tr("Mem ctrl"),
+                                Category::UtilizationAlt,
+                                tr("Memory controller busy, not VRAM usage"));
+        }
+        card->chart()->setRange(0, 100, tr("%"));
+        m_valueUpdaters.push_back([this, card, gpu, mem]() {
+            card->setValue(number(smooth("gpubusy", m_values[size_t(gpu)], m_sampleNs)), tr("%"));
+            if (mem >= 0)
+                card->setSecondValue(number(smooth("membusy", m_values[size_t(mem)], m_sampleNs)),
+                                     tr("%"));
+        });
+    }
+
+    if (int used = findSensor("vram", "input", "used"); used >= 0) {
+        auto *card = addCard(tr("Video memory"), hwmon, Category::Memory);
+        setAverageSource(card, {bind(card, used, Category::Memory)}, tr("GiB"), 1, false);
+        int total = findSensor("vram", "input", "total");
+        card->chart()->setRange(0, 0, tr("GiB"));
+        m_valueUpdaters.push_back([this, card, used, total]() {
+            const double t = total >= 0 ? m_values[size_t(total)] : NAN;
+            if (!std::isnan(t))
+                card->chart()->setRange(0, t, tr("GiB"));
+            card->setValue(number(smooth("vram", m_values[size_t(used)], m_sampleNs), 2),
+                           std::isnan(t) ? tr("GiB") : tr("GiB / %1 GiB").arg(number(t, 0)));
+        });
+    }
+
+    // Driver counters of the series: the sum of all counters per file.
+    SensorCard *events = nullptr;
+    const std::pair<const char *, Category> files[] = {{"vram_pressure", Category::Pressure},
+                                                       {"fix_hits", Category::FixHits}};
+    for (const auto &[file, category] : files) {
+        CounterSource src;
+        src.path = m_options.procDir + '/' + file;
+        src.name = QString::fromLatin1(file);
+        std::string err;
+        if (!readCounterFile(src.path, src.last, err))
+            continue;
+        src.haveLast = true;
+        src.ok = true;
+        if (!events)
+            events = addCard(tr("Driver events"), QStringLiteral("procfs"), Category::Pressure);
+        src.store = newStore();
+        src.card = events;
+        events->chart()->addSeries({src.store, category, ChartSeries::Kind::Counter, false});
+        m_counters.push_back(std::move(src));
+    }
+    if (events) {
+        std::vector<const SeriesStore *> stores;
+        for (const auto &src : m_counters)
+            stores.push_back(src.store);
+        setAverageSource(events, stores, tr("/s"), 1, true);
+    }
+}
+
+void MainWindow::setAverageSource(SensorCard *card, std::vector<const SeriesStore *> stores,
+                                  QString unit, int decimals, bool counter)
+{
+    m_averages.push_back({card, std::move(stores), std::move(unit), decimals, counter});
+}
+
+double MainWindow::smooth(const char *key, double value, int64_t t_ns)
+{
+    return m_ema[key].update(t_ns, value);
+}
+
+void MainWindow::updateAverages(int64_t now)
+{
+    for (const auto &a : m_averages) {
+        double v = NAN;
+        if (a.counter) {
+            // Mean count per sample, as a rate.
+            v = 0;
+            for (const auto *store : a.stores) {
+                const double mean = store->recentMean(now, kAverageWindow);
+                if (!std::isnan(mean))
+                    v += mean * 1000.0 / kSampleMs;
+            }
+        } else {
+            v = a.stores.front()->recentMean(now, kAverageWindow) * a.scale;
+        }
+        a.card->setAverage(std::isnan(v) ? QString()
+                                         : tr("avg 10 s: %1 %2").arg(number(v, a.decimals), a.unit));
+        if (a.second) {
+            const double s = a.second->recentMean(now, kAverageWindow) * a.scale;
+            a.card->setSecondAverage(std::isnan(s) ? QString()
+                                                   : tr("avg 10 s: %1 %2").arg(number(s, a.decimals), a.unit));
+        }
+    }
+}
+
+void MainWindow::sample()
+{
+    const int64_t now = monotonicNs();
+    m_sampleNs = now;
+
+    if (m_hwmon.isOpen()) {
+        m_hwmon.read(m_values);
+        for (const auto &b : m_bindings)
+            b.store->add(now, m_values[b.sensor], kSampleMs * int64_t(1000000));
+        for (const auto &update : m_valueUpdaters)
+            update();
+    }
+
+    for (auto &src : m_counters) {
+        CounterSnapshot cur;
+        std::string error;
+        src.ok = readCounterFile(src.path, cur, error);
+        if (!src.ok) {
+            src.store->add(now, NAN, kSampleMs * int64_t(1000000));
+            continue;
+        }
+        uint64_t sum = 0;
+        if (src.haveLast) {
+            for (const auto &d : diffCounters(src.last, cur))
+                sum += d.count;
+        }
+        src.store->add(now, double(sum), kSampleMs * int64_t(1000000));
+        src.activity.add(now, sum > 0, kSampleMs * int64_t(1000000));
+        src.last = std::move(cur);
+        src.haveLast = true;
+    }
+    refreshLeds(now);
+    updateAverages(now);
+    if (const int page = m_pages->currentIndex(); page > 0)
+        m_details[size_t(page - 1)]->refreshLive(now);
+    if (!m_counters.empty()) {
+        // Events of the last 10 s, from tier 0 of the first source.
+        double recent = 0;
+        for (const auto &src : m_counters) {
+            const auto &t0 = src.store->tier(0);
+            for (auto it = t0.rbegin(); it != t0.rend() && now - it->end_ns < 10'000'000'000LL; ++it)
+                recent += it->sum;
+        }
+        m_counters.front().card->setValue(QStringLiteral("+%1").arg(recent), tr("last 10 s"));
+    }
+}
+
+void MainWindow::redraw()
+{
+    if (m_paused)
+        return;
+    const int64_t now = monotonicNs();
+    for (auto *card : m_cards)
+        card->chart()->setNow(now);
+}
+
+void MainWindow::setRedrawRate(int hz)
+{
+    if (hz != 1 && hz != 4 && hz != 30 && hz != 60)
+        hz = 4;
+    QSettings().setValue(QStringLiteral("redrawRate"), hz);
+    for (QAction *a : m_rateActions->actions()) {
+        if (a->data().toInt() == hz) {
+            a->setChecked(true);
+            m_rateButton->setText(a->text());
+        }
+    }
+    m_redrawTimer->setTimerType(hz > 4 ? Qt::PreciseTimer : Qt::CoarseTimer);
+    m_redrawTimer->start(1000 / hz);
+}
+
+void MainWindow::updateStatus()
+{
+    using State = StatusSources::State;
+    std::vector<StatusSources::Source> sources;
+    sources.push_back({QStringLiteral("hwmon"), m_hwmon.isOpen() ? State::Ok : State::Missing,
+                       m_hwmon.isOpen() ? QString::fromStdString(m_hwmon.dir()) : QString()});
+    // A counter file was readable at the start, or it has no LED at all.
+    for (const auto &src : m_counters)
+        sources.push_back({src.name, src.ok ? State::Ok : State::Failing,
+                           QString::fromStdString(src.path)});
+    sources.push_back({QStringLiteral("NVML"),
+                       m_nvmlState == NvmlState::Ok ? State::Ok : State::Missing, m_nvmlInfo});
+    m_sources->setSources(sources);
+
+    if (!m_pciDir.empty()) {
+        m_haveLink = readPciLink(m_pciDir, m_link);
+        m_linkStore->add(monotonicNs(), m_haveLink ? m_link.gen * 100.0 + m_link.width : NAN,
+                         1'000'000'000);
+        m_badges->setValue(m_linkBadge,
+                           m_haveLink ? tr("Gen%1 x%2").arg(m_link.gen).arg(m_link.width) : QString(),
+                           tr("PCIe link, current; maximum Gen%1 x%2")
+                               .arg(m_link.maxGen)
+                               .arg(m_link.maxWidth));
+    }
+    // Badges appear and change with the first readings.
+    updateMinimumWidth();
+
+    const int page = m_pages->currentIndex();
+    if (page > 0)
+        m_details[size_t(page - 1)]->refresh(monotonicNs());
+
+    const int64_t cpu = cpuNs(), wall = monotonicNs();
+    if (m_lastWallNs) {
+        double share = 100.0 * double(cpu - m_lastCpuNs) / double(wall - m_lastWallNs);
+        m_selfShare = share;
+        updateSelfText();
+    }
+    m_lastCpuNs = cpu;
+    m_lastWallNs = wall;
+}

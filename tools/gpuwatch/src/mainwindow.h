@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <QMainWindow>
+#include <QIcon>
+#include <QPalette>
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "activity.h"
+#include "ema.h"
+#include "hwmon.h"
+#include "nvml.h"
+#include "pcilink.h"
+#include "proccounters.h"
+#include "theme.h"
+
+class DetailView;
+class HeaderBadges;
+class KeepAbove;
+class QActionGroup;
+class QStackedWidget;
+class Sidebar;
+class QGridLayout;
+class QLabel;
+class NvmlWorker;
+class QTimer;
+class QToolButton;
+class SensorCard;
+class SeriesStore;
+class StatusLeds;
+class StatusSources;
+class WindowButton;
+class WindowFrame;
+
+class MainWindow : public QMainWindow
+{
+    Q_OBJECT
+
+public:
+    struct Options
+    {
+        std::string hwmonDir;   // empty: first hwmon device named "nvidia"
+        std::string procDir = "/proc/driver/nvidia";
+        QString page;           // sidebar name of the start page
+        bool serverDecorations = false;     // force the window manager's frame
+    };
+
+    explicit MainWindow(const Options &options, QWidget *parent = nullptr);
+    ~MainWindow() override;
+
+protected:
+    void changeEvent(QEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
+    bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+    struct HwmonBinding
+    {
+        size_t sensor;
+        SeriesStore *store;
+    };
+    struct CounterSource
+    {
+        std::string path;
+        QString name;
+        CounterSnapshot last;
+        bool haveLast = false;
+        bool ok = false;
+        SeriesStore *store = nullptr;
+        SensorCard *card = nullptr;
+        Activity activity;  // counter increased
+        int led = -1;
+    };
+    struct ReasonLed
+    {
+        uint64_t bit;
+        QString name;
+        QString description;
+        Activity activity;
+        int led = -1;
+        SeriesStore *store = nullptr;   // 0/1 per sample, for the strips
+        Category color = Category::Clock;
+    };
+
+    SeriesStore *newStore();
+    SensorCard *addCard(const QString &title, const QString &source, Category color);
+    int findSensor(const char *type, const char *attr, const char *label = nullptr) const;
+    void buildCards();
+    void sample();
+    void redraw();
+    void updateStatus();
+    void setRedrawRate(int hz);
+    void startNvml();
+    void updateFullScreenButton();
+    void updateDeviceLabel();
+    enum class ColorScheme { Auto, Light, Dark };
+    void setColorScheme(ColorScheme scheme);
+    void updateThemeButton();
+    void updatePauseIcon();
+    void updatePinButton();
+    QToolButton *m_pin = nullptr;
+    KeepAbove *m_keepAbove = nullptr;
+    QIcon tinted(const QIcon &icon, bool checkable = false) const;
+    void updateMinimumWidth();
+    void nvmlSampled(const NvmlSample &sample);
+    void addNvmlCards(int fans);
+    // The average text of a card: mean of its first store (gauges) or the
+    // summed rates of all its stores (counters).
+    void setAverageSource(SensorCard *card, std::vector<const SeriesStore *> stores, QString unit,
+                          int decimals, bool counter);
+    void updateAverages(int64_t now);
+    // A displayed number, smoothed over about a second; charts, averages
+    // and statistics use the raw values.
+    double smooth(const char *key, double value, int64_t t_ns);
+    void buildLeds();
+    // The detail pages and their sidebar entries, once it is known which
+    // cards there are (after NVML opened or failed).
+    void buildDetails();
+    void showPage(int page);
+    void refreshLeds(int64_t now);
+    QString ledToolTip(int item) const;
+
+    Options m_options;
+    HwmonDevice m_hwmon;
+    std::vector<std::unique_ptr<SeriesStore>> m_stores;
+    std::vector<HwmonBinding> m_bindings;
+    std::vector<double> m_values;
+    std::vector<CounterSource> m_counters;
+    std::vector<SensorCard *> m_cards;
+    std::vector<std::function<void()>> m_valueUpdaters;
+
+    QGridLayout *m_grid = nullptr;
+    QWidget *m_header = nullptr;
+    Sidebar *m_sidebar = nullptr;
+    QStackedWidget *m_pages = nullptr;
+    std::vector<DetailView *> m_details;     // page i + 1
+    bool m_detailsBuilt = false;
+    QTimer *m_sampleTimer = nullptr;
+    QTimer *m_redrawTimer = nullptr;
+    QTimer *m_statusTimer = nullptr;
+    QToolButton *m_rateButton = nullptr;
+    QActionGroup *m_rateActions = nullptr;
+    QLabel *m_device = nullptr;
+    QString m_gpuName, m_driverVersion, m_vbios;
+    int m_gpuMinor = -1;
+    QToolButton *m_fullScreen = nullptr;
+    QToolButton *m_themeButton = nullptr;
+    // Client-side decorations: the header is the title bar.
+    bool m_clientDecorations = false;
+    WindowFrame *m_frame = nullptr;
+    WindowButton *m_maximize = nullptr;
+    void updateFrame();
+    // Saves the current page as PNG (asking where if ask), copies it to
+    // the clipboard and says so in the status bar.
+    void takeScreenshot(bool ask);
+    QToolButton *m_shotButton = nullptr;
+    QLabel *m_shotLabel = nullptr;
+    QTimer *m_shotTimer = nullptr;
+    QToolButton *m_pause = nullptr;
+    ColorScheme m_scheme = ColorScheme::Auto;
+    QPalette m_systemPalette;
+    QWidget *m_status = nullptr;
+    StatusSources *m_sources = nullptr;
+    // Narrow status bar: sources as LEDs alone and the self CPU text short,
+    // before the reason LEDs lose their labels.
+    void updateStatusLayout();
+    bool m_compactStatus = false;
+    double m_selfShare = 0.0 / 0.0;
+    void updateSelfText();
+    QLabel *m_self = nullptr;
+    NvmlWorker *m_nvml = nullptr;
+    enum class NvmlState { Starting, Ok, Unavailable } m_nvmlState = NvmlState::Starting;
+    QString m_nvmlInfo;     // tooltip: what each query returned, or the error
+    StatusLeds *m_leds = nullptr;
+    std::vector<ReasonLed> m_reasonLeds;
+    HeaderBadges *m_badges = nullptr;
+    int m_pstateBadge = -1;
+    int m_linkBadge = -1;
+    int m_pstate = -1;
+    SeriesStore *m_pstateStore = nullptr;
+    SeriesStore *m_linkStore = nullptr;
+    SensorCard *m_pcieCard = nullptr;
+    SeriesStore *m_rxStore = nullptr;
+    SeriesStore *m_txStore = nullptr;
+    SensorCard *m_fanCard = nullptr;
+    std::vector<SeriesStore *> m_fanStores;
+    struct AverageSource
+    {
+        SensorCard *card;
+        std::vector<const SeriesStore *> stores;
+        QString unit;
+        int decimals;
+        bool counter;
+        const SeriesStore *second = nullptr;    // shown as second value
+        double scale = 1.0;     // stored value * scale = shown value
+    };
+    std::vector<AverageSource> m_averages;
+    bool m_showAverage = true;
+    std::string m_pciDir;
+    PciLink m_link;
+    bool m_haveLink = false;
+    bool m_paused = false;
+    std::map<std::string, Ema> m_ema;
+    int64_t m_sampleNs = 0;     // time of the hwmon sample being shown
+    int64_t m_lastCpuNs = 0;
+    int64_t m_lastWallNs = 0;
+};
