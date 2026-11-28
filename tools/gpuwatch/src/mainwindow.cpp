@@ -136,6 +136,20 @@ int64_t cpuNs()
     return int64_t(ts.tv_sec) * 1000000000 + ts.tv_nsec;
 }
 
+// Breaks text into lines of about width characters, for tooltips.
+QString wrapText(const QString &text, int width = 72)
+{
+    QString out, line;
+    for (const QString &word : text.split(QLatin1Char(' '), Qt::SkipEmptyParts)) {
+        if (!line.isEmpty() && line.size() + 1 + word.size() > width) {
+            out += line + QLatin1Char('\n');
+            line.clear();
+        }
+        line += (line.isEmpty() ? QString() : QStringLiteral(" ")) + word;
+    }
+    return out + line;
+}
+
 QString number(double v, int decimals = 0)
 {
     return std::isnan(v) ? QStringLiteral("–") : QString::number(v, 'f', decimals);
@@ -1135,33 +1149,49 @@ void MainWindow::startNvml()
 void MainWindow::buildLeds()
 {
     using namespace NvmlReason;
-    // Descriptions after the comments in nvml.h.
+    // From the comments of nvml.h where NVIDIA documents a reason; board
+    // limit and reliability it names only, so those say what is known.
     const std::tuple<uint64_t, QString, QString, Category, QString> reasons[] = {
         {GpuIdle, tr("GPU idle"), tr("IDLE"), Category::Clock,
-         tr("Nothing runs on the GPU; the clocks drop to idle.")},
+         tr("Nothing runs on the GPU, so the clocks drop to the idle state. Normal "
+            "on the desktop and between bursts of work.")},
         {ApplicationsClocks, tr("App clocks"), tr("APP"), Category::Clock,
-         tr("Clocks set to application clocks (no longer used by the driver).")},
+         tr("The clocks are held at the application clocks set with nvidia-smi "
+            "(--applications-clocks). Not used by current drivers on GeForce cards.")},
         {SwPowerCap, tr("SW power cap"), tr("PWR"), Category::Power,
-         tr("Clocks lowered to stay within the power limit.")},
+         tr("The driver's power algorithm keeps the clocks below what is asked for, "
+            "to stay within the power limit. Normal under heavy load; a lower power "
+            "limit makes it show earlier.")},
         {HwSlowdown, tr("HW slowdown"), tr("HWS"), Category::Clock,
-         tr("Hardware cut the clocks by half or more: too hot, power brake or\n"
-            "fast power trigger; may also show during P-state changes.")},
+         tr("The hardware cut the clocks by half or more: temperature too high, an "
+            "external power brake signal (e.g. from the power supply) or the fast "
+            "trigger against overcurrent. NVIDIA notes it may also show briefly "
+            "during P-state or clock changes.")},
         {SyncBoost, tr("Sync boost"), tr("SYNC"), Category::Clock,
-         tr("Held at the clocks of a sync boost group of GPUs.")},
+         tr("The clocks follow a sync boost group of several GPUs, set with "
+            "nvidia-smi. Not seen on a single desktop GPU.")},
         {SwThermal, tr("SW thermal"), tr("STH"), Category::Temperature,
-         tr("Clocks lowered to keep GPU and memory below their maximum\n"
-            "operating temperature.")},
+         tr("The driver lowers the clocks to keep the GPU and memory below their "
+            "maximum operating temperature. Points to cooling: fan curve, airflow, "
+            "dust.")},
         {HwThermal, tr("HW thermal"), tr("HTH"), Category::Temperature,
-         tr("Hardware cut the clocks by half or more: temperature too high.")},
+         tr("The hardware cut the clocks by half or more because the temperature "
+            "was too high. Should not happen with working cooling.")},
         {HwPowerBrake, tr("HW power brake"), tr("BRK"), Category::Power,
-         tr("Hardware cut the clocks by half or more: an external power\n"
-            "brake (e.g. from the power supply) was asserted.")},
+         tr("The hardware cut the clocks by half or more because an external power "
+            "brake was asserted, e.g. by the power supply or the system. Points to "
+            "the power delivery.")},
         {DisplayClocks, tr("Display clocks"), tr("DISP"), Category::Clock,
-         tr("Clocks limited by the display clock setting.")},
+         tr("The clocks are limited by the current display clock setting.")},
         {BoardLimit, tr("Board limit"), tr("BRD"), Category::Power,
-         tr("The board's operating limit policy limits the clocks.")},
+         tr("A limit of the board rather than the GPU, e.g. of the voltage "
+            "regulators or the input power. Rare; NVIDIA does not document the "
+            "exact source.")},
         {Reliability, tr("Reliability"), tr("REL"), Category::Clock,
-         tr("The reliability policy limits the clocks.")},
+         tr("The reliability voltage limit: the GPU runs at the highest voltage "
+            "NVIDIA allows for longevity, so the clocks stop at the top of the "
+            "voltage/frequency curve. Normal under full, unlimited load; NVIDIA "
+            "names it without further documentation.")},
     };
     for (const auto &[bit, name, shortName, category, description] : reasons) {
         ReasonLed r{bit, name, description, Activity(), -1, newStore(), category};
@@ -1283,11 +1313,24 @@ QString MainWindow::ledToolTip(int item) const
     };
     for (const auto &r : m_reasonLeds) {
         if (r.led == item)
-            return describe(tr("Clock event reason: %1\n%2").arg(r.name, r.description), r.activity);
+            return describe(tr("Clock event reason: %1 (0x%2)\n%3")
+                                .arg(r.name, QString::number(r.bit, 16), wrapText(r.description)),
+                            r.activity);
     }
     for (const auto &src : m_counters) {
-        if (src.led == item)
-            return describe(tr("%1 counters increased").arg(src.name), src.activity);
+        if (src.led != item)
+            continue;
+        const QString what =
+            src.name == QLatin1String("fix_hits")
+                ? tr("Counts each time one of the series' fixes took its path, i.e. a case the "
+                     "unpatched driver would have handled wrongly happened. Lights while a "
+                     "counter in /proc/driver/nvidia/fix_hits increases; the Driver events page "
+                     "shows which.")
+                : tr("Counts video memory pressure: refused video memory allocations, retries "
+                     "with smaller pages, fallbacks to system memory and failed maps, from "
+                     "/proc/driver/nvidia/vram_pressure. Lights while a counter increases; "
+                     "frequent activity means video memory is full.");
+        return describe(tr("%1: counters increased\n%2").arg(src.name, wrapText(what)), src.activity);
     }
     return {};
 }
