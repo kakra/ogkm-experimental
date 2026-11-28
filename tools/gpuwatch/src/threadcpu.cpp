@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: MIT
+#include "threadcpu.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+namespace {
+
+bool readSmall(const std::string &path, std::string &out)
+{
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    char buf[1024];
+    const ssize_t n = read(fd, buf, sizeof(buf));
+    close(fd);
+    if (n <= 0)
+        return false;
+    out.assign(buf, size_t(n));
+    return true;
+}
+
+} // namespace
+
+bool parseTaskStat(const std::string &text, TaskStat &out)
+{
+    const size_t open = text.find('(');
+    const size_t close = text.rfind(')');
+    if (open == std::string::npos || close == std::string::npos || close < open)
+        return false;
+    out.comm = text.substr(open + 1, close - open - 1);
+    // Fields from 3 (state) on, separated by single spaces.
+    const char *p = text.c_str() + close + 1;
+    uint64_t fields[23] = {};
+    int field = 3;
+    while (*p && field <= 22) {
+        while (*p == ' ')
+            ++p;
+        if (!*p)
+            break;
+        if (field == 3)
+            out.state = *p;
+        else
+            fields[field] = std::strtoull(p, nullptr, 10);
+        while (*p && *p != ' ' && *p != '\n')
+            ++p;
+        ++field;
+    }
+    if (field <= 22)
+        return false;
+    out.utime = fields[14];
+    out.stime = fields[15];
+    out.startTime = fields[22];
+    return true;
+}
+
+bool isForeignThread(const std::string &name)
+{
+    static const char *const prefixes[] = {
+        "mangohud",         // MangoHud's own threads
+        "obs-vkcapture", "obs_vkcapture", "obs-glcapture",
+        "gpuwatch",
+        "GameOverlay",      // Steam overlay
+        "steamwebhelper",
+    };
+    for (const char *prefix : prefixes) {
+        const size_t n = std::strlen(prefix);
+        if (name.size() >= n
+            && std::equal(prefix, prefix + n, name.begin(), [](char a, char b) {
+                   return std::tolower(static_cast<unsigned char>(a))
+                          == std::tolower(static_cast<unsigned char>(b));
+               }))
+            return true;
+    }
+    return false;
+}
+
+ThreadCpu::ThreadCpu(std::string proc)
+    : m_proc(std::move(proc))
+{
+}
+
+void ThreadCpu::reset(int pid, uint64_t startTime)
+{
+    m_pid = pid;
+    m_startTime = startTime;
+    m_lastNs = 0;
+    m_threads.clear();
+}
+
+bool ThreadCpu::readThread(int tid, Thread &t, bool withComm) const
+{
+    const std::string dir = m_proc + "/" + std::to_string(m_pid) + "/task/" + std::to_string(tid);
+    std::string text;
+    // schedstat: time on a CPU, time waiting on a run queue (both ns),
+    // timeslices.
+    if (readSmall(dir + "/schedstat", text)) {
+        char *end = nullptr;
+        t.cpu_ns = std::strtoull(text.c_str(), &end, 10);
+        t.delay_ns = std::strtoull(end, nullptr, 10);
+        t.haveDelay = true;
+        if (!withComm)
+            return true;
+    }
+    if (!readSmall(dir + "/stat", text))
+        return false;
+    TaskStat stat;
+    if (!parseTaskStat(text, stat))
+        return false;
+    t.comm = stat.comm;
+    if (!t.haveDelay) {
+        static const long hz = sysconf(_SC_CLK_TCK);
+        t.cpu_ns = (stat.utime + stat.stime) * uint64_t(1'000'000'000 / (hz > 0 ? hz : 100));
+    }
+    return true;
+}
+
+ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
+{
+    Result r;
+    if (m_pid <= 0)
+        return r;
+    // Still the same process?
+    std::string text;
+    TaskStat process;
+    if (!readSmall(m_proc + "/" + std::to_string(m_pid) + "/stat", text) || !parseTaskStat(text, process)
+        || process.startTime != m_startTime) {
+        m_threads.clear();
+        m_lastNs = 0;
+        return r;
+    }
+
+    const uint64_t generation = ++m_generation;
+    const double elapsed = m_lastNs ? double(now_ns - m_lastNs) : 0;
+    double total = 0;
+    std::vector<Use> uses;
+    if (DIR *dir = opendir((m_proc + "/" + std::to_string(m_pid) + "/task").c_str())) {
+        while (dirent *e = readdir(dir)) {
+            if (e->d_name[0] < '0' || e->d_name[0] > '9')
+                continue;
+            const int tid = std::atoi(e->d_name);
+            auto it = m_threads.find(tid);
+            const bool known = it != m_threads.end();
+            Thread t;
+            if (!readThread(tid, t, !known))
+                continue;
+            if (known) {
+                const Thread &last = it->second;
+                t.comm = last.comm;
+                if (elapsed > 0 && t.cpu_ns >= last.cpu_ns) {
+                    const double delta = double(t.cpu_ns - last.cpu_ns);
+                    total += delta;
+                    Use u;
+                    u.tid = tid;
+                    u.name = t.comm;
+                    u.cpu = 100.0 * delta / elapsed;
+                    if (t.haveDelay && last.haveDelay && t.delay_ns >= last.delay_ns)
+                        u.delay = 100.0 * double(t.delay_ns - last.delay_ns) / elapsed;
+                    u.foreign = isForeignThread(t.comm);
+                    uses.push_back(std::move(u));
+                }
+            }
+            t.generation = generation;
+            m_threads[tid] = std::move(t);
+        }
+        closedir(dir);
+    }
+    // Threads that ended.
+    for (auto it = m_threads.begin(); it != m_threads.end();) {
+        if (it->second.generation != generation)
+            it = m_threads.erase(it);
+        else
+            ++it;
+    }
+    if (elapsed > 0 && !uses.empty()) {
+        std::sort(uses.begin(), uses.end(), [](const Use &a, const Use &b) { return a.cpu > b.cpu; });
+        r.ok = true;
+        r.process = total / elapsed;
+        r.busiest = 0;
+        for (const Use &u : uses) {
+            if (!u.foreign) {
+                r.busiest = u.cpu;
+                r.busiestName = u.name;
+                r.busiestTid = u.tid;
+                r.busiestDelay = u.delay;
+                break;
+            }
+        }
+        uses.resize(std::min(uses.size(), kTop));
+        r.top = std::move(uses);
+    }
+    m_lastNs = now_ns;
+    return r;
+}

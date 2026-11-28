@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <cmath>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+// The fields gpuwatch needs from /proc/<pid>/task/<tid>/stat.
+struct TaskStat
+{
+    std::string comm;
+    char state = '?';
+    uint64_t utime = 0, stime = 0;  // clock ticks
+    uint64_t startTime = 0;         // clock ticks since boot
+};
+
+// Parses a stat line. The comm is everything between the first "(" and
+// the last ")", as it may hold spaces and parentheses itself.
+bool parseTaskStat(const std::string &text, TaskStat &out);
+
+// Threads that are no part of the application's own work: overlays,
+// capture layers, gpuwatch's layer. They show in lists, marked, but are
+// never the busiest thread. Matched case-insensitively by name prefix.
+bool isForeignThread(const std::string &name);
+
+// The CPU time of the threads of one process between two samples: which
+// thread was busiest, and how many cores the whole process used. A
+// thread near 100 % of a core limits the frame rate if it is on the
+// frame's path; a sleeping frame limiter shows as low use. Where the
+// kernel has schedstat, also the run delay: time a thread was ready but
+// waited for a core.
+class ThreadCpu
+{
+public:
+    explicit ThreadCpu(std::string proc = "/proc");
+
+    // Follows another process; the start time guards against pid reuse.
+    void reset(int pid, uint64_t startTime);
+
+    struct Use
+    {
+        int tid = 0;
+        std::string name;
+        double cpu = 0;             // % of one core
+        double delay = NAN;         // % of the time waiting for a core
+        bool foreign = false;       // see isForeignThread()
+    };
+    struct Result
+    {
+        bool ok = false;            // two samples of the same process
+        double busiest = NAN;       // % of one core, of the busiest own thread
+        std::string busiestName;
+        int busiestTid = 0;
+        double busiestDelay = NAN;  // its run delay, %
+        double process = NAN;       // cores
+        std::vector<Use> top;       // the busiest threads, own and foreign
+    };
+    static constexpr size_t kTop = 5;
+    Result sample(int64_t now_ns);
+
+private:
+    struct Thread
+    {
+        uint64_t cpu_ns = 0;
+        uint64_t delay_ns = 0;
+        bool haveDelay = false;
+        std::string comm;
+        uint64_t generation = 0;
+    };
+    // CPU time of a thread in ns: schedstat when the kernel has it (ns
+    // resolution), else utime + stime of stat (clock ticks).
+    bool readThread(int tid, Thread &t, bool withComm) const;
+
+    std::string m_proc;
+    int m_pid = 0;
+    uint64_t m_startTime = 0;
+    int64_t m_lastNs = 0;
+    uint64_t m_generation = 0;
+    std::map<int, Thread> m_threads;
+};
