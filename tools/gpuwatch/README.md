@@ -5,7 +5,8 @@ patch series. It charts the sensors that the series exposes through hwmon,
 the diagnostic counters it adds (`vram_pressure`, `fix_hits`), and, where
 available, NVML data such as clock event reasons, PCIe traffic and fans. It
 is meant for watching what the driver does while a game or a desktop runs,
-and for screenshots in bug reports.
+and for screenshots in bug reports. With its Vulkan layer it also shows the
+frame rate and frame times of games next to the sensors.
 
 ![gpuwatch overview, dark colour scheme](docs/gpuwatch-overview-dark.png)
 
@@ -44,6 +45,14 @@ and for screenshots in bug reports.
   is a menu; sampling always runs at 4 Hz.
 - **Screenshot button.** Saves the current page as PNG at full resolution,
   with a footer naming GPU, driver and time, and copies it to the clipboard.
+- **Frames.** With the gpuwatch Vulkan layer loaded, a Frames card shows
+  the frame rate and frame time of the newest Vulkan application, DXVK and
+  vkd3d-proton games included, and a Frames page the 1 % and 0.1 % low
+  (the frame rate of the 99th and 99.9th percentile frame time; the latter
+  from 1000 frames in the window on), the slowest frame, the GPU time per
+  frame with the frame rate it would allow, and the busiest thread of the
+  application (see
+  [Frame data](#frame-data-vulkan-layer)).
 - **Keep above.** A pin button keeps the window above others: on X11 and
   XWayland through the window manager hint, on Wayland under KWin through a
   short KWin script over D-Bus; elsewhere the button is hidden.
@@ -83,9 +92,106 @@ Without a source, the parts that need it are left out and the rest works:
   no PCIe and Fans cards; the status bar says "NVML unavailable" and its
   tooltip says why. The PCIe link badge still works.
 
+## Frame data (Vulkan layer)
+
+The implicit layer `VK_LAYER_OGKM_gpuwatch` (`libVkLayer_ogkm_gpuwatch.so`)
+records every `vkQueuePresentKHR` of an application into a ring in
+`/dev/shm/gpuwatch-vk-<pid>-<n>`, one file per swapchain; gpuwatch reads
+them. Per present it stores:
+
+- when the present was entered; the distance to the previous one is the
+  frame time,
+- the time since the previous present returned, and how much of that the
+  presenting thread was blocked in `vkAcquireNextImageKHR` and in fence,
+  semaphore and idle waits,
+- how long the present call took,
+- which thread presented.
+
+With FIFO (vsync) on NVIDIA nearly the whole frame is spent in
+`vkAcquireNextImageKHR`; the Frames page shows that wait per frame. The
+time between presents less these waits is no measure of work, though:
+DXVK presents from its own thread, which waits for work outside of Vulkan,
+and a frame limiter sleeps in the game's threads. So for the CPU side
+gpuwatch reads the CPU time of the chosen application's threads from
+`/proc/<pid>/task/*/` (`schedstat`, else `stat`) once per sample and shows
+the busiest thread in % of a core, with its name, and the CPU use of the
+whole application in cores. A thread near 100 % may be what limits the
+frame rate; a game whose threads stay low waits for something else, the
+GPU, vsync or its own limiter.
+
+**GPU time.** While gpuwatch reads a file (it writes a heartbeat into it),
+the layer also measures how long the GPU works on each frame. It adds two
+prerecorded command buffers to every submission with command buffers on a
+graphics or compute queue: one writes a timestamp at the top of the pipe
+first, one at the bottom of the pipe last. The submissions on the device
+between two presents form a frame; its GPU time is the union of their
+intervals, so work overlapping on several queues counts once. The results
+are fetched a few frames later without waiting and written to a second ring
+in the file. Submissions with device group masks or protected submissions
+are left alone, and a frame with one of them gets no GPU time. Work on copy
+queues (no graphics or compute) is not counted: it runs on the copy engines
+beside the frame. A frame with more submissions than the query rings have
+room for gets no GPU time either. The tooltip of the GPU time card counts
+measured and incomplete frames and the submissions by what happened to them,
+which tells why GPU time is missing. Without a reader nothing is added. With
+one, `vkcube` at about 14 000 fps ran about 4 % slower; at a few hundred fps
+the cost is far below that.
+
+The Frames page shows the median GPU time over 10 s, its share of the frame
+time ("GPU-limited" from 90 % on) and "GPU max (est.)", 1000 / GPU time.
+That is what the GPU could render at the clocks it ran at: with vsync or a
+frame limiter the GPU idles and clocks down, each frame takes longer, and
+the estimate is low. The tile shows the clock and P-state it was taken at.
+
+The layer costs two clock readings and one record per present, without
+locks or system calls; with `vkcube` at about 17 500 fps the difference was
+within the noise. A file is only created once a swapchain lived for 2 s and
+120 presents, so launchers leave none. It is removed with the swapchain or
+when the application exits; files of crashed applications are removed by
+gpuwatch. Above about 16 000 fps the ring of 4096 records overflows between
+two gpuwatch samples and frames are lost from the statistics.
+
+**Trying it from the build directory**, without installing: the build
+writes a manifest pointing at the built library into `build/layer/devel/`.
+
+```sh
+VK_ADD_IMPLICIT_LAYER_PATH=$PWD/build/layer/devel vkcube
+```
+
+For a Steam game, put the absolute path into its launch options:
+
+```
+VK_ADD_IMPLICIT_LAYER_PATH=/path/to/gpuwatch/build/layer/devel %command%
+```
+
+This works through the Steam Linux Runtime (pressure-vessel, tested with
+`vkcube` in sniper): it passes the variable on, shares `/dev/shm` and the
+pid namespace with the host, and makes the library path visible.
+
+**Installed**, `meson install` puts the manifest into
+`<prefix>/share/vulkan/implicit_layer.d/`, so every Vulkan application
+loads the layer.
+
+**Leaving applications out:** `GPUWATCH_LAYER_DISABLE=1` keeps the loader
+from loading the layer. Launchers that draw with Vulkan (`EDLaunch.exe`,
+`steamwebhelper`) and gpuwatch are left out by the layer itself; more can
+be listed in `~/.config/ogkm/gpuwatch-layer.conf`, one per line, matched
+case-insensitively against the process name (`comm`) and the base name of
+`argv[0]` (the `.exe` under Wine):
+
+```
+blacklist=SomeLauncher.exe
+```
+
+Only 64-bit applications are covered for now: 32-bit games under Proton
+need a 32-bit build of the layer, which the meson build does not provide
+yet.
+
 ## Building and installing
 
-Needs Qt 6 (Core, DBus, Gui, Widgets; Test for the tests), meson and ninja.
+Needs Qt 6 (Core, DBus, Gui, Widgets; Test for the tests), meson and ninja;
+the Vulkan headers for the layer (`-Dvulkan_layer=disabled` builds without
+it).
 
 ```sh
 cd tools/gpuwatch
@@ -107,7 +213,9 @@ Inside a distrobox the installed binary runs only in the box, while the
 desktop file in the shared home is read by the host. Either change its
 `Exec=` line to `distrobox enter <box> -- gpuwatch`, or create a host entry
 with `distrobox-export --app gpuwatch` from inside the box (and remove the
-one installed by meson to avoid a duplicate).
+one installed by meson to avoid a duplicate). A layer installed this way
+lands in the shared home, so the host's applications load it too; that
+needs a box whose glibc is not newer than the host's.
 
 ## Usage
 
@@ -115,7 +223,7 @@ Command line options:
 
 | Option | Meaning |
 |---|---|
-| `--page NAME` | start on a page, by its name in the sidebar (e.g. `power`) |
+| `--page NAME` | start on a page, by its name in the sidebar (e.g. `power`, `frames`) |
 | `--server-decorations` | use the window manager's title bar and frame |
 | `--hwmon DIR` | hwmon directory to read (default: the first named `nvidia`) |
 | `--proc DIR` | directory of `vram_pressure` and `fix_hits` (default `/proc/driver/nvidia`) |
@@ -152,6 +260,8 @@ core at 4 Hz).
 - NVIDIA only, and the sensor cards need the hwmon device of the ogkm
   series.
 - No recording or export of the data yet; only screenshots.
+- Frame data only from Vulkan applications (which covers DXVK and
+  vkd3d-proton), and only 64-bit ones.
 - With the own title bar (the default), KWin draws no shadow around the
   window and offers no window menu on the title bar; its keyboard shortcuts
   still work. `--server-decorations` brings the normal frame back.
