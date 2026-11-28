@@ -42,4 +42,5 @@ install_data('data/gpuwatch.svg',
 install_data('data/gpuwatch.desktop',
   install_dir : get_option('datadir') / 'applications')
 
+subdir('layer')
 subdir('tests')

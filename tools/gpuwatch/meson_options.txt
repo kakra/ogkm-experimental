@@ -1,0 +1,2 @@
+option('vulkan_layer', type : 'feature', value : 'auto',
+  description : 'Build the Vulkan layer that records frame times for gpuwatch')

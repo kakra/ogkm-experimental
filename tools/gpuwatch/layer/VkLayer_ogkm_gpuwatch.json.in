@@ -1,0 +1,19 @@
+{
+    "file_format_version": "1.0.0",
+    "layer": {
+        "name": "VK_LAYER_OGKM_gpuwatch",
+        "type": "GLOBAL",
+        "library_path": "@library_path@",
+        "api_version": "1.3.0",
+        "implementation_version": "1",
+        "description": "Records present times for gpuwatch",
+        "functions": {
+            "vkNegotiateLoaderLayerInterfaceVersion": "vkNegotiateLoaderLayerInterfaceVersion",
+            "vkGetInstanceProcAddr": "ogkm_gpuwatch_GetInstanceProcAddr",
+            "vkGetDeviceProcAddr": "ogkm_gpuwatch_GetDeviceProcAddr"
+        },
+        "disable_environment": {
+            "GPUWATCH_LAYER_DISABLE": "1"
+        }
+    }
+}
