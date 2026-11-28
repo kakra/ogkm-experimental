@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "bottleneck.h"
 
+#include <algorithm>
+
 namespace bottleneck {
 
 Result classify(const Input &in)
@@ -21,6 +23,27 @@ Result classify(const Input &in)
         r.verdict = Verdict::Gpu;
         r.rule = "GPU busy for at least 90 % of the frame time";
         return r;
+    }
+    // Stalls on I/O or memory that hit the frames: before the cap rules, as
+    // they explain bad frames a cap does not; the GPU first, as long GPU
+    // frames would also make the spikes.
+    {
+        const bool cgroup = !std::isnan(in.ioStall) || !std::isnan(in.memoryStall);
+        const double io = cgroup ? in.ioStall : in.systemIoStall;
+        const double memory = cgroup ? in.memoryStall : in.systemMemoryStall;
+        const double stall = std::max(std::isnan(io) ? 0.0 : io, std::isnan(memory) ? 0.0 : memory);
+        const bool hit = (!std::isnan(in.spike) && in.spike >= kSpike)
+                         || (!std::isnan(in.majorFaults) && in.majorFaults >= kFaultBurst);
+        if (stall >= kStallShare && hit) {
+            r.verdict = Verdict::Io;
+            r.systemWide = !cgroup;
+            r.certain = cgroup;
+            r.rule = cgroup ? "the application's tasks stall on I/O or memory for at least 10 % of the "
+                              "time, with frames twice the median or major page faults"
+                            : "the system stalls on I/O or memory for at least 10 % of the time, with "
+                              "frames twice the median or major page faults";
+            return r;
+        }
     }
     if (in.vsync && waitShare >= kCapWaitShare) {
         r.verdict = Verdict::Cap;
@@ -74,6 +97,9 @@ std::string label(const Result &r)
         break;
     case Verdict::Unclear:
         s = "Unclear";
+        break;
+    case Verdict::Io:
+        s = "I/O / memory stalls";
         break;
     }
     if (!r.certain)

@@ -109,6 +109,43 @@ private slots:
         QCOMPARE(int(classify(in).verdict), int(Verdict::Unclear));
     }
 
+    void ioAndMemoryStalls()
+    {
+        Input in = base();
+        in.ioStall = 0.15;
+        in.memoryStall = 0.0;
+        // Stalls alone are not enough: they have to hit the frames.
+        in.spike = 1.3;
+        in.majorFaults = 0;
+        QVERIFY(classify(in).verdict != Verdict::Io);
+        in.spike = 2.5;
+        Result r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Io));
+        QCOMPARE(label(r), std::string("I/O / memory stalls"));
+        QVERIFY(!r.systemWide);
+        // Major faults count as a hit too; memory stalls as well as I/O.
+        in.spike = 1.0;
+        in.majorFaults = 80;
+        in.ioStall = 0.0;
+        in.memoryStall = 0.12;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Io));
+        // Below 10 % no.
+        in.memoryStall = 0.09;
+        QVERIFY(classify(in).verdict != Verdict::Io);
+        // The GPU rule comes first.
+        in.memoryStall = 0.5;
+        in.gpuMs = 9.5;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Gpu));
+        // Without the cgroup's pressure, the system's, marked uncertain.
+        in.gpuMs = 5;
+        in.ioStall = in.memoryStall = NAN;
+        in.systemIoStall = 0.2;
+        r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Io));
+        QVERIFY(r.systemWide);
+        QCOMPARE(label(r), std::string("I/O / memory stalls?"));
+    }
+
     void unclear()
     {
         const Result r = classify(base());

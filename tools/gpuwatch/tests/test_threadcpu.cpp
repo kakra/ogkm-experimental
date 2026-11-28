@@ -39,6 +39,20 @@ private slots:
         QCOMPARE(s.startTime, uint64_t(99999));
     }
 
+    void parsesMajorFaultsAndBlockIoWaits()
+    {
+        // Fields 3..42: 12 is majflt, 42 delayacct_blkio_ticks.
+        std::string line = "99 (render (main)) S";
+        for (int f = 4; f <= 52; ++f)
+            line += " " + std::to_string(f == 12 ? 777 : f == 42 ? 55 : f == 22 ? 1234 : 1);
+        TaskStat s;
+        QVERIFY(parseTaskStat(line, s));
+        QCOMPARE(s.comm, std::string("render (main)"));
+        QCOMPARE(s.majorFaults, uint64_t(777));
+        QCOMPARE(s.blkioTicks, uint64_t(55));
+        QCOMPARE(s.startTime, uint64_t(1234));
+    }
+
     void takesTheCommUpToTheLastParenthesis()
     {
         TaskStat s;

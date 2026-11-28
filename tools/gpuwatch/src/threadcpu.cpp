@@ -39,9 +39,9 @@ bool parseTaskStat(const std::string &text, TaskStat &out)
     out.comm = text.substr(open + 1, close - open - 1);
     // Fields from 3 (state) on, separated by single spaces.
     const char *p = text.c_str() + close + 1;
-    uint64_t fields[23] = {};
+    uint64_t fields[43] = {};
     int field = 3;
-    while (*p && field <= 22) {
+    while (*p && field <= 42) {
         while (*p == ' ')
             ++p;
         if (!*p)
@@ -59,6 +59,8 @@ bool parseTaskStat(const std::string &text, TaskStat &out)
     out.utime = fields[14];
     out.stime = fields[15];
     out.startTime = fields[22];
+    out.majorFaults = fields[12];
+    out.blkioTicks = fields[42];    // 0 where the kernel has fewer fields
     return true;
 }
 
@@ -90,6 +92,9 @@ ThreadCpu::ThreadCpu(std::string proc)
 
 void ThreadCpu::reset(int pid, uint64_t startTime)
 {
+    // Block I/O waits per task are only counted with delay accounting on.
+    std::string text;
+    m_delayacct = readSmall("/proc/sys/kernel/task_delayacct", text) && !text.empty() && text[0] == '1';
     m_pid = pid;
     m_startTime = startTime;
     m_lastNs = 0;
@@ -107,15 +112,17 @@ bool ThreadCpu::readThread(int tid, Thread &t, bool withComm) const
         t.cpu_ns = std::strtoull(text.c_str(), &end, 10);
         t.delay_ns = std::strtoull(end, nullptr, 10);
         t.haveDelay = true;
-        if (!withComm)
-            return true;
     }
+    // stat for the name and the major faults and block I/O waits.
     if (!readSmall(dir + "/stat", text))
-        return false;
+        return t.haveDelay && !withComm;
     TaskStat stat;
     if (!parseTaskStat(text, stat))
         return false;
-    t.comm = stat.comm;
+    if (withComm)
+        t.comm = stat.comm;
+    t.majorFaults = stat.majorFaults;
+    t.blkioTicks = stat.blkioTicks;
     if (!t.haveDelay) {
         static const long hz = sysconf(_SC_CLK_TCK);
         t.cpu_ns = (stat.utime + stat.stime) * uint64_t(1'000'000'000 / (hz > 0 ? hz : 100));
@@ -164,6 +171,13 @@ ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
                     u.cpu = 100.0 * delta / elapsed;
                     if (t.haveDelay && last.haveDelay && t.delay_ns >= last.delay_ns)
                         u.delay = 100.0 * double(t.delay_ns - last.delay_ns) / elapsed;
+                    if (t.majorFaults >= last.majorFaults)
+                        u.majorFaults = double(t.majorFaults - last.majorFaults) * 1e9 / elapsed;
+                    if (m_delayacct && t.blkioTicks >= last.blkioTicks) {
+                        static const long hz = sysconf(_SC_CLK_TCK);
+                        u.ioWait = 100.0 * double(t.blkioTicks - last.blkioTicks) * 1e9
+                                   / double(hz > 0 ? hz : 100) / elapsed;
+                    }
                     u.foreign = isForeignThread(t.comm);
                     uses.push_back(std::move(u));
                 }
@@ -223,6 +237,8 @@ void ThreadRanking::update(int64_t now_ns, const std::vector<ThreadCpu::Use> &us
         }
         smooth(it->cpu, u.cpu);
         smooth(it->delay, u.delay);
+        smooth(it->majorFaults, u.majorFaults);
+        smooth(it->ioWait, u.ioWait);
         it->seen = now_ns;
     }
     m_rows.erase(std::remove_if(m_rows.begin(), m_rows.end(),

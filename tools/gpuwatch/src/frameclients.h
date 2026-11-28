@@ -85,6 +85,7 @@ public:
         double jitter = NAN;        // P95 / median frame time
         double blockedMs = NAN;     // median wait in acquire, present and fences per frame
         double gpuMs = NAN;         // median GPU time, NaN without measurements
+        double spike = NAN;         // longest / median frame time
         // GPU time of the window's frames over their frame times, 0..1:
         // busy time is counted once per time (see the layer), so this
         // never exceeds 1, unlike a ratio of medians.

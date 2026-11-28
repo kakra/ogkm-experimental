@@ -26,8 +26,15 @@ constexpr double kNotBusy = 75.0;           // % of a core
 constexpr double kThreadBusy = 90.0;        // % of a core
 // A busy thread waiting this long for a core: other load takes the CPU.
 constexpr double kContentionDelay = 20.0;   // % of the time
+// Tasks of the application's cgroup (or the system, where its cgroup is
+// out of sight) stalled on I/O or memory for this share of the time …
+constexpr double kStallShare = 0.10;
+// … together with frames this much longer than the median, or with
+// this many major page faults a second: the stalls hit the frames.
+constexpr double kSpike = 2.0;
+constexpr double kFaultBurst = 50.0;
 
-enum class Verdict { None, Cap, Gpu, Cpu, Contention, Unclear };
+enum class Verdict { None, Cap, Gpu, Cpu, Contention, Unclear, Io };
 
 struct Input
 {
@@ -41,6 +48,13 @@ struct Input
     double busiest = NAN;       // % of a core, busiest own thread
     std::string busiestName;
     double busiestDelay = NAN;  // its run delay, % of the time
+    double spike = NAN;         // longest / median frame time of the window
+    // Share of the time tasks stalled on I/O and on memory (PSI "some"),
+    // of the application's cgroup, NaN where that is out of sight, and of
+    // the whole system.
+    double ioStall = NAN, memoryStall = NAN;
+    double systemIoStall = NAN, systemMemoryStall = NAN;
+    double majorFaults = NAN;   // per second, all threads of the application
 };
 
 struct Result
@@ -48,13 +62,15 @@ struct Result
     Verdict verdict = Verdict::None;
     bool certain = true;        // false: a rule could not be checked (no GPU time)
     std::string thread;         // for Cpu and Contention
+    bool systemWide = false;    // Io: from the system's pressure, not the cgroup's
     const char *rule = "";      // which rule decided, for the tooltip
 };
 
 Result classify(const Input &in);
 
 // Short text: "GPU", "CPU · dxvk-cs", "CPU contention", "VSync / cap",
-// "Unclear", with "?" where the GPU time was missing.
+// "I/O / memory stalls", "Unclear", with "?" where something could not be
+// checked.
 std::string label(const Result &r);
 
 } // namespace bottleneck

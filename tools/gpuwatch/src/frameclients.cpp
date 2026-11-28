@@ -250,6 +250,7 @@ FrameClient::Window FrameClient::window(int64_t now_ns, int64_t window_ns) const
     if (!frames.empty()) {
         w.frameMs = percentile(frames, 0.5);
         w.jitter = percentile(frames, 0.95) / w.frameMs;
+        w.spike = *std::max_element(frames.begin(), frames.end()) / w.frameMs;
         w.blockedMs = percentile(blocked, 0.5);
     }
     if (!gpu.empty()) {

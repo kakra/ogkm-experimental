@@ -14,6 +14,8 @@ struct TaskStat
     char state = '?';
     uint64_t utime = 0, stime = 0;  // clock ticks
     uint64_t startTime = 0;         // clock ticks since boot
+    uint64_t majorFaults = 0;       // field 12: faults that read from disk
+    uint64_t blkioTicks = 0;        // field 42: waits for block I/O, with task_delayacct
 };
 
 // Parses a stat line. The comm is everything between the first "(" and
@@ -45,6 +47,8 @@ public:
         std::string name;
         double cpu = 0;             // % of one core
         double delay = NAN;         // % of the time waiting for a core
+        double majorFaults = 0;     // per second
+        double ioWait = NAN;        // % of the time in block I/O, with task_delayacct
         bool foreign = false;       // see isForeignThread()
     };
     struct Result
@@ -59,6 +63,8 @@ public:
     };
     static constexpr size_t kTop = 16;
     Result sample(int64_t now_ns);
+    // Whether block I/O waits per thread are counted (kernel.task_delayacct).
+    bool hasIoWait() const { return m_delayacct; }
 
 private:
     struct Thread
@@ -66,6 +72,7 @@ private:
         uint64_t cpu_ns = 0;
         uint64_t delay_ns = 0;
         bool haveDelay = false;
+        uint64_t majorFaults = 0, blkioTicks = 0;
         std::string comm;
         uint64_t generation = 0;
     };
@@ -79,6 +86,7 @@ private:
     int64_t m_lastNs = 0;
     uint64_t m_generation = 0;
     std::map<int, Thread> m_threads;
+    bool m_delayacct = false;   // kernel.task_delayacct
 };
 
 // A calm list of the busiest threads for a table: values smoothed over a
@@ -99,6 +107,8 @@ public:
         std::string name;
         double cpu = NAN;       // smoothed, % of a core
         double delay = NAN;     // smoothed run delay, %
+        double majorFaults = NAN;   // smoothed, per second
+        double ioWait = NAN;    // smoothed, %
         bool foreign = false;
         int64_t aheadSince = 0; // since when it is ahead of the row above
         int64_t seen = 0;
