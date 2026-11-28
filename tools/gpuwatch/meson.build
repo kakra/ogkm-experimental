@@ -9,7 +9,7 @@ qt6 = import('qt6')
 
 # Everything that does not need a window, so the tests can link it.
 core_lib = static_library('gpuwatch-core',
-  files('src/seriesstore.cpp', 'src/timeaxis.cpp'))
+  files('src/proccounters.cpp', 'src/seriesstore.cpp', 'src/timeaxis.cpp'))
 core_dep = declare_dependency(link_with : core_lib, 
   include_directories : include_directories('src'))
 
