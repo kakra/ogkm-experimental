@@ -153,7 +153,10 @@ private:
     std::unique_ptr<FrameClients> m_frames;
     SensorCard *m_framesCard = nullptr;
     SensorCard *m_cpuCard = nullptr;    // not on the overview: a reference
-    SensorCard *m_gpuCard = nullptr;    // the same
+    SensorCard *m_fpsCard = nullptr;    // the same
+    // The Frames page's card: frame time and GPU time, where the overview's
+    // Frames card shows the frame rate and frame time.
+    SensorCard *m_framesPageCard = nullptr;
     SeriesStore *m_gpuView = nullptr;   // GPU time per frame, ms
     SeriesStore *m_fpsView = nullptr;
     SeriesStore *m_frameTimeView = nullptr;

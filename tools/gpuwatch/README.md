@@ -50,7 +50,9 @@ frame rate and frame times of games next to the sensors.
   with a footer naming GPU, driver and time, and copies it to the clipboard.
 - **Frames.** With the gpuwatch Vulkan layer loaded, a Frames card shows
   the frame rate and frame time of the newest Vulkan application, DXVK and
-  vkd3d-proton games included, and a Frames page the 1 % and 0.1 % low
+  vkd3d-proton games included, and a Frames page charts the frame time
+  with the GPU time per frame (the frame rate under it as reference) and
+  shows the 1 % and 0.1 % low
   (the frame rate of the 99th and 99.9th percentile frame time; the latter
   from 1000 frames in the window on), the slowest frame, the GPU time per
   frame with the frame rate it would allow, and the busiest thread of the

@@ -377,6 +377,8 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
         m_showAverage = on;
         for (auto *card : m_cards)
             card->chart()->setShowAverage(on);
+        if (m_framesPageCard)
+            m_framesPageCard->chart()->setShowAverage(on);
         QSettings().setValue(QStringLiteral("average"), on);
     });
     header->addWidget(average);
@@ -976,9 +978,9 @@ void MainWindow::buildDetails()
             {tr("Busiest thread"), m_busiestView, tr("%"), 1},
             {tr("Application CPU"), m_processCpuView, tr("cores"), 2},
         };
-        m_framesDetail = new DetailView(m_framesCard, std::move(series), this);
+        m_framesDetail = new DetailView(m_framesPageCard, std::move(series), this);
         m_framesDetail->card()->chart()->setShowAverage(m_showAverage);
-        m_framesDetail->addReference(tr("GPU time"), m_gpuCard, {0}, m_framesDetail->series()[2]);
+        m_framesDetail->addReference(tr("FPS"), m_fpsCard, {0}, m_framesDetail->series()[0]);
         m_framesDetail->addReference(tr("Busiest thread"), m_cpuCard, {0}, m_framesDetail->series()[3]);
 
         m_framesPage = new QWidget(this);
@@ -1681,8 +1683,10 @@ void MainWindow::redraw()
         card->chart()->setNow(now);
     if (m_cpuCard)
         m_cpuCard->chart()->setNow(now);
-    if (m_gpuCard)
-        m_gpuCard->chart()->setNow(now);
+    if (m_fpsCard)
+        m_fpsCard->chart()->setNow(now);
+    if (m_framesPageCard)
+        m_framesPageCard->chart()->setNow(now);
     for (SensorCard *card : {m_gpuShareCard, m_waitCard}) {
         if (card)
             card->chart()->setNow(now);
@@ -1797,10 +1801,24 @@ void MainWindow::buildFrames()
     m_cpuCard->hide();
     m_cpuCard->chart()->addSeries({m_busiestView, Category::ClockAlt, ChartSeries::Kind::Gauge, false});
     m_cpuCard->chart()->setRange(0, 0, tr("%"), true);
-    m_gpuCard = new SensorCard(tr("GPU time"), tr("Vulkan layer"), Category::Utilization, this);
-    m_gpuCard->hide();
-    m_gpuCard->chart()->addSeries({m_gpuView, Category::Utilization, ChartSeries::Kind::Gauge, false});
-    m_gpuCard->chart()->setRange(0, 0, tr("ms"), true);
+    m_fpsCard = new SensorCard(tr("FPS"), tr("Vulkan layer"), Category::Frames, this);
+    m_fpsCard->hide();
+    m_fpsCard->chart()->addSeries({m_fpsView, Category::Frames, ChartSeries::Kind::Gauge, false});
+    m_fpsCard->chart()->setRange(0, 0, tr("fps"), true);
+
+    // The Frames page: frame time and the GPU's share of it on one axis.
+    m_framesPageCard = new SensorCard(tr("Frames"), tr("Vulkan layer"), Category::Frames, this);
+    m_framesPageCard->hide();
+    m_framesPageCard->chart()->setShowAverage(m_showAverage);
+    m_framesPageCard->chart()->addSeries({m_frameTimeView, Category::FanAlt, ChartSeries::Kind::Gauge, false});
+    m_framesPageCard->chart()->addSeries({m_gpuView, Category::Utilization, ChartSeries::Kind::Gauge, false});
+    m_framesPageCard->chart()->setRange(0, 0, tr("ms"), true);
+    m_framesPageCard->reserveValueWidth(QStringLiteral("9999.9"));
+    m_framesPageCard->setSeriesKeys(tr("Frame time"),
+                                    tr("Time between presents: the band spans the fastest to the "
+                                       "slowest frame, so single slow frames show"),
+                                    tr("GPU time"), Category::Utilization,
+                                    tr("GPU busy time per frame, measured by the gpuwatch layer"));
 }
 
 void MainWindow::restartCpu()
@@ -1836,7 +1854,7 @@ void MainWindow::freezeFrames(int64_t at)
     if (!m_framesDetail)
         return;
     m_framesDetail->freezeAt(at);
-    for (SensorCard *card : {m_framesCard, m_gpuShareCard, m_waitCard}) {
+    for (SensorCard *card : {m_framesCard, m_framesPageCard, m_gpuShareCard, m_waitCard}) {
         if (card)
             card->chart()->freezeAt(at);
     }
@@ -1891,6 +1909,7 @@ void MainWindow::updateClients()
             m_clientStart = selected->startTime;
             m_ema.erase("fps");
             m_ema.erase("frametime");
+            m_ema.erase("gputime");
             restartCpu();
         }
     }
@@ -1898,6 +1917,7 @@ void MainWindow::updateClients()
     if (m_framesCard) {
         m_framesCard->setVisible(m_frames->activeCount() > 0);
         m_framesCard->setSource(selected ? QString::fromStdString(selected->name()) : tr("Vulkan layer"));
+        m_framesPageCard->setSource(selected ? QString::fromStdString(selected->name()) : tr("Vulkan layer"));
         m_framesCard->setToolTip(selected ? QString::fromStdString(selected->label()) : QString());
     }
     if (m_clientBoxes.empty())
@@ -1951,6 +1971,8 @@ void MainWindow::sampleFrames(int64_t now)
             badge->setValue(QString(), QString());
         m_framesCard->setValue(QStringLiteral("–"), tr("fps"));
         m_framesCard->setSecondValue(QStringLiteral("–"), tr("ms"));
+        m_framesPageCard->setValue(QStringLiteral("–"), tr("ms"));
+        m_framesPageCard->setSecondValue(QStringLiteral("–"), tr("ms"));
         if (m_framesDetail && m_pages->currentIndex() == int(m_details.size()))
             updateKpis(c, frozen);
         return;
@@ -1976,14 +1998,21 @@ void MainWindow::sampleFrames(int64_t now)
     const Bucket *fps = live && !c->fps.tier(0).empty() ? &c->fps.tier(0).back() : nullptr;
     const Bucket *ft = live && !c->frameTime.tier(0).empty() ? &c->frameTime.tier(0).back() : nullptr;
     m_framesCard->setValue(number(fps && fps->n ? smooth("fps", fps->last, now) : NAN), tr("fps"));
-    m_framesCard->setSecondValue(number(ft && ft->n ? smooth("frametime", ft->last, now) : NAN, 1),
-                                 tr("ms"));
+    const double frameTime = ft && ft->n ? smooth("frametime", ft->last, now) : NAN;
+    m_framesCard->setSecondValue(number(frameTime, 1), tr("ms"));
     auto average = [](const SeriesStore *store, int64_t at, int decimals, const QString &unit) {
         const double v = store->recentMean(at, kAverageWindow);
         return std::isnan(v) ? QString() : tr("avg 10 s: %1 %2").arg(number(v, decimals), unit);
     };
     m_framesCard->setAverage(average(m_fpsView, now, 0, tr("fps")));
     m_framesCard->setSecondAverage(average(m_frameTimeView, now, 1, tr("ms")));
+    // GPU times come a few frames late: the newest interval that has one.
+    const Bucket *gpu = live && !c->gpuTime.tier(0).empty() ? &c->gpuTime.tier(0).back() : nullptr;
+    m_framesPageCard->setValue(number(frameTime, 1), tr("ms"));
+    m_framesPageCard->setSecondValue(number(gpu && gpu->n ? smooth("gputime", gpu->last, now) : NAN, 2),
+                                     tr("ms"));
+    m_framesPageCard->setAverage(average(m_frameTimeView, now, 1, tr("ms")));
+    m_framesPageCard->setSecondAverage(average(m_gpuView, now, 2, tr("ms")));
 
     if (m_framesDetail && m_pages->currentIndex() == int(m_details.size()))
         updateKpis(c, now);
