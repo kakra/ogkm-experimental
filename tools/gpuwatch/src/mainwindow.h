@@ -130,6 +130,16 @@ private:
     void sampleSystemFans(int64_t now);
     void showSystemFan(size_t fan);
     void sampleCpu(int64_t now);
+    // The CPU page: temperature and clock, power, fans and throttling.
+    void buildCpuPage();
+    SensorCard *m_cpuPageCard = nullptr, *m_cpuPowerCard = nullptr, *m_cpuCoreCard = nullptr;
+    DetailView *m_cpuDetail = nullptr;
+    Activity m_cpuThermActivity;    // the package or a core throttled
+    int m_cpuThermLed = -1;
+    Activity m_cpuPowerActivity;    // the package at its power limit
+    int m_cpuPowerLed = -1;
+    Activity m_fanStopActivity{5'000'000'000LL};  // a fan that turned stands while the CPU is warm
+    int m_fanStopLed = -1;
     // The average text of a card: mean of its first store (gauges) or the
     // summed rates of all its stores (counters).
     void setAverageSource(SensorCard *card, std::vector<const SeriesStore *> stores, QString unit,
