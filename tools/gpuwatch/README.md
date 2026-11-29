@@ -6,7 +6,8 @@ the diagnostic counters it adds (`vram_pressure`, `fix_hits`), and, where
 available, NVML data such as clock event reasons, PCIe traffic and fans. It
 is meant for watching what the driver does while a game or a desktop runs,
 and for screenshots in bug reports. With its Vulkan layer it also shows the
-frame rate and frame times of games next to the sensors.
+frame rate and frame times of games next to the sensors. What changed is
+listed in the [changelog](CHANGELOG.md).
 
 ![gpuwatch overview, dark colour scheme](docs/gpuwatch-overview-dark.png)
 
