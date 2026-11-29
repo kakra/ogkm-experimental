@@ -192,6 +192,7 @@ private:
     SensorCard *m_gpuShareCard = nullptr;
     SensorCard *m_waitCard = nullptr;
     std::vector<std::vector<QLabel *>> m_threadRows;   // name, CPU, delay, note
+    std::vector<QWidget *> m_rowTints;                  // behind the rows
     ThreadRanking m_ranking;                           // the table's calm order
     std::map<int, Glow> m_threadGlow;                  // red rows, by tid
     QGridLayout *m_threadGrid = nullptr;             // the table, for hiding a column

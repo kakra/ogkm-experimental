@@ -255,7 +255,8 @@ bar of the verdicts over time under it (one colour each, older merged
 stretches stacked by their shares, the shares in its tooltip), a second card
 the waits (present wait and run delay), and a table lists the busiest
 threads, smoothed over 3 s and sorted lazily so rows only move when a thread
-stays ahead for 2 s. Threads of the application at 90 % of a core or waiting
+stays ahead for 2 s; the thread that presents the frames has a light blue
+tint. Threads of the application at 90 % of a core or waiting
 20 % of the time for one show red, with their thread id; as all warnings on
 the Frames and Bottleneck pages, the colour stays at half strength for 5 s
 after the condition ended and then fades back over 2 s. A badge next to the

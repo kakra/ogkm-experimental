@@ -210,6 +210,34 @@ private:
 
 namespace {
 
+// The tint behind a row of the thread table, e.g. of the presenting
+// thread: under the row's labels, over its whole width.
+class RowTint : public QWidget
+{
+public:
+    explicit RowTint(QWidget *parent)
+        : QWidget(parent)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        // Blue, the colour of present waits: far in hue from the red of
+        // busy threads, and light enough that red and normal text keep a
+        // contrast of at least 4.5:1 on it (WCAG AA) in both schemes.
+        const Theme theme = Theme::fromPalette(palette());
+        QColor c = theme.color(Category::Clock);
+        c.setAlphaF(theme.dark ? 0.2f : 0.12f);
+        p.setPen(Qt::NoPen);
+        p.setBrush(c);
+        p.drawRoundedRect(QRectF(rect()), 4, 4);
+    }
+};
+
 int64_t monotonicNs()
 {
     timespec ts;
@@ -2249,12 +2277,13 @@ void MainWindow::buildBottleneckPage()
     for (QLabel *l : table->findChildren<QLabel *>())
         l->hide();
     auto *grid = new QGridLayout;
-    grid->setHorizontalSpacing(24);
     grid->setVerticalSpacing(1);
+    grid->setHorizontalSpacing(12);
     const QStringList heads = {tr("Thread"), tr("TID"), tr("CPU, % of a core"), tr("Run delay, %"),
                                tr("Major faults/s"), tr("I/O wait, %"), QString()};
     for (int c = 0; c < heads.size(); ++c) {
         auto *h = new QLabel(heads[c], table);
+        h->setContentsMargins(6, 0, 6, 0);
         QFont bold = h->font();
         bold.setBold(true);
         h->setFont(bold);
@@ -2262,9 +2291,15 @@ void MainWindow::buildBottleneckPage()
         grid->addWidget(h, 0, c, c == 0 ? Qt::AlignLeft : Qt::AlignRight);
     }
     for (int r = 0; r < int(kTableRows); ++r) {
+        // Before the labels, so it lies under them.
+        auto *tint = new RowTint(table);
+        tint->hide();
+        grid->addWidget(tint, r + 1, 0, 1, int(heads.size()));
+        m_rowTints.push_back(tint);
         std::vector<QLabel *> cells;
         for (int c = 0; c < int(heads.size()); ++c) {
             auto *l = new QLabel(table);
+            l->setContentsMargins(6, 0, 6, 0);
             l->setForegroundRole(QPalette::WindowText);
             grid->addWidget(l, r + 1, c, c == 0 || c == 6 ? Qt::AlignLeft : Qt::AlignRight);
             cells.push_back(l);
@@ -2487,7 +2522,12 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
         m_threadRows[r][3]->setText(have ? number(u->delay, 1) : QString());
         m_threadRows[r][4]->setText(have ? number(u->majorFaults, 0) : QString());
         m_threadRows[r][5]->setText(have ? number(u->ioWait, 1) : QString());
-        m_threadRows[r][6]->setText(have && u->foreign ? tr("overlay, ignored") : QString());
+        // The thread that presents the frames, tinted.
+        const bool presents = have && c && c->presentTid() && u->tid == c->presentTid();
+        m_threadRows[r][6]->setText(have && u->foreign ? tr("overlay, ignored")
+                                    : presents         ? tr("presents the frames")
+                                                       : QString());
+        m_rowTints[r]->setVisible(presents);
         // A thread of the application that holds a core or waits for one
         // shows red, and fades back after.
         double glow = 0;
@@ -2517,8 +2557,8 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     }
     // The I/O wait column only with delay accounting.
     const bool ioWait = m_threadCpu.hasIoWait();
-    for (int r = 0; r <= int(m_threadRows.size()); ++r) {
-        if (QLayoutItem *item = m_threadGrid->itemAtPosition(r, 5); item && item->widget())
-            item->widget()->setVisible(ioWait);
-    }
+    if (QLayoutItem *head = m_threadGrid->itemAtPosition(0, 5); head && head->widget())
+        head->widget()->setVisible(ioWait);
+    for (const auto &row : m_threadRows)
+        row[5]->setVisible(ioWait);
 }
