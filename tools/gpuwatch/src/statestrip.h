@@ -52,10 +52,13 @@ public:
     bool isEmpty() const { return m_visible.empty(); }
     // A vertical line at this age (s), NaN for none.
     void setCrosshair(double age);
-    // Names of the drawn rows, top to bottom.
-    QStringList rowNames() const;
     // Text for the row at y and the state at age (s), for a tooltip.
     QString describe(double age) const;
+    // The strip's own tooltip while the mouse is over it, as rich text:
+    // per state an LED (filled in its colour where it was active at age
+    // (s), else an empty circle), its name and its share or value; empty
+    // where there is no data.
+    QString toolTipAt(double age) const;
     // The states of a Stack row, bottom to top. Their stores must take
     // their samples together, so their buckets line up.
     void setStack(size_t row, std::vector<Part> parts);

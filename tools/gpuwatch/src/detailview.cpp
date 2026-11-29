@@ -174,11 +174,16 @@ bool DetailView::eventFilter(QObject *watched, QEvent *event)
         const double x = std::clamp(move->position().x() / widget->width(), 0.0, 1.0);
         m_pendingAge = mainChart()->timeAxis().ageOf(x);
         m_pendingGlobal = move->globalPosition().toPoint();
+        m_onStrip = m_strip && widget == m_strip;
+        m_crosshairActive = true;
         if (!m_crosshairTimer->isActive())
             m_crosshairTimer->start();
     } else if (event->type() == QEvent::Leave) {
         m_crosshairTimer->stop();
+        m_crosshairActive = m_onStrip = false;
         clearCrosshair();
+    } else if (event->type() == QEvent::ToolTip) {
+        return true;    // the crosshair's tooltip, never a second one
     }
     return QWidget::eventFilter(watched, event);
 }
@@ -191,7 +196,11 @@ void DetailView::applyCrosshair()
         m_refs[size_t(m_ref)].chart->setCrosshair(age);
     if (m_strip)
         m_strip->setCrosshair(age);
-    QToolTip::showText(m_pendingGlobal, describe(age), this);
+    const QString text = m_onStrip ? m_strip->toolTipAt(age) : describe(age);
+    if (text.isEmpty())
+        QToolTip::hideText();
+    else
+        QToolTip::showText(m_pendingGlobal, text, this);
 }
 
 void DetailView::clearCrosshair()
@@ -312,11 +321,12 @@ void DetailView::refreshLive(int64_t now_ns)
     if (m_frozen)
         now_ns = m_frozen;
     if (m_strip) {
-        if (m_strip->updateRows()) {
+        if (m_strip->updateRows())
             m_stripPanel->setVisible(!m_strip->isEmpty());
-            m_stripPanel->setToolTip(m_strip->rowNames().join(QLatin1Char('\n')));
-        }
         m_strip->update();
+        // The strip's tooltip follows the data in place.
+        if (m_crosshairActive && m_onStrip && !m_crosshairTimer->isActive())
+            applyCrosshair();
     }
     if (m_ref < 0)
         return;

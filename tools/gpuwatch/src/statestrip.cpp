@@ -79,12 +79,54 @@ void StateStrip::setCrosshair(double age)
     update();
 }
 
-QStringList StateStrip::rowNames() const
+QString StateStrip::toolTipAt(double age) const
 {
-    QStringList names;
-    for (size_t i : m_visible)
-        names << m_rows[i].name;
-    return names;
+    const int64_t now = m_chart->now();
+    const Theme theme = Theme::fromPalette(palette());
+    QString rows;
+    bool any = false;
+    // One line per state with a small LED: a filled circle in the state's
+    // colour where it was active at that time, else an empty one in the
+    // text colour (a yellow dot would hardly differ from the text).
+    auto add = [&](Category color, bool on, const QString &name, const QString &value) {
+        const QString led = on ? QStringLiteral("<td style=\"color:%1\">&#9679;</td>").arg(theme.color(color).name())
+                               : QStringLiteral("<td>&#9675;</td>");
+        rows += QStringLiteral("<tr>%1<td>&nbsp;%2</td><td align=\"right\">&nbsp;%3</td></tr>")
+                    .arg(led, name.toHtmlEscaped(), value.toHtmlEscaped());
+    };
+    auto percent = [](double share) {
+        return share > 0 ? QStringLiteral("%1 %").arg(share * 100, 0, 'f', 0) : QString();
+    };
+    for (size_t i : m_visible) {
+        const Row &row = m_rows[i];
+        const Bucket *b = row.store->bucketAt(now, int64_t(age * 1e9));
+        const bool have = b && !b->empty();
+        any = any || have;
+        switch (row.kind) {
+        case Row::Kind::Share:
+            add(row.color, have && b->max > 0, row.name, have ? percent(b->avg()) : QString());
+            break;
+        case Row::Kind::PState:
+            add(row.color, have, row.name, have ? QStringLiteral("P%1").arg(b->last, 0, 'f', 0) : QString());
+            break;
+        case Row::Kind::Link: {
+            const int v = have ? int(b->last) : 0;
+            add(row.color, have, row.name,
+                have ? QStringLiteral("Gen%1 x%2").arg(v / 100).arg(v % 100) : QString());
+            break;
+        }
+        case Row::Kind::Stack:
+            // All states in their fixed order, so the LEDs keep their places.
+            for (const Part &part : m_stacks[i]) {
+                const Bucket *pb = part.store->bucketAt(now, int64_t(age * 1e9));
+                const double share = pb && !pb->empty() ? pb->avg() : 0;
+                add(part.color, share > 0, part.name, percent(share));
+            }
+            break;
+        }
+    }
+    return !any ? QString()
+                : QStringLiteral("<table cellspacing=\"0\" cellpadding=\"1\">%1</table>").arg(rows);
 }
 
 QString StateStrip::describe(double age) const

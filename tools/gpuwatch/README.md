@@ -27,8 +27,11 @@ frame rate and frame times of games next to the sensors.
   Temperature), the performance state (Clocks, Utilization) and the PCIe
   link generation (PCIe).
 - **Crosshair.** On a detail page, the mouse over a chart or strip draws a
-  vertical line in all of them, with a tooltip listing the age and the
-  values of all series at that time.
+  vertical line in all of them. Over a chart a tooltip lists the age and
+  the values of all series at that time; over a strip it lists the strip's
+  states, each with a small LED (a filled circle in its colour where it
+  was active at that time, else an empty one) and its share, and follows
+  new samples in place while the mouse rests.
 - **Status bar.** LEDs for the NVML clock event reasons and for activity of
   `vram_pressure` and `fix_hits`; an LED glows on for 5 s after its
   condition ends, and its tooltip gives the share of the last minute it was

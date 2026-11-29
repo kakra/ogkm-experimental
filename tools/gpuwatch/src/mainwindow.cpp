@@ -2209,10 +2209,6 @@ void MainWindow::buildBottleneckPage()
                                  {tr("VSync / cap"), m_verdictViews[0], Category::Clock},
                                  {tr("Unclear"), m_verdictViews[4], Category::Bus}});
 
-    m_verdictStrip->setToolTip(tr("The bottleneck over time: blue VSync / cap, green GPU, orange "
-                                  "CPU (one thread), yellow CPU (all cores), red CPU (other load), purple I/O or memory "
-                                  "stalls, beige "
-                                  "unclear"));
     static_cast<QVBoxLayout *>(m_gpuShareCard->layout())->addWidget(m_verdictStrip);
 
     m_waitCard = new SensorCard(tr("Waiting"),
@@ -2245,7 +2241,7 @@ void MainWindow::buildBottleneckPage()
 
     // The crosshair over both charts and the verdict bar, as on the detail
     // pages, with the values at that time.
-    auto *crosshair = new Crosshair(
+    auto *crosshair = m_bottleneckCrosshair = new Crosshair(
         m_gpuShareCard->chart(),
         [this](double age) {
             const int64_t now = m_gpuShareCard->chart()->now();
@@ -2505,6 +2501,7 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     m_verdictRule->setToolTip(toolTip);
     if (m_verdictStrip->updateRows())
         m_verdictStrip->updateGeometry();
+    m_bottleneckCrosshair->refresh();
     // Shown numbers smoothed over about a second, as on the other cards.
     auto shown = [&](const char *key, double v) { return number(smooth(key, v, now), 1); };
     m_gpuShareCard->setValue(shown("bn-gpu", 100 * w.gpuShare), tr("%"));

@@ -50,10 +50,15 @@ bool Crosshair::eventFilter(QObject *watched, QEvent *event)
         const double x = std::clamp(move->position().x() / widget->width(), 0.0, 1.0);
         m_age = m_axis->timeAxis().ageOf(x);
         m_global = move->globalPosition().toPoint();
+        const auto it = std::find(m_strips.begin(), m_strips.end(), widget);
+        m_onStrip = it == m_strips.end() ? nullptr : *it;
+        m_active = true;
         if (!m_timer->isActive())
             m_timer->start();
     } else if (event->type() == QEvent::Leave) {
         m_timer->stop();
+        m_active = false;
+        m_onStrip = nullptr;
         clear();
     } else if (event->type() == QEvent::ToolTip) {
         return true;    // the crosshair's own tooltip
@@ -67,7 +72,18 @@ void Crosshair::apply()
         c->setCrosshair(m_age);
     for (StateStrip *s : m_strips)
         s->setCrosshair(m_age);
-    QToolTip::showText(m_global, m_describe(m_age), m_parent);
+    const QString text = m_onStrip ? m_onStrip->toolTipAt(m_age) : m_describe(m_age);
+    if (text.isEmpty())
+        QToolTip::hideText();
+    else
+        QToolTip::showText(m_global, text, m_parent);
+}
+
+void Crosshair::refresh()
+{
+    // Over a chart the tooltip stays as it was until the mouse moves.
+    if (m_active && m_onStrip && !m_timer->isActive())
+        apply();
 }
 
 void Crosshair::clear()

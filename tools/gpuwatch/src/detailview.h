@@ -104,5 +104,7 @@ private:
     QTimer *m_crosshairTimer = nullptr;
     double m_pendingAge = 0;
     QPoint m_pendingGlobal;
+    // Over the strip the tooltip is the strip's own, kept up to date.
+    bool m_onStrip = false, m_crosshairActive = false;
     int64_t m_frozen = 0;
 };
