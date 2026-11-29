@@ -1,2 +1,6 @@
 option('vulkan_layer', type : 'feature', value : 'auto',
   description : 'Build the Vulkan layer that records frame times for gpuwatch')
+option('install_udev_rules', type : 'boolean', value : false,
+  description : 'Install a udev rule that lets a group read the CPU package energy counter (RAPL) for the CPU power; see the README for the security trade-off')
+option('rapl_group', type : 'string', value : 'video',
+  description : 'Group that the udev rule lets read the RAPL energy counter')

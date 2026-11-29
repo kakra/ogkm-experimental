@@ -44,5 +44,18 @@ install_data('data/gpuwatch.svg',
 install_data('data/gpuwatch.desktop',
   install_dir : get_option('datadir') / 'applications')
 
+# Optional: the CPU package power needs read access to the RAPL energy
+# counter, root only by default (see the README).
+if get_option('install_udev_rules')
+  udev_dep = dependency('udev', required : false)
+  udev_dir = udev_dep.found() ? udev_dep.get_variable(pkgconfig : 'udevdir') : get_option('prefix') / 'lib' / 'udev'
+  rule_conf = configuration_data()
+  rule_conf.set('GROUP', get_option('rapl_group'))
+  rule_conf.set('CHGRP', find_program('chgrp').full_path())
+  rule_conf.set('CHMOD', find_program('chmod').full_path())
+  configure_file(input : 'data/60-gpuwatch-rapl.rules.in', output : '60-gpuwatch-rapl.rules',
+    configuration : rule_conf, install_dir : udev_dir / 'rules.d')
+endif
+
 subdir('layer')
 subdir('tests')

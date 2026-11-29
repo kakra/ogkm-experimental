@@ -1,0 +1,10 @@
+# Lets the members of the group @GROUP@ read the energy counters of the
+# CPU (RAPL, powercap intel-rapl), so gpuwatch can show the CPU package
+# power. Installed only with -Dinstall_udev_rules=true.
+#
+# The kernel makes energy_uj readable by root only since CVE-2020-8694
+# ("PLATYPUS"): the counter's fine steps let a process infer data that
+# other code works on, up to keys inside SGX enclaves. Only give this
+# group to users you trust with that.
+SUBSYSTEM=="powercap", KERNEL=="intel-rapl:*", ACTION=="add|change", \
+  RUN+="@CHGRP@ @GROUP@ /sys%p/energy_uj", RUN+="@CHMOD@ g+r /sys%p/energy_uj"
