@@ -110,6 +110,9 @@ private:
     void updateDeviceLabel();
     enum class ColorScheme { Auto, Light, Dark };
     void setColorScheme(ColorScheme scheme);
+    // The application palette for the scheme: our own for Light and Dark,
+    // the platform's for Auto.
+    void applySchemePalette();
     void updateThemeButton();
     void updatePauseIcon();
     void updatePinButton();
@@ -266,7 +269,6 @@ private:
     QTimer *m_shotTimer = nullptr;
     QToolButton *m_pause = nullptr;
     ColorScheme m_scheme = ColorScheme::Auto;
-    QPalette m_systemPalette;
     QWidget *m_status = nullptr;
     StatusSources *m_sources = nullptr;
     // Narrow status bar: sources as LEDs alone and the self CPU text short,

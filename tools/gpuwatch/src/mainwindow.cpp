@@ -414,7 +414,6 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     updatePauseIcon();      // also sets the camera icon
 
     // Colour scheme: one button cycling Auto, Light, Dark.
-    m_systemPalette = QApplication::palette();
     m_themeButton = new QToolButton(this);
     connect(m_themeButton, &QToolButton::clicked, this, [this]() {
         setColorScheme(ColorScheme((int(m_scheme) + 1) % 3));
@@ -604,7 +603,11 @@ MainWindow::~MainWindow()
 
 namespace {
 
-// A palette for a forced colour scheme, in the tones of Breeze.
+// A palette for a forced colour scheme, in the tones of Breeze: the
+// backgrounds, texts and links. The accent (highlight and accent) is left
+// unset, so Qt takes it from the platform theme, also when the desktop's
+// accent colour changes; links stay ours, as the platform's are made for
+// its own background.
 QPalette schemePalette(bool dark)
 {
     QPalette p;
@@ -627,6 +630,8 @@ QPalette schemePalette(bool dark)
         set(QPalette::Mid, "#1c1e21");
         set(QPalette::Dark, "#141618");
         set(QPalette::Shadow, "#0a0b0c");
+        set(QPalette::Link, "#1d99f3");
+        set(QPalette::LinkVisited, "#9b59b6");
     } else {
         set(QPalette::Window, "#eff0f1");
         set(QPalette::WindowText, "#232629");
@@ -643,10 +648,9 @@ QPalette schemePalette(bool dark)
         set(QPalette::Mid, "#c4c9cd");
         set(QPalette::Dark, "#888e93");
         set(QPalette::Shadow, "#474a4c");
+        set(QPalette::Link, "#2980b9");
+        set(QPalette::LinkVisited, "#9b59b6");
     }
-    set(QPalette::Highlight, "#3daee9");
-    set(QPalette::HighlightedText, "#fcfcfc");
-    set(QPalette::Link, "#2980b9");
     set(QPalette::BrightText, "#ffffff");
     return p;
 }
@@ -815,17 +819,23 @@ void MainWindow::setColorScheme(ColorScheme scheme)
     QGuiApplication::styleHints()->setColorScheme(requested);
     const char *const names[] = {"auto", "light", "dark"};
     QSettings().setValue(QStringLiteral("colorScheme"), QLatin1String(names[int(scheme)]));
-    if (scheme == ColorScheme::Auto) {
-        QApplication::setPalette(m_systemPalette);
-    } else {
-        // Not every platform theme follows the request (the gtk3 one and
-        // none at all don't); then our own palette does it.
-        const bool dark = scheme == ColorScheme::Dark;
-        const bool isDark = QApplication::palette().color(QPalette::Window).lightness() < 128;
-        if (QGuiApplication::styleHints()->colorScheme() != requested || isDark != dark)
-            QApplication::setPalette(schemePalette(dark));
-    }
+    applySchemePalette();
     updateThemeButton();
+}
+
+void MainWindow::applySchemePalette()
+{
+    if (m_scheme == ColorScheme::Auto) {
+        // An empty palette: every role from the platform theme, which
+        // follows its changes.
+        QApplication::setPalette(QPalette());
+        return;
+    }
+    // Always our own palette: a platform theme that follows the request
+    // at first may load the system's palette again when the desktop's
+    // settings change (Plasma rewrites kdeglobals when the accent colour
+    // follows a changing wallpaper), and roles set here are kept then.
+    QApplication::setPalette(schemePalette(m_scheme == ColorScheme::Dark));
 }
 
 void MainWindow::updateThemeButton()
@@ -863,6 +873,17 @@ void MainWindow::changeEvent(QEvent *event)
     if (event->type() == QEvent::WindowStateChange) {
         updateFullScreenButton();
         updateFrame();
+    }
+    if ((event->type() == QEvent::ThemeChange || event->type() == QEvent::PaletteChange) && m_themeButton
+        && m_scheme != ColorScheme::Auto) {
+        // The desktop's colours changed and the platform theme set its
+        // palette (Plasma's does so itself, with QApplication::setPalette,
+        // when kdeglobals changes): ours again where the window colour is
+        // not ours, once Qt has taken it in. The accent roles ours leaves
+        // unset come from the platform's new palette then.
+        const QColor ours = schemePalette(m_scheme == ColorScheme::Dark).color(QPalette::Window);
+        if (QApplication::palette().color(QPalette::Window) != ours)
+            QTimer::singleShot(0, this, [this]() { applySchemePalette(); });
     }
     if (event->type() == QEvent::PaletteChange && m_themeButton) {
         // Theme icons don't follow a palette we set; recolour them.
