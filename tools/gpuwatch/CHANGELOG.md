@@ -62,10 +62,38 @@ Unreleased.
   both versions.
 - The layer recreates its file if it is removed while the application
   runs, so a gpuwatch started later still finds it.
+- CPU diagnostics, Intel first: the CPU package temperature and power on
+  the Temperature and Power cards, a CPU page with temperatures, clocks,
+  power, fans and a strip of thermal throttling, CPU THERM, CPU PWR and
+  FAN LEDs, and on the Bottleneck page the CPU's throttling (thermal,
+  power limit) after a CPU verdict and the core (P or E) each thread ran
+  on.
+- The system's fans from hwmon on the Fans card, shown once they turned,
+  with optional names in `~/.config/ogkm/gpuwatch-sensors.conf`.
+- An optional udev rule (`-Dinstall_udev_rules=true`) that lets a group
+  read the RAPL energy counter for the CPU power.
+- A Memory card and page: video memory and RAM used, the page cache,
+  dirty and writeback, free, swap, cache refaults, memory pressure, major
+  faults and health tiles for fragmentation (from `/proc/buddyinfo`),
+  compaction stalls and THP fallbacks.
+- Alarm pills in the status bar that show only while something is
+  critical (HOT, FAN, POWER, PCIe, VRAM; XID without a source yet).
+- A Settings entry at the bottom of the sidebar, for now naming the files
+  that keep the settings, which apply live when edited outside gpuwatch.
 - Tests for the stores, parsers, frame data, GPU timing, thread CPU time,
-  pressure and the bottleneck rules.
+  pressure, the bottleneck rules, the CPU sensors and the system's fans.
 
 ### Changed
+
+- The overview's cards go by category, one quantity per chart with the
+  GPU and the CPU side by side (Clocks in GHz, Utilization with the CPU,
+  Memory instead of Video memory), with sources per device, limits in a
+  small line under the values and the 10 s averages in the tooltips; three
+  columns on a wide window.
+- The state LEDs moved from the status bar under their sidebar entries;
+  routine ones give way in a short sidebar, the layout changes calmly,
+  and a chip points to lit LEDs out of sight.
+- The CPU page charts one quantity at a time.
 
 - Charts of frame rate, frame time and similar values start at zero, so
   steady values do not look like jitter.
@@ -80,3 +108,7 @@ Unreleased.
 - Warnings from Qt and Vulkan headers no longer show in builds.
 - On detail pages, the strip panel's tooltip no longer alternates with
   the crosshair tooltip.
+- With the colour scheme set to Light or Dark, gpuwatch no longer follows
+  the desktop's scheme when Plasma reloads its colours (e.g. when the
+  accent follows a daily wallpaper); the accent colour still follows the
+  desktop.

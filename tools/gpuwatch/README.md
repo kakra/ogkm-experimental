@@ -18,7 +18,14 @@ listed in the [changelog](CHANGELOG.md).
   wider buckets (min, max, mean), so short spikes stay visible. The store
   keeps about an hour.
 - **Overview and detail pages.** A sidebar switches between the overview of
-  all cards and one detail page per card. A detail page shows the card's
+  all cards and one detail page per card. The overview's cards go by
+  category, each with one quantity on one axis and the GPU and the CPU as
+  two lines: Power, Clocks (GHz), Temperature, Utilization, Memory (video
+  memory and RAM used, GiB), Driver events, PCIe, Fans and, while an
+  application presents, Frames; in as many columns, up to three, as the
+  cards fit beside each other, so a maximized Full HD window shows them
+  all and the overview never scrolls sideways. The header names the GPU
+  and, centred, the CPU (with P- and E-cores). A detail page shows the card's
   chart in large, a table of min, max and mean over the last 10 s, minute
   and quarter hour, and a reference chart of a related sensor on exactly the
   same time axis (for example GPU clock under Power); chips switch between
@@ -33,15 +40,36 @@ listed in the [changelog](CHANGELOG.md).
   states, each with a small LED (a filled circle in its colour where it
   was active at that time, else an empty one) and its share, and follows
   new samples in place while the mouse rests.
-- **Status bar.** LEDs for the NVML clock event reasons and for activity of
-  `vram_pressure` and `fix_hits`; an LED glows on for 5 s after its
-  condition ends, and its tooltip gives the share of the last minute it was
-  active. Clicking an LED opens the matching detail page. Badges show the
-  performance state and the current PCIe link (maximum in the tooltip). The
-  labels shorten or disappear in narrow windows.
+- **State LEDs.** Under their sidebar entries, small LEDs with written-out
+  names (Power limit, HW slowdown, Thermal, Fan stopped …) for the NVML
+  clock event reasons (Power, Clocks, Temperature), the CPU's thermal and
+  power limits (CPU), a stopped fan (Fans), `vram_pressure` and `fix_hits`
+  (Driver events) and an application presenting with the layer (Frames).
+  An LED glows on for 5 s after its condition ends, and its tooltip gives
+  the share of the last minute it was active. Reasons GeForce cards
+  practically never report show once they were on. Where the sidebar is
+  short, routine LEDs (idle, held clocks, reliability, the layer, the fix
+  counter) give way, a minute after they were last active at the
+  earliest; critical ones never do, and the sidebar scrolls only then.
+  The layout waits while the mouse is over the sidebar and changes at most
+  every 3 s. A chip "+N active" above Settings points to lit LEDs out of
+  sight; a click scrolls there. With the sidebar collapsed, each icon
+  shows up to three small LEDs of its lit states (critical first) and
+  lists all of them in its tooltip.
+- **Status bar.** Alarm pills only while something is critical, glowing
+  on for 5 s: HOT (the GPU at 90 °C or throttled for temperature, the CPU
+  at 95 °C or throttled a fifth of the last minute), FAN, POWER (the
+  GPU's hardware slowdown or power brake), PCIe (the link below its
+  maximum under load), VRAM (refused allocations) and XID (no source
+  yet). On the right the data sources and gpuwatch's own CPU use. Badges
+  in the header show the performance state and the PCIe link.
 - **Values.** Cards with two series show both values with a small key
-  (line swatch and name). Pointing at a value dims the other series. Each
-  series has a 10 s average line (the "Avg" button switches them). Shown
+  (line swatch and name), the sources per device under the title and
+  limits or totals in a small line under a value (power cap, PL1, "of 31 ·
+  cache 16 · swap 9.9"). Pointing at a value dims the other series. Each
+  series has a 10 s average line (the "Avg" button switches them), the
+  figure is in the value's tooltip. Where a chart has two axes, their
+  labels take the colours of their lines. Shown
   numbers are smoothed over about a second; charts and statistics use the
   raw values.
 - **Appearance.** Light, dark or automatic colour scheme; own title bar with
@@ -59,6 +87,15 @@ listed in the [changelog](CHANGELOG.md).
   frame with the frame rate it would allow, and the busiest thread of the
   application (see
   [Frame data](#frame-data-vulkan-layer)).
+- **CPU.** The Temperature and Power cards show the CPU package next to
+  the GPU, the Fans card the system's fans next to the GPU's. A CPU page
+  charts the package temperature with the mean clock, the hottest core,
+  the package power and the fans, with a strip of thermal throttling of
+  the package and the cores; LEDs light while it throttles for
+  temperature (CPU THERM), while it runs at its power limit (CPU PWR), and
+  while a fan that turned before stands with the CPU at 70 °C or more
+  (FAN).
+  Intel only for now (see [Data sources](#data-sources)).
 - **Keep above.** A pin button keeps the window above others: on X11 and
   XWayland through the window manager hint, on Wayland under KWin through a
   short KWin script over D-Bus; elsewhere the button is hidden.
@@ -75,7 +112,7 @@ patch:
 | `freq1_input` (label `gpu`), `freq2_input` (label `mem`) | Clocks |
 | `temp1_input` (label `gpu`), a `temp` with label `mem` if present | Temperature |
 | `gpu_busy_percent`, `mem_busy_percent` | Utilization |
-| `mem_info_vram_used`, `mem_info_vram_total` | Video memory |
+| `mem_info_vram_used`, `mem_info_vram_total` | Memory (VRAM) |
 
 The ogkm series also adds `/proc/driver/nvidia/vram_pressure` and
 `/proc/driver/nvidia/fix_hits`; their counters are summed per file and shown
@@ -90,6 +127,59 @@ NVML is optional: gpuwatch loads `libnvidia-ml.so.1` at run time with
 (field values 197/198, falling back to the sampled throughput query), and
 once a second the fan speeds and the PCIe replay counter.
 
+The CPU, Intel for now, comes from sysfs: the package and core
+temperatures from the `coretemp` hwmon device, thermal throttling from
+`/sys/devices/system/cpu/cpu*/thermal_throttle` (the share of time the
+package and the most throttled core were held back), the clocks from
+cpufreq (`scaling_cur_freq`), the package power from the RAPL energy
+counter (root only by default, see
+[CPU power and the udev rule](#cpu-power-and-the-udev-rule)), and P- and
+E-cores of hybrid CPUs from `/sys/devices/cpu_core/cpus` and
+`cpu_atom/cpus`.
+
+The system's memory comes from procfs: used is MemTotal less
+MemAvailable (without the caches the kernel can drop), the page cache is
+Cached + Buffers less Shmem; the Memory card's cache note turns yellow
+while evicted cache pages come back at 1000 a second or more
+(`workingset_refault_file` of `/proc/vmstat`: the cache is too small),
+its swap note while swap grew over the last 10 s. The Memory page charts
+used, page cache, dirty and writeback, free, swap, refaults, memory
+pressure and major faults, one quantity per chart, with health tiles:
+fragmentation (the share of free memory not available as blocks of 2 MiB
+in the Normal zone of `/proc/buddyinfo`; high means huge pages and large
+allocations wait for compaction, yellow above 90 %; the block sizes as
+bars in the tooltip),
+compaction stalls and THP fallbacks per second (yellow above 0), refaults
+and memory pressure.
+
+The system's fans come from all hwmon devices besides the GPU's, such as
+the board's Super I/O chip (`nct6798`, `it87`). Their channels have no
+fixed meaning, so a fan is named by its label or as "nct6798 fan2", never
+as the CPU fan; it shows once it turned during the session and stays,
+also when it stops; unconnected channels read 0 and never show. They are
+read once a second. `~/.config/ogkm/gpuwatch-sensors.conf` can name fans
+and show them from the start, or hide them:
+
+```
+fan.nct6798.fan2 = CPU
+fan.nct6798.fan3 = Front
+fan.nct6798.fan7 = -
+```
+
+The Fans page's temperature reference has a chip per group: Chips (GPU,
+CPU package, the CPU's PECI reading), Board (the Super I/O's inputs
+whose first reading lies between 10 and 120 °C; unconnected ones read
+such as -1 or 6 °C) and Drives (NVMe, drivetemp). The same file names,
+hides or regroups sensors:
+
+```
+temp.nct6798.temp2 = CPUTIN
+temp.nct6798.temp6 = -
+temp.nct6798.temp7.group = chips
+```
+
+Detail pages remember their chosen reference in `gpuwatch.conf`.
+
 Without a source, the parts that need it are left out and the rest works:
 
 - **No ogkm hwmon device:** no sensor cards; the header says so.
@@ -102,7 +192,7 @@ Without a source, the parts that need it are left out and the rest works:
 
 NVML reports why the GPU does not run at the clocks it could, as a bit
 mask (`nvmlDeviceGetCurrentClocksEventReasons`). gpuwatch shows each bit as
-an LED in the status bar, as strips on the Power, Clocks and Temperature
+an LED under the sidebar entries, as strips on the Power, Clocks and Temperature
 pages, and explains it in the LED's tooltip. Several bits can be set at
 once; an LED glows on for 5 s after its bit clears.
 
@@ -124,7 +214,7 @@ Two further LEDs belong to the ogkm series rather than NVML:
 
 | LED | Source | Meaning |
 |---|---|---|
-| VRAM | `/proc/driver/nvidia/vram_pressure` | Lights while a counter increases: refused video memory allocations, retries with smaller pages, fallbacks to system memory, failed maps. Frequent activity means video memory is full; the Driver events and Video memory pages show which counters and how much. |
+| VRAM | `/proc/driver/nvidia/vram_pressure` | Lights while a counter increases: refused video memory allocations, retries with smaller pages, fallbacks to system memory, failed maps. Frequent activity means video memory is full; the Driver events and Memory pages show which counters and how much. |
 | FIX | `/proc/driver/nvidia/fix_hits` | Lights while a counter increases: one of the series' fixes took its path, i.e. a case happened that the unpatched driver would have handled wrongly. See the Driver events page for which. |
 
 ## Frame data (Vulkan layer)
@@ -262,7 +352,12 @@ stretches stacked by their shares, the shares in its tooltip), a second card
 the waits (present wait and run delay), and a table lists the busiest
 threads, smoothed over 3 s and sorted lazily so rows only move when a thread
 stays ahead for 2 s; the thread that presents the frames has a light blue
-tint. Threads of the application at 90 % of a core or waiting
+tint. The Core column names the CPU a thread last ran on, as P- or E-core
+on hybrid CPUs; a thread whose core was throttled for temperature is
+noted. A CPU verdict while the CPU throttles gets "· CPU throttled
+(thermal)", "(power limit)" or both: the package at its long or short term
+power limit (RAPL PL1/PL2, within 3 %) counts as the second reason; the
+verdict's tooltip gives the shares and the limits. Threads of the application at 90 % of a core or waiting
 20 % of the time for one show red, with their thread id; as all warnings on
 the Frames and Bottleneck pages, the colour stays at half strength for 5 s
 after the condition ended and then fades back over 2 s. A badge next to the
@@ -361,6 +456,10 @@ Settings are kept in `~/.config/ogkm/gpuwatch.conf`:
 | `average` | `true` or `false` (10 s average lines) |
 | `decorations` | `client` (default) or `server` |
 | `keepAbove` | `true` or `false` |
+
+Edited outside gpuwatch, `gpuwatch.conf` and `gpuwatch-sensors.conf` apply
+live, about 300 ms after saving; a fan newly hidden keeps its line until
+the next start.
 
 ## Performance
 
