@@ -215,7 +215,7 @@ private:
     StateStrip *m_verdictStrip = nullptr;
     SensorCard *m_gpuShareCard = nullptr;
     SensorCard *m_waitCard = nullptr;
-    std::vector<std::vector<QLabel *>> m_threadRows;   // name, CPU, delay, note
+    std::vector<std::vector<QLabel *>> m_threadRows;   // name, TID, core, CPU, delay, faults, I/O wait, note
     std::vector<QWidget *> m_rowTints;                  // behind the rows
     class Crosshair *m_bottleneckCrosshair = nullptr;
     ThreadRanking m_ranking;                           // the table's calm order

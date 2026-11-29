@@ -109,6 +109,26 @@ private slots:
         QCOMPARE(int(classify(in).verdict), int(Verdict::Unclear));
     }
 
+    void namesThermalThrottlingAfterACpuVerdict()
+    {
+        Input in = base();
+        in.busiest = 60;
+        in.busiestDelay = 25;
+        in.cpuThrottled = true;
+        QVERIFY(classify(in).throttled);
+        QCOMPARE(label(classify(in)), std::string("CPU · other load · CPU throttled (thermal)"));
+        in.cpuPowerLimited = true;
+        QCOMPARE(label(classify(in)), std::string("CPU · other load · CPU throttled (thermal, power limit)"));
+        in.cpuThrottled = false;
+        QCOMPARE(label(classify(in)), std::string("CPU · other load · CPU throttled (power limit)"));
+        in.cpuThrottled = true;
+        in.cpuPowerLimited = false;
+        // Not after a verdict that is not the CPU's.
+        in.busiestDelay = 19;
+        QVERIFY(!classify(in).throttled);
+        QCOMPARE(label(classify(in)), std::string("Unclear"));
+    }
+
     void ioAndMemoryStalls()
     {
         Input in = base();

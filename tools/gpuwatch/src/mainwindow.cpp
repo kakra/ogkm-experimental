@@ -2559,7 +2559,7 @@ void MainWindow::buildBottleneckPage()
     auto *grid = new QGridLayout;
     grid->setVerticalSpacing(1);
     grid->setHorizontalSpacing(12);
-    const QStringList heads = {tr("Thread"), tr("TID"), tr("CPU, % of a core"), tr("Run delay, %"),
+    const QStringList heads = {tr("Thread"), tr("TID"), tr("Core"), tr("CPU, % of a core"), tr("Run delay, %"),
                                tr("Major faults/s"), tr("I/O wait, %"), QString()};
     for (int c = 0; c < heads.size(); ++c) {
         auto *h = new QLabel(heads[c], table);
@@ -2581,12 +2581,12 @@ void MainWindow::buildBottleneckPage()
             auto *l = new QLabel(table);
             l->setContentsMargins(6, 0, 6, 0);
             l->setForegroundRole(QPalette::WindowText);
-            grid->addWidget(l, r + 1, c, c == 0 || c == 6 ? Qt::AlignLeft : Qt::AlignRight);
+            grid->addWidget(l, r + 1, c, c == 0 || c == 7 ? Qt::AlignLeft : Qt::AlignRight);
             cells.push_back(l);
         }
         m_threadRows.push_back(cells);
     }
-    grid->setColumnStretch(7, 1);
+    grid->setColumnStretch(8, 1);
     // Block I/O waits per thread need kernel.task_delayacct.
     m_threadGrid = grid;
     static_cast<QVBoxLayout *>(table->layout())->setContentsMargins(20, 10, 20, 10);
@@ -2645,6 +2645,8 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
         in.processCores = m_cpu.ok ? m_cpu.process : NAN;
         in.systemBusyCores = systemCores;
         in.busyThreads = m_cpu.ok ? m_cpu.busyThreads : 0;
+        in.cpuThrottled = m_cpuSample.packageThrottled || m_cpuSample.coreThrottled;
+        in.cpuPowerLimited = m_cpuSample.powerLimited;
         if (m_cpu.ok) {
             in.busiest = m_cpu.busiest;
             in.busiestName = m_cpu.busiestName;
@@ -2743,6 +2745,16 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
                    .arg(m_systemCpu.cores())
             << tr("Major page faults: %1/s; longest frame %2 × the median")
                    .arg(number(faults, 0), number(w.spike, 1));
+        if (m_cpuSensors.hasThrottle())
+            tip << tr("CPU throttled for temperature: package %1 %, most throttled core %2 % of the time")
+                       .arg(number(100 * m_cpuSample.packageThrottle, 0), number(100 * m_cpuSample.coreThrottle, 0));
+        if (m_cpuSensors.hasPower())
+            tip << (m_cpuSample.powerLimited
+                        ? tr("CPU package at its power limit: %1 W of %2 W")
+                              .arg(number(m_cpuSample.power, 0), number(m_cpuSample.powerLimit, 0))
+                        : tr("CPU package power: %1 W (limits %2 W long term, %3 W short term)")
+                              .arg(number(m_cpuSample.power, 0), number(m_cpuSensors.longTermLimit(), 0),
+                                   number(m_cpuSensors.shortTermLimit(), 0)));
         if (!m_shownVerdict.certain)
             tip << (m_shownVerdict.verdict == Verdict::Io
                         ? tr("The application's cgroup is out of sight: from the system's pressure, "
@@ -2799,22 +2811,41 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
         const auto *u = have ? &rows[r] : nullptr;
         m_threadRows[r][0]->setText(have ? QString::fromStdString(u->name) : QString());
         m_threadRows[r][1]->setText(have ? QString::number(u->tid) : QString());
-        m_threadRows[r][2]->setText(have ? number(u->cpu, 1) : QString());
-        m_threadRows[r][3]->setText(have ? number(u->delay, 1) : QString());
-        m_threadRows[r][4]->setText(have ? number(u->majorFaults, 0) : QString());
-        m_threadRows[r][5]->setText(have ? number(u->ioWait, 1) : QString());
+        // The CPU it last ran on, P- or E-core on a hybrid CPU, and whether
+        // that core was throttled for temperature in the last sample.
+        QString core;
+        bool coreThrottled = false;
+        if (have && u->processor >= 0) {
+            const auto type = m_cpuSensors.coreType(u->processor);
+            core = (type == CpuSensors::CoreType::Performance ? tr("P %1")
+                    : type == CpuSensors::CoreType::Efficient ? tr("E %1")
+                                                              : QStringLiteral("%1"))
+                       .arg(u->processor);
+            coreThrottled = size_t(u->processor) < m_cpuSample.cpuThrottled.size()
+                            && m_cpuSample.cpuThrottled[size_t(u->processor)];
+        }
+        m_threadRows[r][2]->setText(core);
+        m_threadRows[r][3]->setText(have ? number(u->cpu, 1) : QString());
+        m_threadRows[r][4]->setText(have ? number(u->delay, 1) : QString());
+        m_threadRows[r][5]->setText(have ? number(u->majorFaults, 0) : QString());
+        m_threadRows[r][6]->setText(have ? number(u->ioWait, 1) : QString());
         // The thread that presents the frames, tinted.
         const bool presents = have && c && c->presentTid() && u->tid == c->presentTid();
-        m_threadRows[r][6]->setText(have && u->foreign ? tr("overlay, ignored")
-                                    : presents         ? tr("presents the frames")
-                                                       : QString());
+        QStringList notes;
+        if (have && u->foreign)
+            notes << tr("overlay, ignored");
+        else if (presents)
+            notes << tr("presents the frames");
+        if (coreThrottled)
+            notes << tr("core throttled");
+        m_threadRows[r][7]->setText(notes.join(QStringLiteral(" · ")));
         m_rowTints[r]->setVisible(presents);
         // A thread of the application that holds a core or waits for one
         // shows red, and fades back after.
         double glow = 0;
         if (have) {
             const bool hot = !u->foreign && (u->cpu >= bottleneck::kThreadBusy
-                                             || u->delay >= bottleneck::kContentionDelay);
+                                             || u->delay >= bottleneck::kContentionDelay || coreThrottled);
             glow = m_threadGlow[u->tid].update(now, hot);
         }
         const Theme theme = Theme::fromPalette(palette());
@@ -2838,8 +2869,8 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     }
     // The I/O wait column only with delay accounting.
     const bool ioWait = m_threadCpu.hasIoWait();
-    if (QLayoutItem *head = m_threadGrid->itemAtPosition(0, 5); head && head->widget())
+    if (QLayoutItem *head = m_threadGrid->itemAtPosition(0, 6); head && head->widget())
         head->widget()->setVisible(ioWait);
     for (const auto &row : m_threadRows)
-        row[5]->setVisible(ioWait);
+        row[6]->setVisible(ioWait);
 }

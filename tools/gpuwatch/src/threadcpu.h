@@ -18,6 +18,7 @@ struct TaskStat
     uint64_t startTime = 0;         // clock ticks since boot
     uint64_t majorFaults = 0;       // field 12: faults that read from disk
     uint64_t blkioTicks = 0;        // field 42: waits for block I/O, with task_delayacct
+    int processor = -1;             // field 39: the CPU it last ran on
 };
 
 // Parses a stat line. The comm is everything between the first "(" and
@@ -52,6 +53,7 @@ public:
         double majorFaults = 0;     // per second
         double ioWait = NAN;        // % of the time in block I/O, with task_delayacct
         bool foreign = false;       // see isForeignThread()
+        int processor = -1;         // the CPU it last ran on
     };
     struct Result
     {
@@ -76,6 +78,7 @@ private:
         uint64_t delay_ns = 0;
         bool haveDelay = false;
         uint64_t majorFaults = 0, blkioTicks = 0;
+        int processor = -1;
         std::string comm;
         uint64_t generation = 0;
     };
@@ -113,6 +116,7 @@ public:
         double majorFaults = NAN;   // smoothed, per second
         double ioWait = NAN;    // smoothed, %
         bool foreign = false;
+        int processor = -1;     // the CPU it last ran on
         int64_t aheadSince = 0; // since when it is ahead of the row above
         int64_t seen = 0;
     };

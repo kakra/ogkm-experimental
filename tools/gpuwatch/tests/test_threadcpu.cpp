@@ -49,12 +49,13 @@ private slots:
         // Fields 3..42: 12 is majflt, 42 delayacct_blkio_ticks.
         std::string line = "99 (render (main)) S";
         for (int f = 4; f <= 52; ++f)
-            line += " " + std::to_string(f == 12 ? 777 : f == 42 ? 55 : f == 22 ? 1234 : 1);
+            line += " " + std::to_string(f == 12 ? 777 : f == 42 ? 55 : f == 22 ? 1234 : f == 39 ? 17 : 1);
         TaskStat s;
         QVERIFY(parseTaskStat(line, s));
         QCOMPARE(s.comm, std::string("render (main)"));
         QCOMPARE(s.majorFaults, uint64_t(777));
         QCOMPARE(s.blkioTicks, uint64_t(55));
+        QCOMPARE(s.processor, 17);
         QCOMPARE(s.startTime, uint64_t(1234));
     }
 

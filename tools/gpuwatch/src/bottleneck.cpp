@@ -5,7 +5,9 @@
 
 namespace bottleneck {
 
-Result classify(const Input &in)
+namespace {
+
+Result rules(const Input &in)
 {
     Result r;
     if (!(in.frameMs > 0))
@@ -112,6 +114,17 @@ Result classify(const Input &in)
     return r;
 }
 
+} // namespace
+
+Result classify(const Input &in)
+{
+    Result r = rules(in);
+    const bool cpu = r.verdict == Verdict::Cpu || r.verdict == Verdict::CpuAll || r.verdict == Verdict::Contention;
+    r.throttled = cpu && in.cpuThrottled;
+    r.powerLimited = cpu && in.cpuPowerLimited;
+    return r;
+}
+
 std::string label(const Result &r)
 {
     std::string s;
@@ -144,6 +157,9 @@ std::string label(const Result &r)
     }
     if (!r.certain)
         s += "?";
+    if (r.throttled || r.powerLimited)
+        s += std::string(" · CPU throttled (") + (r.throttled ? "thermal" : "")
+             + (r.throttled && r.powerLimited ? ", " : "") + (r.powerLimited ? "power limit" : "") + ")";
     return s;
 }
 

@@ -74,6 +74,10 @@ struct Input
     double processCores = NAN;  // cores the application used
     double systemBusyCores = NAN;   // cores the whole system used
     int busyThreads = 0;        // threads of the application ≥ kBusyThread
+    // The CPU package or a core was throttled for temperature, or the
+    // package ran at its power limit.
+    bool cpuThrottled = false;
+    bool cpuPowerLimited = false;
 };
 
 struct Result
@@ -83,6 +87,10 @@ struct Result
     std::string thread;         // for Cpu and Contention
     bool systemWide = false;    // Io: from the system's pressure, not the cgroup's
     int backgroundThreads = 0;  // Cap: busy threads beside the capped frames
+    // A CPU verdict while the CPU was throttled for temperature: its
+    // clocks were held down, so it did less than it could.
+    bool throttled = false;
+    bool powerLimited = false;      // the same for the CPU's power limit
     const char *rule = "";      // which rule decided, for the tooltip
 };
 
@@ -90,7 +98,8 @@ Result classify(const Input &in);
 
 // Short text: "GPU", "CPU · dxvk-cs", "CPU · other load", "VSync / cap",
 // "I/O / memory stalls", "Unclear", with "?" where something could not be
-// checked.
+// checked and "· CPU throttled (thermal)", "(power limit)" or both after
+// a CPU verdict while the CPU was held back.
 std::string label(const Result &r);
 
 } // namespace bottleneck

@@ -64,6 +64,7 @@ bool parseTaskStat(const std::string &text, TaskStat &out)
     out.startTime = fields[22];
     out.majorFaults = fields[12];
     out.blkioTicks = fields[42];    // 0 where the kernel has fewer fields
+    out.processor = field > 39 ? int(fields[39]) : -1;
     return true;
 }
 
@@ -126,6 +127,7 @@ bool ThreadCpu::readThread(int tid, Thread &t, bool withComm) const
         t.comm = stat.comm;
     t.majorFaults = stat.majorFaults;
     t.blkioTicks = stat.blkioTicks;
+    t.processor = stat.processor;
     if (!t.haveDelay) {
         static const long hz = sysconf(_SC_CLK_TCK);
         t.cpu_ns = (stat.utime + stat.stime) * uint64_t(1'000'000'000 / (hz > 0 ? hz : 100));
@@ -182,6 +184,7 @@ ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
                                    / double(hz > 0 ? hz : 100) / elapsed;
                     }
                     u.foreign = isForeignThread(t.comm);
+                    u.processor = t.processor;
                     uses.push_back(std::move(u));
                 }
             }
@@ -246,6 +249,7 @@ void ThreadRanking::update(int64_t now_ns, const std::vector<ThreadCpu::Use> &us
         smooth(it->delay, u.delay);
         smooth(it->majorFaults, u.majorFaults);
         smooth(it->ioWait, u.ioWait);
+        it->processor = u.processor;
         it->seen = now_ns;
     }
     m_rows.erase(std::remove_if(m_rows.begin(), m_rows.end(),
