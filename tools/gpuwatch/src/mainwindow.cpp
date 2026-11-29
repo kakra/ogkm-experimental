@@ -7,6 +7,7 @@
 #include <QFileInfo>
 #include <QDir>
 #include <QClipboard>
+#include <QFile>
 #include <QStandardPaths>
 #include <QFileDialog>
 #include <QDesktopServices>
@@ -558,6 +559,17 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     statusBar()->setSizeGripEnabled(false);
     statusBar()->addWidget(status, 1);
 
+    {
+        // Names and visibility of the system's fans, if configured.
+        const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                               + QStringLiteral("/ogkm/gpuwatch-sensors.conf");
+        QFile file(config);
+        const QByteArray text = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        m_systemFans = std::make_unique<SystemFans>("/sys/class/hwmon", text.toStdString());
+        for (size_t i = 0; i < m_systemFans->fans().size(); ++i)
+            m_systemFanStores.push_back(newStore());
+        m_systemFanShown.assign(m_systemFans->fans().size(), false);
+    }
     buildCards();
     buildLeds();
     updateMinimumWidth();
@@ -961,6 +973,7 @@ void MainWindow::buildDetails()
     if (m_detailsBuilt)
         return;
     m_detailsBuilt = true;
+    addFansCard();
     buildFrames();
     const QString order[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"),
                              tr("Video memory"), tr("PCIe"), tr("Fans"), tr("Driver events")};
@@ -1360,24 +1373,93 @@ void MainWindow::addNvmlCards(int fans)
     m_pcieCard->setSeriesKeys(tr("RX"), tr("Received by the GPU"), tr("TX"),
                               Category::Clock, tr("Sent by the GPU"));
 
-    // Only with fan readings; some boards report none.
-    if (fans > 0) {
-        // The card's colour is that of the first fan, whose value it shows.
-        const Category colors[] = {Category::Temperature, Category::FanAlt};
-        m_fanCard = addCard(tr("Fans"), nvml, colors[0]);
-        for (int i = 0; i < fans; ++i) {
-            m_fanStores.push_back(newStore());
-            m_fanCard->chart()->addSeries({m_fanStores.back(), colors[i % 2],
-                                           ChartSeries::Kind::Gauge, false});
-        }
+    m_nvmlFans = fans;
+}
+
+void MainWindow::addFansCard()
+{
+    const bool system = std::any_of(m_systemFans->fans().begin(), m_systemFans->fans().end(),
+                                    [](const SystemFans::Fan &f) { return !f.hidden; });
+    if (m_nvmlFans == 0 && !system)
+        return;
+    const QString source = m_nvmlFans && system ? tr("NVML · hwmon")
+                           : m_nvmlFans         ? QStringLiteral("NVML")
+                                                : QStringLiteral("hwmon");
+    // The card's colour is that of the first fan, whose value it shows.
+    const Category colors[] = {Category::Temperature, Category::FanAlt};
+    m_fanCard = addCard(tr("Fans"), source, colors[0]);
+    m_fanCard->chart()->setShowAverage(m_showAverage);
+    for (int i = 0; i < m_nvmlFans; ++i) {
+        m_fanStores.push_back(newStore());
+        m_fanCard->chart()->addSeries({m_fanStores.back(), colors[i % 2], ChartSeries::Kind::Gauge, false});
+    }
+    if (m_nvmlFans > 0) {
         m_fanCard->chart()->setRange(0, 100, tr("%"));
         setAverageSource(m_fanCard, {m_fanStores.front()}, tr("%"), 0, false);
-        if (fans > 1) {
+        if (m_nvmlFans > 1) {
             m_averages.back().second = m_fanStores[1];
-            m_fanCard->setSeriesKeys(tr("Fan 1"), QString(), tr("Fan 2"),
-                                     colors[1], QString());
+            m_fanCard->setSeriesKeys(tr("GPU fan 1"), QString(), tr("GPU fan 2"), colors[1], QString());
         }
+        // The system's fans in rpm on the right.
+        m_fanCard->chart()->setRightRange(0, 0, tr("rpm"), true);
+    } else {
+        m_fanCard->chart()->setRange(0, 0, tr("rpm"), true);
+        setAverageSource(m_fanCard, {m_systemFanStores.front()}, tr("rpm"), 0, false);
     }
+    for (size_t i = 0; i < m_systemFans->fans().size(); ++i) {
+        if (m_systemFans->fans()[i].visible())
+            showSystemFan(i);
+    }
+}
+
+void MainWindow::showSystemFan(size_t fan)
+{
+    if (!m_fanCard || m_systemFanShown[fan])
+        return;
+    m_systemFanShown[fan] = true;
+    static const Category colors[] = {Category::Bus, Category::FixHits, Category::UtilizationAlt,
+                                      Category::Memory, Category::Clock};
+    const size_t n = size_t(std::count(m_systemFanShown.begin(), m_systemFanShown.end(), true)) - 1;
+    // Without GPU fans the first takes the card's colour.
+    const Category color = !m_nvmlFans && n == 0 ? Category::Temperature : colors[n % 5];
+    m_fanCard->chart()->addSeries({m_systemFanStores[fan], color, ChartSeries::Kind::Gauge, m_nvmlFans > 0});
+}
+
+void MainWindow::sampleSystemFans(int64_t now)
+{
+    // Once a second: the Super I/O drivers refresh about that often.
+    if (m_systemFanStores.empty() || m_fanTick++ % 4 != 0)
+        return;
+    m_systemFans->read(m_systemFanRpm);
+    const int64_t interval = 4 * kSampleMs * int64_t(1000000);
+    QStringList lines;
+    for (size_t i = 0; i < m_systemFanStores.size(); ++i) {
+        m_systemFanStores[i]->add(now, m_systemFanRpm[i], interval);
+        const SystemFans::Fan &f = m_systemFans->fans()[i];
+        if (!f.visible())
+            continue;
+        showSystemFan(i);
+        lines << tr("%1: %2 rpm").arg(QString::fromStdString(f.name), number(m_systemFanRpm[i]));
+    }
+    if (m_fanCard) {
+        m_fanCard->setToolTip(lines.join(QLatin1Char('\n')));
+        if (m_nvmlFans == 0 && !m_systemFanRpm.empty())
+            m_fanCard->setValue(number(smooth("sysfan1", m_systemFanRpm.front(), now)), tr("rpm"));
+    }
+}
+
+void MainWindow::sampleCpu(int64_t now)
+{
+    m_cpuSample = m_cpuSensors.sample(now);
+    const int64_t interval = kSampleMs * int64_t(1000000);
+    const CpuSensors::Sample &s = m_cpuSample;
+    m_cpuTempStore->add(now, s.packageTemp, interval);
+    m_cpuCoreTempStore->add(now, s.maxCoreTemp, interval);
+    m_cpuClockStore->add(now, s.clockMean, interval);
+    m_cpuClockMaxStore->add(now, s.clockMax, interval);
+    m_cpuPowerStore->add(now, s.power, interval);
+    m_cpuPackageThrottleStore->add(now, s.packageThrottle, interval);
+    m_cpuCoreThrottleStore->add(now, s.coreThrottle, interval);
 }
 
 void MainWindow::nvmlSampled(const NvmlSample &s)
@@ -1490,6 +1572,9 @@ int MainWindow::findSensor(const char *type, const char *attr, const char *label
 void MainWindow::buildCards()
 {
     const QString hwmon = QStringLiteral("hwmon");
+    for (SeriesStore **store : {&m_cpuTempStore, &m_cpuCoreTempStore, &m_cpuClockStore, &m_cpuClockMaxStore,
+                                &m_cpuPowerStore, &m_cpuPackageThrottleStore, &m_cpuCoreThrottleStore})
+        *store = newStore();
 
     auto bind = [&](SensorCard *card, int sensor, Category c, bool right = false) {
         auto *store = newStore();
@@ -1503,13 +1588,26 @@ void MainWindow::buildCards()
         setAverageSource(card, {bind(card, in, Category::Power)}, tr("W"), 0, false);
         int cap = findSensor("power", "cap");
         card->chart()->setRange(0, 400, tr("W"));
+        // The CPU package beside it, from RAPL; where the counter is root
+        // only, the key's tooltip says why the value is missing.
+        const bool cpu = m_cpuSensors.hasPowerZone();
+        if (cpu) {
+            card->chart()->addSeries({m_cpuPowerStore, Category::Clock, ChartSeries::Kind::Gauge, false});
+            m_averages.back().second = m_cpuPowerStore;
+            QString tip = tr("CPU package power (RAPL)");
+            if (!m_cpuSensors.hasPower())
+                tip += QLatin1Char('\n') + tr("Missing: %1").arg(QString::fromStdString(m_cpuSensors.powerProblem()));
+            card->setSeriesKeys(tr("GPU"), tr("GPU board power"), tr("CPU"), Category::Clock, tip);
+        }
         // hwmon reports power in µW with 1 mW steps here: one decimal.
-        m_valueUpdaters.push_back([this, card, in, cap]() {
+        m_valueUpdaters.push_back([this, card, in, cap, cpu]() {
             const double v = smooth("power", m_values[size_t(in)], m_sampleNs);
             const double c = cap >= 0 ? m_values[size_t(cap)] : NAN;
             if (!std::isnan(c))
                 card->chart()->setRange(0, std::ceil(c * 1.08 / 50) * 50, tr("W"));
             card->setValue(number(v, 1), std::isnan(c) ? tr("W") : tr("W / %1 W cap").arg(number(c)));
+            if (cpu)
+                card->setSecondValue(number(smooth("cpupower", m_cpuSample.power, m_sampleNs), 1), tr("W"));
         });
     }
 
@@ -1534,19 +1632,37 @@ void MainWindow::buildCards()
     if (int gpu = findSensor("temp", "input", "gpu"); gpu >= 0) {
         auto *card = addCard(tr("Temperature"), hwmon, Category::Temperature);
         setAverageSource(card, {bind(card, gpu, Category::Temperature)}, tr("°C"), 0, false);
+        // The CPU package second, the GPU memory (if any) then third.
+        const bool cpu = m_cpuSensors.hasTemperature();
+        if (cpu) {
+            card->chart()->addSeries({m_cpuTempStore, Category::Clock, ChartSeries::Kind::Gauge, false});
+            m_averages.back().second = m_cpuTempStore;
+            card->setSeriesKeys(tr("GPU"), tr("GPU temperature"), tr("CPU"), Category::Clock,
+                                tr("CPU package temperature (coretemp)"));
+        }
         const int mem = findSensor("temp", "input", "mem");
         if (mem >= 0) {
-            m_averages.back().second = bind(card, mem, Category::FanAlt);
-            card->setSeriesKeys(tr("GPU"), tr("GPU temperature"), tr("Memory"),
-                                Category::FanAlt, tr("Memory temperature"));
+            SeriesStore *store = bind(card, mem, Category::FanAlt);
+            if (cpu) {
+                card->setThirdKey(tr("Memory"), Category::FanAlt, tr("Memory temperature"));
+            } else {
+                m_averages.back().second = store;
+                card->setSeriesKeys(tr("GPU"), tr("GPU temperature"), tr("Memory"),
+                                    Category::FanAlt, tr("Memory temperature"));
+            }
         }
         card->chart()->setRange(20, 100, tr("°C"));
-        m_valueUpdaters.push_back([this, card, gpu, mem]() {
+        m_valueUpdaters.push_back([this, card, gpu, mem, cpu]() {
             // Millidegrees with steps of 1/32 °C here: one decimal.
             card->setValue(number(smooth("gputemp", m_values[size_t(gpu)], m_sampleNs), 1), tr("°C"));
-            if (mem >= 0)
-                card->setSecondValue(number(smooth("memtemp", m_values[size_t(mem)], m_sampleNs), 1),
-                                     tr("°C"));
+            const double memory = mem >= 0 ? smooth("memtemp", m_values[size_t(mem)], m_sampleNs) : NAN;
+            if (cpu) {
+                card->setSecondValue(number(smooth("cputemp", m_cpuSample.packageTemp, m_sampleNs), 1), tr("°C"));
+                if (mem >= 0)
+                    card->setThirdValue(number(memory, 1), tr("°C"));
+            } else if (mem >= 0) {
+                card->setSecondValue(number(memory, 1), tr("°C"));
+            }
         });
     }
 
@@ -1651,6 +1767,8 @@ void MainWindow::sample()
 {
     const int64_t now = monotonicNs();
     m_sampleNs = now;
+    sampleCpu(now);
+    sampleSystemFans(now);
 
     if (m_hwmon.isOpen()) {
         m_hwmon.read(m_values);

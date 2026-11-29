@@ -14,12 +14,14 @@
 
 #include "activity.h"
 #include "bottleneck.h"
+#include "cpusensors.h"
 #include "ema.h"
 #include "hwmon.h"
 #include "nvml.h"
 #include "pcilink.h"
 #include "proccounters.h"
 #include "pressure.h"
+#include "systemfans.h"
 #include "theme.h"
 #include "threadcpu.h"
 
@@ -122,6 +124,12 @@ private:
     void updateMinimumWidth();
     void nvmlSampled(const NvmlSample &sample);
     void addNvmlCards(int fans);
+    // The Fans card: the GPU's fans from NVML and the system's from hwmon,
+    // once it is known whether NVML has any.
+    void addFansCard();
+    void sampleSystemFans(int64_t now);
+    void showSystemFan(size_t fan);
+    void sampleCpu(int64_t now);
     // The average text of a card: mean of its first store (gauges) or the
     // summed rates of all its stores (counters).
     void setAverageSource(SensorCard *card, std::vector<const SeriesStore *> stores, QString unit,
@@ -294,6 +302,21 @@ private:
     SeriesStore *m_txStore = nullptr;
     SensorCard *m_fanCard = nullptr;
     std::vector<SeriesStore *> m_fanStores;
+    int m_nvmlFans = 0;
+    // The system's fans: a store each from the start, a series once shown.
+    std::unique_ptr<SystemFans> m_systemFans;
+    std::vector<SeriesStore *> m_systemFanStores;
+    std::vector<bool> m_systemFanShown;
+    std::vector<double> m_systemFanRpm;
+    int m_fanTick = 0;
+    // The CPU: package and hottest core temperature, mean and highest
+    // clock, package power, and the share of time throttled (0..1).
+    CpuSensors m_cpuSensors;
+    CpuSensors::Sample m_cpuSample;
+    SeriesStore *m_cpuTempStore = nullptr, *m_cpuCoreTempStore = nullptr;
+    SeriesStore *m_cpuClockStore = nullptr, *m_cpuClockMaxStore = nullptr;
+    SeriesStore *m_cpuPowerStore = nullptr;
+    SeriesStore *m_cpuPackageThrottleStore = nullptr, *m_cpuCoreThrottleStore = nullptr;
     struct AverageSource
     {
         SensorCard *card;
