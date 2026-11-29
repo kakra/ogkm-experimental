@@ -174,11 +174,14 @@ private:
     std::vector<KpiTile *> m_kpis;
     Glow m_kpiGlow[8];          // warnings fade back, per tile
     QStackedWidget *m_framesStack = nullptr;
+    class NoteCard *m_framesNote = nullptr, *m_bottleneckNote = nullptr;
 
     // What limits the frames, per sample over the last second, and the
     // verdict shown: the most frequent of the last 2 s.
     void buildBottleneckPage();
     void updateBottleneck(const FrameClient *client, int64_t now);
+    // The notes of the Frames and Bottleneck pages without an application.
+    void updateNotes();
     int bottleneckPage() const { return int(m_details.size()) + 1; }
     QWidget *m_bottleneckPage = nullptr;
     QStackedWidget *m_bottleneckStack = nullptr;

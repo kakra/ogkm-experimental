@@ -180,6 +180,12 @@ when the application exits; files of crashed applications are removed by
 gpuwatch. Above about 16 000 fps the ring of 4096 records overflows between
 two gpuwatch samples and frames are lost from the statistics.
 
+gpuwatch only reads files of the layer's protocol version it was built
+with. A running application keeps the layer it loaded, so after an
+update it has to be restarted; until then the Frames and Bottleneck pages
+name it and both versions instead of reporting no application. Files of
+other versions are left alone, also those of crashed applications.
+
 When an application ends, the Frames and Bottleneck pages stop at its
 last frame and keep showing that snapshot (marked "(ended)" in the
 application choice) instead of scrolling it out of the charts; the other

@@ -139,8 +139,6 @@ private:
     QString m_text;
 };
 
-namespace {
-
 // A note in a card of its own, e.g. the Frames page without an
 // application: a larger title and a muted text, centred.
 class NoteCard : public QWidget
@@ -172,6 +170,13 @@ public:
         setMaximumWidth(640);
         applyColors();
     }
+    void setNote(const QString &title, const QString &text)
+    {
+        if (m_title->text() != title)
+            m_title->setText(title);
+        if (m_text->text() != text)
+            m_text->setText(text);
+    }
 
 protected:
     void paintEvent(QPaintEvent *) override
@@ -202,6 +207,8 @@ private:
     QLabel *m_title = nullptr;
     QLabel *m_text = nullptr;
 };
+
+namespace {
 
 int64_t monotonicNs()
 {
@@ -1000,13 +1007,8 @@ void MainWindow::buildDetails()
         auto *empty = new QWidget(m_framesStack);
         auto *emptyLayout = new QVBoxLayout(empty);
         emptyLayout->setContentsMargins(20, 16, 20, 20);
-        auto *note = new NoteCard(
-            tr("No Vulkan application with the gpuwatch layer is running"),
-            tr("The implicit layer VK_LAYER_OGKM_gpuwatch records the frames of Vulkan "
-               "applications, DXVK and vkd3d-proton games included. See the gpuwatch README "
-               "for installing it, or load it from the build directory with "
-               "<code>VK_ADD_IMPLICIT_LAYER_PATH</code>."),
-            empty);
+        auto *note = new NoteCard(QString(), QString(), empty);
+        m_framesNote = note;
         // Centred by stretches, not by alignment, so the wrapped text gets
         // its height for the width.
         auto *row = new QHBoxLayout;
@@ -1894,6 +1896,8 @@ void MainWindow::updateClients()
         box->setEnabled(!items.isEmpty());
     }
     m_framesStack->setCurrentIndex(items.isEmpty() ? 0 : 1);
+    if (items.isEmpty())
+        updateNotes();
     if (m_bottleneckStack)
         m_bottleneckStack->setCurrentIndex(items.isEmpty() ? 0 : 1);
     if (!m_kpis.empty())
@@ -2031,6 +2035,51 @@ const SeriesStore *MainWindow::gpuClockStore() const
     return nullptr;
 }
 
+void MainWindow::updateNotes()
+{
+    if (!m_framesNote)
+        return;
+    // A running application whose layer writes another version: its
+    // frames can't be read, so say why there are none.
+    QStringList other;
+    uint32_t version = 0;
+    for (const auto &i : m_frames->incompatible()) {
+        if (!i.version || !i.running())
+            continue;
+        const QString name = i.comm.empty() ? tr("pid %1").arg(i.pid)
+                                            : tr("%1 (pid %2)").arg(QString::fromStdString(i.comm)).arg(i.pid);
+        if (!other.contains(name))
+            other << name;
+        version = i.version;
+    }
+    if (!other.isEmpty()) {
+        const QString title = other.size() == 1
+                                  ? tr("An application runs with another version of the gpuwatch layer")
+                                  : tr("%1 applications run with another version of the gpuwatch layer")
+                                        .arg(other.size());
+        const QString text =
+            tr("%1 uses layer protocol version %2, this gpuwatch reads version %3, so its frames "
+               "cannot be read. A running application keeps the layer it loaded: install the layer "
+               "built with this gpuwatch and restart the application.")
+                .arg(other.join(QStringLiteral(", ")).toHtmlEscaped())
+                .arg(version)
+                .arg(GPUWATCH_SHM_VERSION);
+        m_framesNote->setNote(title, text);
+        m_bottleneckNote->setNote(title, text);
+        return;
+    }
+    const QString title = tr("No Vulkan application with the gpuwatch layer is running");
+    m_framesNote->setNote(title,
+                          tr("The implicit layer VK_LAYER_OGKM_gpuwatch records the frames of Vulkan "
+                             "applications, DXVK and vkd3d-proton games included. See the gpuwatch README "
+                             "for installing it, or load it from the build directory with "
+                             "<code>VK_ADD_IMPLICIT_LAYER_PATH</code>."));
+    m_bottleneckNote->setNote(title,
+                              tr("This page tells what limits the frame rate of a Vulkan application: the GPU, a "
+                                 "thread on the CPU, vsync or a frame limiter. It needs the gpuwatch layer; see the "
+                                 "Frames page."));
+}
+
 QComboBox *MainWindow::newClientBox(QWidget *parent)
 {
     auto *box = new QComboBox(parent);
@@ -2089,12 +2138,8 @@ void MainWindow::buildBottleneckPage()
     auto *empty = new QWidget(m_bottleneckStack);
     auto *emptyLayout = new QVBoxLayout(empty);
     emptyLayout->setContentsMargins(20, 16, 20, 20);
-    auto *note = new NoteCard(
-        tr("No Vulkan application with the gpuwatch layer is running"),
-        tr("This page tells what limits the frame rate of a Vulkan application: the GPU, a "
-           "thread on the CPU, vsync or a frame limiter. It needs the gpuwatch layer; see the "
-           "Frames page."),
-        empty);
+    auto *note = new NoteCard(QString(), QString(), empty);
+    m_bottleneckNote = note;
     auto *row = new QHBoxLayout;
     row->addStretch(1);
     row->addWidget(note, 100);

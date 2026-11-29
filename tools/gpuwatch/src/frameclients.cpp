@@ -4,7 +4,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fstream>
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -375,9 +377,9 @@ void FrameClients::scan(int64_t now_ns)
             close(*s, false);
     }
     m_incompatible.erase(std::remove_if(m_incompatible.begin(), m_incompatible.end(),
-                                        [&](const std::string &name) {
+                                        [&](const Incompatible &i) {
                                             struct stat st;
-                                            return ::stat((m_dir + "/" + name).c_str(), &st) != 0;
+                                            return ::stat((m_dir + "/" + i.name).c_str(), &st) != 0;
                                         }),
                          m_incompatible.end());
 
@@ -387,8 +389,8 @@ void FrameClients::scan(int64_t now_ns)
                 continue;
             const bool known = std::any_of(m_swapchains.begin(), m_swapchains.end(),
                                            [&](const auto &s) { return s->name == e->d_name; })
-                               || std::find(m_incompatible.begin(), m_incompatible.end(), e->d_name)
-                                      != m_incompatible.end();
+                               || std::any_of(m_incompatible.begin(), m_incompatible.end(),
+                                              [&](const Incompatible &i) { return i.name == e->d_name; });
             if (!known)
                 open(e->d_name, now_ns);
         }
@@ -404,7 +406,17 @@ void FrameClients::scan(int64_t now_ns)
             if (magic != 0 && !frameHeaderValid(h, s->size)) {
                 // Another version's layout: nothing in it can be trusted,
                 // not even pid and start time, so it is left alone.
-                m_incompatible.push_back(s->name);
+                Incompatible i;
+                i.name = s->name;
+                i.pid = std::atoi(s->name.c_str() + std::strlen(GPUWATCH_SHM_PREFIX));
+                if (magic == GPUWATCH_SHM_MAGIC)
+                    i.version = __atomic_load_n(&h->version, __ATOMIC_RELAXED);
+                if (i.pid > 0) {
+                    i.startTime = processStartTime(i.pid);
+                    std::ifstream comm("/proc/" + std::to_string(i.pid) + "/comm");
+                    std::getline(comm, i.comm);
+                }
+                m_incompatible.push_back(std::move(i));
                 close(*s, false);
                 continue;
             }
@@ -511,4 +523,9 @@ void FrameClients::sample(int64_t now_ns, int64_t interval_ns)
         if (!s->pending.empty())
             s->prevPresentNs = s->pending.back().present_ns;
     }
+}
+
+bool FrameClients::Incompatible::running() const
+{
+    return pid > 0 && startTime && processStartTime(pid) == startTime;
 }

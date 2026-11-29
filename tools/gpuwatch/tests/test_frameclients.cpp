@@ -186,6 +186,9 @@ private slots:
         clients.scan(kSecond);
         QVERIFY(clients.clients().empty());
         QCOMPARE(clients.incompatible().size(), size_t(1));
+        QCOMPARE(clients.incompatible().front().pid, 0x7ffffff0);
+        QCOMPARE(clients.incompatible().front().version, GPUWATCH_SHM_VERSION - 1);
+        QVERIFY(!clients.incompatible().front().running());
         clients.scan(60 * kSecond);
         QVERIFY(old.exists());
         QVERIFY(clients.clients().empty());
@@ -193,6 +196,22 @@ private slots:
         unlink(old.path.c_str());
         clients.scan(61 * kSecond);
         QVERIFY(clients.incompatible().empty());
+    }
+
+    void tellsARunningApplicationWithAnotherLayerVersion()
+    {
+        QTemporaryDir dir;
+        Writer old(dir.path(), self(), processStartTime(self()), 0, "Game.exe");
+        old.h->version = GPUWATCH_SHM_VERSION + 1;
+        FrameClients clients(dir.path().toStdString());
+        clients.scan(kSecond);
+        QVERIFY(clients.clients().empty());
+        QCOMPARE(clients.incompatible().size(), size_t(1));
+        const auto &i = clients.incompatible().front();
+        QCOMPARE(i.pid, self());
+        QCOMPARE(i.version, GPUWATCH_SHM_VERSION + 1);
+        QVERIFY(i.running());
+        QVERIFY(!i.comm.empty());
     }
 
     void findsAnApplicationThatRanLongBeforeGpuwatch()

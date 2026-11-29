@@ -148,7 +148,17 @@ public:
     uint64_t lostRecords() const { return m_lost; }
     // Files of a layer with another protocol version (or not a layer
     // file at all): left alone, neither read nor removed.
-    const std::vector<std::string> &incompatible() const { return m_incompatible; }
+    struct Incompatible
+    {
+        std::string name;
+        int pid = 0;                // from the file name
+        uint32_t version = 0;       // of the layer, 0 if not a layer file
+        uint64_t startTime = 0;     // of the process when the file was found
+        std::string comm;
+        // Whether the process that wrote it still runs.
+        bool running() const;
+    };
+    const std::vector<Incompatible> &incompatible() const { return m_incompatible; }
 
     static constexpr int kKeepEnded = 8;
 
@@ -162,7 +172,7 @@ private:
     std::vector<std::unique_ptr<Swapchain>> m_swapchains;
     std::vector<std::unique_ptr<FrameClient>> m_clients;
     std::vector<FrameRecord> m_frames;
-    std::vector<std::string> m_incompatible;
+    std::vector<Incompatible> m_incompatible;
     uint64_t m_lost = 0;
 };
 
