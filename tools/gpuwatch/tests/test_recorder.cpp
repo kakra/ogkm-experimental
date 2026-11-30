@@ -47,7 +47,8 @@ private slots:
             gpus[i].hwmon = hwmon.toStdString();
         }
 
-        Recorder recorder(std::string(), sys.toStdString(), proc.toStdString());
+        Recorder recorder(std::string(), sys.toStdString(), proc.toStdString(),
+                          root.filePath(QStringLiteral("shm")).toStdString());
         GpuChannel &a = recorder.addGpu(gpus[0]);
         GpuChannel &b = recorder.addGpu(gpus[1]);
         QCOMPARE(recorder.gpus().size(), size_t(2));

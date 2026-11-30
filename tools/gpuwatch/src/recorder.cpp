@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include "recorder.h"
 
-Recorder::Recorder(const std::string &fanConfig, const std::string &sys, const std::string &proc)
+Recorder::Recorder(const std::string &fanConfig, const std::string &sys, const std::string &proc,
+                   const std::string &shm)
     : m_sys(sys)
     , m_cpu(sys, proc + "/stat")
     , m_memory(proc)
     , m_fans(sys + "/class/hwmon", fanConfig)
+    , m_frames(shm, proc)
 {
 }
 
@@ -33,12 +35,14 @@ void Recorder::sample(int64_t now, int64_t interval)
     m_memory.sample(now, interval);
     for (const auto &g : m_gpus)
         g->sample(now, interval);
+    m_frames.sample(now, interval, m_cpu.last());
 }
 
-void Recorder::sampleLinks(int64_t now, int64_t interval)
+void Recorder::sampleSlow(int64_t now, int64_t interval)
 {
     for (const auto &g : m_gpus)
         g->sampleLink(now, interval);
+    m_frames.scan(now);
 }
 
 GpuChannel *Recorder::addNvml(const NvmlSample &sample, int64_t interval)

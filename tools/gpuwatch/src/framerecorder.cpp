@@ -1,0 +1,230 @@
+// SPDX-License-Identifier: MIT
+#include "framerecorder.h"
+
+#include <algorithm>
+#include <cmath>
+
+FrameRecorder::FrameRecorder(const std::string &dir, const std::string &proc)
+    : m_proc(proc)
+    , m_clients(dir)
+    , m_threadCpu(proc)
+    , m_systemCpu(proc + "/stat")
+    , m_processScan(proc)
+{
+    restart();
+}
+
+const FrameClient *FrameRecorder::selected() const
+{
+    for (const auto &c : m_clients.clients()) {
+        if (c->pid == m_pid && c->startTime == m_start)
+            return c.get();
+    }
+    return nullptr;
+}
+
+void FrameRecorder::scan(int64_t now)
+{
+    m_clients.scan(now);
+    choose();
+}
+
+void FrameRecorder::choose()
+{
+    // The newest presenting client, unless the user picked one that is
+    // still there.
+    const auto &clients = m_clients.clients();
+    const FrameClient *chosen = selected();
+    if (chosen && m_picked)
+        return;
+    const FrameClient *newest = nullptr;
+    for (const auto &c : clients) {
+        // The most recently started process, not the one found last.
+        if (!c->ended && (!newest || c->startTime > newest->startTime))
+            newest = c.get();
+    }
+    if (newest || !chosen) {
+        if (!chosen)
+            m_picked = false;
+        chosen = newest ? newest : (clients.empty() ? nullptr : clients.back().get());
+    }
+    if (chosen && (chosen->pid != m_pid || chosen->startTime != m_start)) {
+        m_pid = chosen->pid;
+        m_start = chosen->startTime;
+        restart();
+    }
+}
+
+void FrameRecorder::select(const FrameClient *client)
+{
+    m_picked = client != nullptr;
+    const int pid = client ? client->pid : 0;
+    const uint64_t start = client ? client->startTime : 0;
+    if (pid != m_pid || start != m_start) {
+        m_pid = pid;
+        m_start = start;
+        restart();
+    }
+    if (!client)
+        choose();
+    // Its series at once, before the next sample.
+    if (const FrameClient *c = selected()) {
+        m_fps = c->fps;
+        m_frameTime = c->frameTime;
+        m_gpuTime = c->gpuTime;
+    }
+}
+
+void FrameRecorder::restart()
+{
+    ++m_selection;
+    m_threadCpu.reset(m_pid, m_start);
+    m_cpu = ThreadCpu::Result();
+    m_busiest = SeriesStore();
+    m_processCpu = SeriesStore();
+    m_ranking.clear();
+    // The application's cgroup for its pressure, if this gpuwatch sees it.
+    const std::string cgroup = m_pid ? cgroupDir(m_pid, m_proc) : std::string();
+    m_ioCgroup.setPath(cgroup.empty() ? std::string() : cgroup + "/io.pressure");
+    m_memoryCgroup.setPath(cgroup.empty() ? std::string() : cgroup + "/memory.pressure");
+    m_cpuCgroup.setPath(cgroup.empty() ? std::string() : cgroup + "/cpu.pressure");
+    m_ioSystem.setPath(m_proc + "/pressure/io");
+    m_memorySystem.setPath(m_proc + "/pressure/memory");
+    m_cpuSystem.setPath(m_proc + "/pressure/cpu");
+    for (SeriesStore *store : {&m_gpuShare, &m_waitShare, &m_delay, &m_stall})
+        *store = SeriesStore();
+    for (SeriesStore &store : m_verdicts)
+        store = SeriesStore();
+    m_recent.clear();
+    m_shown = bottleneck::Result();
+    m_inputs = Inputs();
+    m_endedAt = 0;
+}
+
+void FrameRecorder::sample(int64_t now, int64_t interval, const CpuSensors::Sample &cpu)
+{
+    m_clients.sample(now, interval);
+    const FrameClient *c = selected();
+    // A client that ended: its series hold their last picture, at the
+    // time of its last frame, and take no more samples.
+    m_endedAt = c && c->ended ? std::max<int64_t>(c->lastFrameNs(), 1) : 0;
+    if (c) {
+        // Copies of the chosen client's series: the charts keep their
+        // stores whichever client is shown.
+        m_fps = c->fps;
+        m_frameTime = c->frameTime;
+        m_gpuTime = c->gpuTime;
+    } else {
+        m_fps.add(now, NAN, interval);
+        m_frameTime.add(now, NAN, interval);
+        m_gpuTime.add(now, NAN, interval);
+    }
+    if (m_endedAt)
+        return;
+    // CPU time of the chosen client's threads, only of that one.
+    m_cpu = c ? m_threadCpu.sample(now) : ThreadCpu::Result();
+    m_busiest.add(now, m_cpu.busiest, interval);
+    m_processCpu.add(now, m_cpu.process, interval);
+    judge(c, now, interval, cpu);
+}
+
+void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, const CpuSensors::Sample &cpu)
+{
+    using namespace bottleneck;
+    Result result;
+    Inputs &in = m_inputs;
+    in.window = FrameClient::Window();
+    in.ioCgroup = m_ioCgroup.sample(now);
+    in.memoryCgroup = m_memoryCgroup.sample(now);
+    in.ioSystem = m_ioSystem.sample(now);
+    in.memorySystem = m_memorySystem.sample(now);
+    in.cpuCgroup = m_cpuCgroup.sample(now);
+    in.cpuSystem = m_cpuSystem.sample(now);
+    in.systemCores = m_systemCpu.sample();
+    in.cores = m_systemCpu.cores();
+    in.majorFaults = 0;
+    for (const auto &u : m_cpu.top)
+        in.majorFaults += u.majorFaults;
+    in.cgroupSeen = !m_ioCgroup.path().empty();
+    in.presenting = c && c->presenting(now);
+    if (in.presenting) {
+        in.window = c->window(now, 1'000'000'000LL);
+        const FrameClient::Window &w = in.window;
+        Input i;
+        i.frameMs = w.frameMs;
+        i.jitter = w.jitter;
+        i.blockedMs = w.blockedMs;
+        i.gpuMs = w.gpuMs;
+        i.gpuShare = w.gpuShare;
+        i.vsync = c->presentMode == 2 || c->presentMode == 3;     // FIFO, FIFO relaxed
+        i.spike = w.spike;
+        i.ioStall = in.ioCgroup.some;
+        i.memoryStall = in.memoryCgroup.some;
+        i.systemIoStall = in.ioSystem.some;
+        i.systemMemoryStall = in.memorySystem.some;
+        i.majorFaults = m_cpu.ok ? in.majorFaults : NAN;
+        i.cpuPressure = in.cpuCgroup.some;
+        i.systemCpuPressure = in.cpuSystem.some;
+        i.processCores = m_cpu.ok ? m_cpu.process : NAN;
+        i.systemBusyCores = in.systemCores;
+        i.busyThreads = m_cpu.ok ? m_cpu.busyThreads : 0;
+        i.cpuThrottled = cpu.packageThrottled || cpu.coreThrottled;
+        i.cpuPowerLimited = cpu.powerLimited;
+        if (m_cpu.ok) {
+            i.busiest = m_cpu.busiest;
+            i.busiestName = m_cpu.busiestName;
+            i.busiestDelay = m_cpu.busiestDelay;
+        }
+        result = classify(i);
+    }
+    const FrameClient::Window &w = in.window;
+    m_gpuShare.add(now, 100 * w.gpuShare, interval);
+    m_waitShare.add(now, 100 * w.blockedMs / w.frameMs, interval);
+    m_delay.add(now, m_cpu.ok ? m_cpu.busiestDelay : NAN, interval);
+    const double io = in.cgroupSeen ? in.ioCgroup.some : in.ioSystem.some;
+    const double memory = in.cgroupSeen ? in.memoryCgroup.some : in.memorySystem.some;
+    in.stall = std::isnan(io) && std::isnan(memory)
+                   ? NAN
+                   : 100 * std::max(std::isnan(io) ? 0.0 : io, std::isnan(memory) ? 0.0 : memory);
+    m_stall.add(now, c && !c->ended ? in.stall : NAN, interval);
+    for (int v = 0; v < kVerdicts; ++v)
+        m_verdicts[v].add(now, result.verdict == Verdict::None ? NAN : double(int(result.verdict) == v + 1),
+                          interval);
+    // Who the other load is: a scan of all processes, once a second and
+    // only while the verdict is (or just turned) other load.
+    if (in.presenting) {
+        if (result.verdict == Verdict::Contention || m_shown.verdict == Verdict::Contention) {
+            if (now - m_processScan.lastNs() >= ::ProcessCpu::kInterval)
+                m_otherLoad = m_processScan.sample(now, c->pid);
+        } else if (m_processScan.lastNs()) {
+            m_processScan.reset();
+            m_otherLoad.clear();
+        }
+        m_ranking.update(now, m_cpu.top);
+    }
+
+    // Shown: the most frequent verdict of the last 2 s, so one odd sample
+    // doesn't flip it. Without frames (the client paused, or ending) it
+    // keeps the last one.
+    if (in.presenting || !c)
+        m_recent.push_back(result);
+    while (m_recent.size() > 8)
+        m_recent.pop_front();
+    // One count per Verdict, CpuAll the last.
+    constexpr int kCounts = int(Verdict::CpuAll) + 1;
+    int counts[kCounts] = {};
+    for (const Result &r : m_recent)
+        ++counts[int(r.verdict)];
+    int best = 0;
+    for (int v = 1; v < kCounts; ++v) {
+        if (counts[v] > counts[best] || (best == 0 && counts[v] > 0))
+            best = v;
+    }
+    m_shown = Result();
+    for (auto it = m_recent.rbegin(); it != m_recent.rend(); ++it) {
+        if (int(it->verdict) == best) {
+            m_shown = *it;
+            break;
+        }
+    }
+}

@@ -71,6 +71,9 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
                        (d.pci.empty() ? tr("No PCI address of the GPU") : tr("Not an NVIDIA GPU")).toStdString());
     }
 
+    // The links and the applications there are before the view shows them.
+    m_recorder->sampleSlow(monotonicNs(), 1'000'000'000);
+
     m_view = new GpuView(*this, *shown, this);
     setCentralWidget(m_view);
     if (m_clientDecorations) {
@@ -83,12 +86,11 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     m_sampleTimer->setTimerType(Qt::PreciseTimer);
     connect(m_sampleTimer, &QTimer::timeout, this, &MainWindow::sample);
     m_sampleTimer->start(kSampleMs);
-    // The PCIe links change rarely.
+    // The PCIe links and the applications change rarely.
     m_linkTimer = new QTimer(this);
     connect(m_linkTimer, &QTimer::timeout, this,
-            [this]() { m_recorder->sampleLinks(monotonicNs(), 1'000'000'000); });
+            [this]() { m_recorder->sampleSlow(monotonicNs(), 1'000'000'000); });
     m_linkTimer->start(1000);
-    m_recorder->sampleLinks(monotonicNs(), 1'000'000'000);
     sample();
 }
 

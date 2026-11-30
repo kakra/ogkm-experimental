@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: MIT
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <cmath>
+#include <cstring>
+#include <string>
+
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+
+#include "framerecorder.h"
+
+namespace {
+
+constexpr int64_t kSecond = 1'000'000'000LL;
+constexpr int64_t kStep = 250'000'000LL;
+
+// Plays the layer: a file in dir with a valid header.
+struct Writer
+{
+    std::string path;
+    gpuwatch_shm_header *h = nullptr;
+
+    Writer(const QString &dir, int pid, uint64_t startTime, int seq, const char *exe)
+    {
+        path = (dir + QStringLiteral("/" GPUWATCH_SHM_PREFIX "%1-%2").arg(pid).arg(seq)).toStdString();
+        const int fd = ::open(path.c_str(), O_RDWR | O_CREAT | O_EXCL, 0600);
+        if (fd < 0 || ftruncate(fd, GPUWATCH_SHM_FILE_SIZE) != 0)
+            return;
+        void *map = mmap(nullptr, GPUWATCH_SHM_FILE_SIZE, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        ::close(fd);
+        if (map == MAP_FAILED)
+            return;
+        h = static_cast<gpuwatch_shm_header *>(map);
+        h->version = GPUWATCH_SHM_VERSION;
+        h->header_size = GPUWATCH_SHM_HEADER_SIZE;
+        h->record_size = sizeof(gpuwatch_shm_record);
+        h->record_count = GPUWATCH_SHM_RECORDS;
+        h->gpu_offset = GPUWATCH_SHM_GPU_OFFSET;
+        h->gpu_record_size = sizeof(gpuwatch_shm_gpu_record);
+        h->gpu_record_count = GPUWATCH_SHM_GPU_RECORDS;
+        h->pid = pid;
+        h->start_time = startTime;
+        h->swapchain_seq = uint32_t(seq);
+        h->width = 2560;
+        h->height = 1440;
+        h->present_mode = 2;
+        std::strncpy(h->exe, exe, sizeof(h->exe) - 1);
+        std::strncpy(h->comm, "game", sizeof(h->comm) - 1);
+        std::strncpy(h->engine_name, "DXVK", sizeof(h->engine_name) - 1);
+        h->magic = GPUWATCH_SHM_MAGIC;
+    }
+    ~Writer()
+    {
+        if (h)
+            munmap(h, GPUWATCH_SHM_FILE_SIZE);
+    }
+    // Frames every frame_ns from t_ns on; each worked work_ns of app_ns.
+    int64_t frames(int64_t t_ns, int n, int64_t frame_ns, uint32_t work_ns = 1'000'000)
+    {
+        for (int i = 0; i < n; ++i, t_ns += frame_ns)
+            gpuwatch_shm_write(h, uint64_t(t_ns), uint32_t(frame_ns - 20000), 20000,
+                               uint32_t(frame_ns - 20000 - work_ns), 0, 4242);
+        return t_ns;
+    }
+    bool exists() const { return access(path.c_str(), F_OK) == 0; }
+};
+
+} // namespace
+
+class TestFrameRecorder : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    // The newest application is chosen unless the user chose another; its
+    // series are copied for the views, and a change of the choice counts.
+    void choosesAndRecords()
+    {
+        QTemporaryDir dir;
+        const int self = int(getpid()), parent = int(getppid());
+        Writer game(dir.path(), self, processStartTime(self), 0, "Game.exe");
+        Writer other(dir.path(), parent, processStartTime(parent), 0, "Other.exe");
+        QVERIFY(game.h && other.h);
+        FrameRecorder frames(dir.path().toStdString());
+        const uint64_t before = frames.selection();
+        QVERIFY(!frames.selected());
+
+        frames.scan(kSecond);
+        QCOMPARE(frames.clients().clients().size(), size_t(2));
+        // gpuwatch's own test process started after its parent: the newest.
+        QVERIFY(frames.selected());
+        QCOMPARE(frames.selected()->pid, self);
+        QVERIFY(frames.selection() != before);
+
+        int64_t t = game.frames(kSecond, 25, 10'000'000);
+        other.frames(kSecond, 25, 10'000'000);
+        frames.sample(t, kStep, CpuSensors::Sample());
+        QVERIFY(!frames.fps().tier(0).empty());
+        QVERIFY(std::abs(frames.fps().tier(0).back().last - frames.selected()->fps.tier(0).back().last) < 1e-9);
+        QCOMPARE(frames.endedAt(), int64_t(0));
+        QVERIFY(frames.inputs().presenting);
+        QCOMPARE(frames.gpuShare().tier(0).size(), size_t(1));
+
+        // Chosen by the user: it stays at the next scan.
+        const uint64_t chosen = frames.selection();
+        for (const auto &c : frames.clients().clients()) {
+            if (c->pid == parent)
+                frames.select(c.get());
+        }
+        QCOMPARE(frames.selected()->pid, parent);
+        QVERIFY(frames.selection() != chosen);
+        QVERIFY(frames.gpuShare().tier(0).empty());     // the bottleneck starts over
+        frames.scan(t);
+        QCOMPARE(frames.selected()->pid, parent);
+
+        // Back to the newest.
+        frames.select(nullptr);
+        QCOMPARE(frames.selected()->pid, self);
+    }
+};
+
+QTEST_GUILESS_MAIN(TestFrameRecorder)
+#include "test_framerecorder.moc"

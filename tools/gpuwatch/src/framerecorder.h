@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "bottleneck.h"
+#include "cpusensors.h"
+#include "frameclients.h"
+#include "pressure.h"
+#include "seriesstore.h"
+#include "threadcpu.h"
+
+#include <cstdint>
+#include <deque>
+#include <string>
+#include <vector>
+
+// The applications that present with the gpuwatch layer and what limits
+// the chosen one, recorded once for all views: the frames from the
+// layer's files, the CPU time of the chosen application's threads, the
+// pressure of its cgroup and of the system, and the bottleneck verdict.
+// The frames belong to the application, not to a GPU.
+class FrameRecorder
+{
+public:
+    // dir: where the layer's files are; proc: the root of procfs.
+    explicit FrameRecorder(const std::string &dir = "/dev/shm", const std::string &proc = "/proc");
+
+    FrameClients &clients() { return m_clients; }
+    const FrameClients &clients() const { return m_clients; }
+
+    // Looks for new and ended applications, about once a second, and
+    // chooses the newest unless the user chose one that is still there.
+    void scan(int64_t now_ns);
+    // The application the user chose; null goes back to the newest.
+    void select(const FrameClient *client);
+    // The chosen application, null if there is none.
+    const FrameClient *selected() const;
+    // Counts the changes of the chosen application, for what the views
+    // smooth or hold of the previous one.
+    uint64_t selection() const { return m_selection; }
+
+    // Reads the new frames and, while the chosen application runs, its
+    // threads, the pressure and the verdict; cpu is the CPU's latest
+    // reading for the verdict.
+    void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu);
+    // The time the chosen application ended (its last frame), 0 while it
+    // runs: its series then hold their last picture.
+    int64_t endedAt() const { return m_endedAt; }
+
+    // The chosen application's series: copies of its frame rate, frame
+    // time (ms) and GPU time per frame (ms), so a chart keeps its store
+    // whichever is chosen; the busiest thread (% of a core) and the
+    // application (cores).
+    const SeriesStore &fps() const { return m_fps; }
+    const SeriesStore &frameTime() const { return m_frameTime; }
+    const SeriesStore &gpuTime() const { return m_gpuTime; }
+    const SeriesStore &busiest() const { return m_busiest; }
+    const SeriesStore &processCpu() const { return m_processCpu; }
+    // In % of the frame time: the GPU busy, the waits of the presenting
+    // thread; the run delay of the busiest thread and the I/O or memory
+    // stall, %.
+    const SeriesStore &gpuShare() const { return m_gpuShare; }
+    const SeriesStore &waitShare() const { return m_waitShare; }
+    const SeriesStore &delay() const { return m_delay; }
+    const SeriesStore &stall() const { return m_stall; }
+    // Per verdict from Cap on, 0/1 each sample (see bottleneck::Verdict).
+    static constexpr int kVerdicts = 7;
+    const SeriesStore &verdict(int v) const { return m_verdicts[v]; }
+
+    // The latest CPU time of the chosen application's threads, and
+    // whether their I/O wait is known.
+    const ThreadCpu::Result &cpu() const { return m_cpu; }
+    bool hasIoWait() const { return m_threadCpu.hasIoWait(); }
+    // What the latest verdict rests on.
+    struct Inputs
+    {
+        FrameClient::Window window;
+        PressureSource::Share ioCgroup, memoryCgroup, ioSystem, memorySystem, cpuCgroup, cpuSystem;
+        double systemCores = NAN;   // busy, of all
+        int cores = 0;
+        double majorFaults = 0;     // per second, of the busiest threads
+        bool cgroupSeen = false;    // the application's cgroup is in sight
+        double stall = NAN;         // the larger of I/O and memory, %
+        bool presenting = false;
+    };
+    const Inputs &inputs() const { return m_inputs; }
+    // The verdict shown: the most frequent of the last 2 s.
+    const bottleneck::Result &shownVerdict() const { return m_shown; }
+    // While the verdict is other load: the busiest other processes.
+    const std::vector<::ProcessCpu::Group> &otherLoad() const { return m_otherLoad; }
+    // The busiest threads in a calm order.
+    const ThreadRanking &ranking() const { return m_ranking; }
+
+private:
+    void choose();
+    void restart();
+    void judge(const FrameClient *c, int64_t now, int64_t interval, const CpuSensors::Sample &cpu);
+
+    std::string m_proc;
+    FrameClients m_clients;
+    int m_pid = 0;
+    uint64_t m_start = 0;
+    bool m_picked = false;
+    uint64_t m_selection = 0;
+    int64_t m_endedAt = 0;
+    SeriesStore m_fps, m_frameTime, m_gpuTime, m_busiest, m_processCpu;
+    SeriesStore m_gpuShare, m_waitShare, m_delay, m_stall, m_verdicts[kVerdicts];
+    ThreadCpu m_threadCpu;
+    ThreadCpu::Result m_cpu;
+    PressureSource m_ioCgroup, m_memoryCgroup, m_ioSystem, m_memorySystem, m_cpuCgroup, m_cpuSystem;
+    SystemCpu m_systemCpu;
+    ::ProcessCpu m_processScan;
+    std::vector<::ProcessCpu::Group> m_otherLoad;
+    ThreadRanking m_ranking;
+    std::deque<bottleneck::Result> m_recent;
+    bottleneck::Result m_shown;
+    Inputs m_inputs;
+};

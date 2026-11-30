@@ -217,7 +217,6 @@ private:
     void sampleFrames(int64_t now);
     void updateClients();
     void selectClient(const FrameClient *client);
-    void restartCpu();
     // Holds the charts of the Frames and Bottleneck pages at a time (the
     // end of the chosen client), 0 lets them go on.
     void freezeFrames(int64_t at);
@@ -225,22 +224,25 @@ private:
     // The GPU clock series of the Clocks card, if there is one.
     const SeriesStore *gpuClockStore() const;
     const FrameClient *selectedClient() const;
-    std::unique_ptr<FrameClients> m_frames;
+    // The frames, recorded once for all views.
+    FrameRecorder *m_frameRecorder = nullptr;
+    FrameClients *m_frames = nullptr;
+    // The chosen client changed (see FrameRecorder::selection()).
+    uint64_t m_selection = 0;
+    void clientChanged();
     SensorCard *m_framesCard = nullptr;
     SensorCard *m_cpuCard = nullptr;    // not on the overview: a reference
     SensorCard *m_fpsCard = nullptr;    // the same
     // The Frames page's card: frame time and GPU time, where the overview's
     // Frames card shows the frame rate and frame time.
     SensorCard *m_framesPageCard = nullptr;
-    SeriesStore *m_gpuView = nullptr;   // GPU time per frame, ms
-    SeriesStore *m_fpsView = nullptr;
-    SeriesStore *m_frameTimeView = nullptr;
+    const SeriesStore *m_gpuView = nullptr;   // GPU time per frame, ms
+    const SeriesStore *m_fpsView = nullptr;
+    const SeriesStore *m_frameTimeView = nullptr;
     // CPU of the chosen client's threads: the busiest one in % of a core,
     // the whole process in cores; restarted when the choice changes.
-    SeriesStore *m_busiestView = nullptr;
-    SeriesStore *m_processCpuView = nullptr;
-    ThreadCpu m_threadCpu;
-    ThreadCpu::Result m_cpu;
+    const SeriesStore *m_busiestView = nullptr;
+    const SeriesStore *m_processCpuView = nullptr;
     QWidget *m_framesPage = nullptr;
     // The application choice, one box on the Frames and one on the
     // Bottleneck page, kept in step.
@@ -275,35 +277,19 @@ private:
     std::vector<std::vector<QLabel *>> m_threadRows;   // name, TID, core, CPU, delay, faults, I/O wait, note
     std::vector<QWidget *> m_rowTints;                  // behind the rows
     class Crosshair *m_bottleneckCrosshair = nullptr;
-    ThreadRanking m_ranking;                           // the table's calm order
     std::map<int, Glow> m_threadGlow;                  // red rows, by tid
     QGridLayout *m_threadGrid = nullptr;             // the table, for hiding a column
     static constexpr size_t kTableRows = 5;
-    SeriesStore *m_gpuShareView = nullptr;      // % of the frame time
-    SeriesStore *m_waitShareView = nullptr;     // % of the frame time
-    SeriesStore *m_delayView = nullptr;         // run delay of the busiest thread, %
+    const SeriesStore *m_gpuShareView = nullptr;      // % of the frame time
+    const SeriesStore *m_waitShareView = nullptr;     // % of the frame time
+    const SeriesStore *m_delayView = nullptr;         // run delay of the busiest thread, %
     // Per verdict 0/1 each sample, in the order of bottleneck::Verdict from
     // Cap on; a bucket's mean is that verdict's share of its time.
-    SeriesStore *m_verdictViews[7] = {};
-    // I/O and memory pressure of the chosen application's cgroup and of
-    // the system, and the stalls shown: the larger of I/O and memory, of
-    // the cgroup where it is visible, in %.
-    PressureSource m_ioCgroup, m_memoryCgroup, m_ioSystem, m_memorySystem;
-    // Waits for a core: of the cgroup and of the system; and the system's
-    // busy cores, to tell the application's own load from others'.
-    PressureSource m_cpuCgroup, m_cpuSystem;
-    SystemCpu m_systemCpu;
-    SeriesStore *m_stallView = nullptr;
-    std::deque<bottleneck::Result> m_verdicts;
-    bottleneck::Result m_shownVerdict;
-    // While the verdict is other load: the busiest other processes.
-    ::ProcessCpu m_processCpu;
-    std::vector<::ProcessCpu::Group> m_otherLoad;
+    const SeriesStore *m_verdictViews[7] = {};
+    // The I/O or memory stall, %: of the cgroup where it is visible.
+    const SeriesStore *m_stallView = nullptr;
     std::vector<class ClickBadge *> m_badgeWidgets;
     DetailView *m_framesDetail = nullptr;
-    int m_clientPid = 0;
-    uint64_t m_clientStart = 0;
-    bool m_clientPicked = false;    // by the user, not just the newest
     QStringList m_clientItems;
 
     MainWindow &m_window;

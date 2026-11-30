@@ -608,7 +608,9 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
     buildLeds();
     updateMinimumWidth();
     // Before the detail pages: the Frames page reads the clients.
-    m_frames = std::make_unique<FrameClients>();
+    m_frameRecorder = &m_recorder->frames();
+    m_frames = &m_frameRecorder->clients();
+    m_selection = m_frameRecorder->selection();
     // Without NVML (not an NVIDIA GPU) all pages at once, else once it is
     // known which cards there are.
     if (m_channel->nvmlStatus() == GpuChannel::NvmlStatus::Unavailable)
@@ -2679,7 +2681,6 @@ void GpuView::updateStatus()
     sources.push_back({QStringLiteral("NVML"),
                        m_channel->nvmlStatus() == GpuChannel::NvmlStatus::Ok ? State::Ok : State::Missing,
                        QString::fromStdString(m_channel->nvmlInfo()), QString()});
-    m_frames->scan(monotonicNs());
     updateClients();
     {
         QStringList names;
@@ -2738,11 +2739,11 @@ void GpuView::buildFrames()
     // After all other cards: it shows only while a client presents.
     m_framesCard = addCard(tr("Frames"), tr("Vulkan layer"), Category::Frames);
     m_framesCard->chart()->setShowAverage(m_showAverage);
-    m_fpsView = newStore();
-    m_frameTimeView = newStore();
-    m_busiestView = newStore();
-    m_gpuView = newStore();
-    m_processCpuView = newStore();
+    m_fpsView = &m_frameRecorder->fps();
+    m_frameTimeView = &m_frameRecorder->frameTime();
+    m_busiestView = &m_frameRecorder->busiest();
+    m_gpuView = &m_frameRecorder->gpuTime();
+    m_processCpuView = &m_frameRecorder->processCpu();
     m_framesCard->chart()->addSeries({m_fpsView, Category::Frames, ChartSeries::Kind::Gauge, false});
     m_framesCard->chart()->addSeries({m_frameTimeView, Category::FanAlt, ChartSeries::Kind::Gauge, true});
     // From zero: a steady 60 fps is a flat line, not jitter blown up.
@@ -2779,32 +2780,9 @@ void GpuView::buildFrames()
                                     tr("GPU busy time per frame, measured by the gpuwatch layer"));
 }
 
-void GpuView::restartCpu()
+void GpuView::clientChanged()
 {
-    m_threadCpu.reset(m_clientPid, m_clientStart);
-    m_cpu = ThreadCpu::Result();
-    if (m_busiestView) {
-        *m_busiestView = SeriesStore();
-        *m_processCpuView = SeriesStore();
-    }
-    m_ranking.clear();
-    // The application's cgroup for its pressure, if this gpuwatch sees it.
-    const std::string cgroup = m_clientPid ? cgroupDir(m_clientPid) : std::string();
-    m_ioCgroup.setPath(cgroup.empty() ? std::string() : cgroup + "/io.pressure");
-    m_memoryCgroup.setPath(cgroup.empty() ? std::string() : cgroup + "/memory.pressure");
-    m_ioSystem.setPath("/proc/pressure/io");
-    m_memorySystem.setPath("/proc/pressure/memory");
-    m_cpuCgroup.setPath(cgroup.empty() ? std::string() : cgroup + "/cpu.pressure");
-    m_cpuSystem.setPath("/proc/pressure/cpu");
-    for (SeriesStore *store : {m_gpuShareView, m_waitShareView, m_delayView, m_stallView,
-                               m_verdictViews[0], m_verdictViews[1], m_verdictViews[2],
-                               m_verdictViews[3], m_verdictViews[4], m_verdictViews[5],
-                               m_verdictViews[6]}) {
-        if (store)
-            *store = SeriesStore();
-    }
-    m_verdicts.clear();
-    m_shownVerdict = bottleneck::Result();
+    m_selection = m_frameRecorder->selection();
     // The shown figures of the other client don't glide into this one's,
     // and the Bottleneck page shows this one once, also before it presents.
     for (auto it = m_ema.begin(); it != m_ema.end();) {
@@ -2831,22 +2809,12 @@ void GpuView::freezeFrames(int64_t at)
 
 const FrameClient *GpuView::selectedClient() const
 {
-    for (const auto &c : m_frames->clients()) {
-        if (c->pid == m_clientPid && c->startTime == m_clientStart)
-            return c.get();
-    }
-    return nullptr;
+    return m_frameRecorder->selected();
 }
 
 void GpuView::selectClient(const FrameClient *client)
 {
-    const int pid = client ? client->pid : 0;
-    const uint64_t start = client ? client->startTime : 0;
-    if (pid == m_clientPid && start == m_clientStart)
-        return;
-    m_clientPid = pid;
-    m_clientStart = start;
-    restartCpu();
+    m_frameRecorder->select(client);
     updateClients();
     sampleFrames(monotonicNs());
 }
@@ -2854,27 +2822,9 @@ void GpuView::selectClient(const FrameClient *client)
 void GpuView::updateClients()
 {
     const auto &clients = m_frames->clients();
-    // The newest presenting client, unless the user picked one that is
-    // still there.
     const FrameClient *selected = selectedClient();
-    if (!selected || !m_clientPicked) {
-        const FrameClient *newest = nullptr;
-        for (const auto &c : clients) {
-            // The most recently started process, not the one found last.
-            if (!c->ended && (!newest || c->startTime > newest->startTime))
-                newest = c.get();
-        }
-        if (newest || !selected) {
-            if (!selected)
-                m_clientPicked = false;
-            selected = newest ? newest : (clients.empty() ? nullptr : clients.back().get());
-        }
-        if (selected && (selected->pid != m_clientPid || selected->startTime != m_clientStart)) {
-            m_clientPid = selected->pid;
-            m_clientStart = selected->startTime;
-            restartCpu();
-        }
-    }
+    if (m_selection != m_frameRecorder->selection())
+        clientChanged();
 
     if (m_framesCard) {
         m_framesCard->setVisible(m_frames->activeCount() > 0);
@@ -2916,19 +2866,16 @@ void GpuView::updateClients()
 
 void GpuView::sampleFrames(int64_t now)
 {
-    const int64_t interval = kSampleMs * int64_t(1000000);
-    m_frames->sample(now, interval);
     if (!m_fpsView)
         return;
+    if (m_selection != m_frameRecorder->selection())
+        clientChanged();
     const FrameClient *c = selectedClient();
     // A client that ended: its pages hold their last picture, at the time
-    // of its last frame, and take no more samples; the other pages go on.
-    const int64_t frozen = c && c->ended ? std::max<int64_t>(c->lastFrameNs(), 1) : 0;
+    // of its last frame; the other pages go on.
+    const int64_t frozen = m_frameRecorder->endedAt();
     freezeFrames(frozen);
     if (frozen) {
-        *m_fpsView = c->fps;
-        *m_frameTimeView = c->frameTime;
-        *m_gpuView = c->gpuTime;
         for (ClickBadge *badge : m_badgeWidgets)
             badge->setValue(QString(), QString());
         m_framesCard->setValue(QStringLiteral("–"), tr("fps"));
@@ -2939,21 +2886,6 @@ void GpuView::sampleFrames(int64_t now)
             updateKpis(c, frozen);
         return;
     }
-    if (c) {
-        // Copies of the chosen client's series: the charts keep their
-        // stores whichever client is shown.
-        *m_fpsView = c->fps;
-        *m_frameTimeView = c->frameTime;
-        *m_gpuView = c->gpuTime;
-    } else {
-        m_fpsView->add(now, NAN, interval);
-        m_frameTimeView->add(now, NAN, interval);
-        m_gpuView->add(now, NAN, interval);
-    }
-    // CPU time of the chosen client's threads, only of that one.
-    m_cpu = c && !c->ended ? m_threadCpu.sample(now) : ThreadCpu::Result();
-    m_busiestView->add(now, m_cpu.busiest, interval);
-    m_processCpuView->add(now, m_cpu.process, interval);
     updateBottleneck(c, now);
 
     const bool live = c && c->presenting(now);
@@ -3032,12 +2964,12 @@ void GpuView::updateKpis(const FrameClient *c, int64_t now)
         clocks += (clocks.isEmpty() ? QString() : QStringLiteral(" · "))
                   + QStringLiteral("P%1").arg(m_pstate);
     m_kpis[GpuMax]->setValue(haveGpu ? number(s.gpuMax) : QStringLiteral("–"), tr("fps"), clocks);
-    m_kpis[Busiest]->setValue(m_cpu.ok ? number(smooth("kpi-busiest", m_cpu.busiest, now), 1)
+    m_kpis[Busiest]->setValue(m_frameRecorder->cpu().ok ? number(smooth("kpi-busiest", m_frameRecorder->cpu().busiest, now), 1)
                                        : QStringLiteral("–"),
                               tr("%"),
-                              m_cpu.ok ? QString::fromStdString(m_cpu.busiestName) : QString(),
-                              m_kpiGlow[Busiest].update(now, m_cpu.ok && m_cpu.busiest > 90));
-    m_kpis[ProcessCpu]->setValue(m_cpu.ok ? number(smooth("kpi-process", m_cpu.process, now), 2)
+                              m_frameRecorder->cpu().ok ? QString::fromStdString(m_frameRecorder->cpu().busiestName) : QString(),
+                              m_kpiGlow[Busiest].update(now, m_frameRecorder->cpu().ok && m_frameRecorder->cpu().busiest > 90));
+    m_kpis[ProcessCpu]->setValue(m_frameRecorder->cpu().ok ? number(smooth("kpi-process", m_frameRecorder->cpu().process, now), 2)
                                           : QStringLiteral("–"),
                                  tr("cores"), tr("all threads"));
     m_kpis[Waiting]->setValue(std::isnan(s.acquire10s) ? QStringLiteral("–")
@@ -3112,7 +3044,6 @@ QComboBox *GpuView::newClientBox(QWidget *parent)
         const auto &clients = m_frames->clients();
         if (index < 0 || size_t(index) >= clients.size())
             return;
-        m_clientPicked = true;
         selectClient(clients[size_t(index)].get());
     });
     m_clientBoxes.push_back(box);
@@ -3121,12 +3052,12 @@ QComboBox *GpuView::newClientBox(QWidget *parent)
 
 void GpuView::buildBottleneckPage()
 {
-    m_gpuShareView = newStore();
-    m_waitShareView = newStore();
-    m_delayView = newStore();
-    m_stallView = newStore();
-    for (SeriesStore *&store : m_verdictViews)
-        store = newStore();
+    m_gpuShareView = &m_frameRecorder->gpuShare();
+    m_waitShareView = &m_frameRecorder->waitShare();
+    m_delayView = &m_frameRecorder->delay();
+    m_stallView = &m_frameRecorder->stall();
+    for (int v = 0; v < FrameRecorder::kVerdicts; ++v)
+        m_verdictViews[v] = &m_frameRecorder->verdict(v);
 
     m_bottleneckPage = new QWidget(this);
     auto *layout = new QVBoxLayout(m_bottleneckPage);
@@ -3321,104 +3252,24 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
 {
     if (!m_gpuShareView)
         return;
-    const int64_t interval = kSampleMs * int64_t(1000000);
     using namespace bottleneck;
-    Result result;
-    FrameClient::Window w;
-    const PressureSource::Share ioC = m_ioCgroup.sample(now), memC = m_memoryCgroup.sample(now);
-    const PressureSource::Share ioS = m_ioSystem.sample(now), memS = m_memorySystem.sample(now);
-    const PressureSource::Share cpuC = m_cpuCgroup.sample(now), cpuS = m_cpuSystem.sample(now);
-    const double systemCores = m_systemCpu.sample();
-    double faults = 0;
-    for (const auto &u : m_cpu.top)
-        faults += u.majorFaults;
-    if (c && c->presenting(now)) {
-        w = c->window(now, 1'000'000'000LL);
-        Input in;
-        in.frameMs = w.frameMs;
-        in.jitter = w.jitter;
-        in.blockedMs = w.blockedMs;
-        in.gpuMs = w.gpuMs;
-        in.gpuShare = w.gpuShare;
-        in.vsync = c->presentMode == 2 || c->presentMode == 3;    // FIFO, FIFO relaxed
-        in.spike = w.spike;
-        in.ioStall = ioC.some;
-        in.memoryStall = memC.some;
-        in.systemIoStall = ioS.some;
-        in.systemMemoryStall = memS.some;
-        in.majorFaults = m_cpu.ok ? faults : NAN;
-        in.cpuPressure = cpuC.some;
-        in.systemCpuPressure = cpuS.some;
-        in.processCores = m_cpu.ok ? m_cpu.process : NAN;
-        in.systemBusyCores = systemCores;
-        in.busyThreads = m_cpu.ok ? m_cpu.busyThreads : 0;
-        in.cpuThrottled = m_recorder->cpu().last().packageThrottled || m_recorder->cpu().last().coreThrottled;
-        in.cpuPowerLimited = m_recorder->cpu().last().powerLimited;
-        if (m_cpu.ok) {
-            in.busiest = m_cpu.busiest;
-            in.busiestName = m_cpu.busiestName;
-            in.busiestDelay = m_cpu.busiestDelay;
-        }
-        result = classify(in);
-    }
-    m_gpuShareView->add(now, 100 * w.gpuShare, interval);
-    m_waitShareView->add(now, 100 * w.blockedMs / w.frameMs, interval);
-    m_delayView->add(now, m_cpu.ok ? m_cpu.busiestDelay : NAN, interval);
-    const bool cgroupSeen = !m_ioCgroup.path().empty();
-    const double io = cgroupSeen ? ioC.some : ioS.some, memory = cgroupSeen ? memC.some : memS.some;
-    const double stall = std::isnan(io) && std::isnan(memory)
-                             ? NAN
-                             : 100 * std::max(std::isnan(io) ? 0.0 : io, std::isnan(memory) ? 0.0 : memory);
-    m_stallView->add(now, c && !c->ended ? stall : NAN, interval);
-    for (int v = 0; v < 7; ++v)
-        m_verdictViews[v]->add(now, result.verdict == Verdict::None ? NAN : double(int(result.verdict) == v + 1),
-                               interval);
+    const FrameRecorder::Inputs &in = m_frameRecorder->inputs();
+    const FrameClient::Window &w = in.window;
+    const PressureSource::Share &ioC = in.ioCgroup, &memC = in.memoryCgroup, &ioS = in.ioSystem,
+                                &memS = in.memorySystem, &cpuC = in.cpuCgroup, &cpuS = in.cpuSystem;
+    const double systemCores = in.systemCores, faults = in.majorFaults;
+    const bool cgroupSeen = in.cgroupSeen;
+    const double stall = in.stall;
     // Without frames (the client paused, or ending) the page keeps its last
     // verdict, table and values rather than going blank.
     const bool presenting = c && c->presenting(now);
-    // Who the other load is: a scan of all processes, once a second and
-    // only while the verdict is (or just turned) other load.
-    if (presenting) {
-        if (result.verdict == Verdict::Contention || m_shownVerdict.verdict == Verdict::Contention) {
-            if (now - m_processCpu.lastNs() >= ::ProcessCpu::kInterval)
-                m_otherLoad = m_processCpu.sample(now, c->pid);
-        } else if (m_processCpu.lastNs()) {
-            m_processCpu.reset();
-            m_otherLoad.clear();
-        }
-    }
-    if (presenting)
-        m_ranking.update(now, m_cpu.top);
-
-    // Shown: the most frequent verdict of the last 2 s, so one odd
-    // sample doesn't flip it.
-    if (presenting || !c)
-        m_verdicts.push_back(result);
-    while (m_verdicts.size() > 8)
-        m_verdicts.pop_front();
-    // One count per Verdict, CpuAll the last.
-    constexpr int kVerdicts = int(Verdict::CpuAll) + 1;
-    int counts[kVerdicts] = {};
-    for (const Result &r : m_verdicts)
-        ++counts[int(r.verdict)];
-    int best = 0;
-    for (int v = 1; v < kVerdicts; ++v) {
-        if (counts[v] > counts[best] || (best == 0 && counts[v] > 0))
-            best = v;
-    }
-    m_shownVerdict = Result();
-    for (auto it = m_verdicts.rbegin(); it != m_verdicts.rend(); ++it) {
-        if (int(it->verdict) == best) {
-            m_shownVerdict = *it;
-            break;
-        }
-    }
-    const QString text = QString::fromStdString(label(m_shownVerdict));
+    const Result &verdict = m_frameRecorder->shownVerdict();
+    const QString text = QString::fromStdString(label(verdict));
     // "cc1plus ×12 5.2 cores, firefox 1.1, kworker 0.3"
     QString otherLoad;
-    if (m_shownVerdict.verdict == Verdict::Contention) {
+    if (verdict.verdict == Verdict::Contention) {
         QStringList names;
-        for (const ::ProcessCpu::Group &g : m_otherLoad) {
+        for (const ::ProcessCpu::Group &g : m_frameRecorder->otherLoad()) {
             QString name = QString::fromStdString(g.name);
             if (g.processes > 1)
                 name += QStringLiteral(" ×%1").arg(g.processes);
@@ -3429,14 +3280,14 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
 
     // The tooltip: what the verdict rests on.
     QStringList tip;
-    if (m_shownVerdict.verdict != Verdict::None) {
-        tip << tr("Bottleneck: %1").arg(text) << tr("Rule: %1").arg(QLatin1String(m_shownVerdict.rule));
+    if (verdict.verdict != Verdict::None) {
+        tip << tr("Bottleneck: %1").arg(text) << tr("Rule: %1").arg(QLatin1String(verdict.rule));
         if (!otherLoad.isEmpty())
             tip << tr("Busiest other processes: %1").arg(otherLoad);
         tip << tr("Frame time %1 ms, GPU time %2 ms (%3 %), waiting %4 ms per frame")
                    .arg(number(w.frameMs, 1), number(w.gpuMs, 2), number(100 * w.gpuShare),
                         number(w.blockedMs, 1));
-        for (const auto &u : m_cpu.top)
+        for (const auto &u : m_frameRecorder->cpu().top)
             tip << tr("%1: %2 % of a core, run delay %3 %%4")
                        .arg(QString::fromStdString(u.name), number(u.cpu), number(u.delay),
                             u.foreign ? tr(" (overlay, ignored)") : QString());
@@ -3448,8 +3299,8 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
             << tr("Waits for a core, the application's cgroup: %1 %%2; system-wide: %3 %")
                    .arg(pct(cpuC.some), cgroupSeen ? QString() : tr(" (out of sight)"), pct(cpuS.some))
             << tr("Cores busy: %1 by the application, %2 of %3 in all")
-                   .arg(number(m_cpu.ok ? m_cpu.process : NAN, 1), number(systemCores, 1))
-                   .arg(m_systemCpu.cores())
+                   .arg(number(m_frameRecorder->cpu().ok ? m_frameRecorder->cpu().process : NAN, 1), number(systemCores, 1))
+                   .arg(in.cores)
             << tr("Major page faults: %1/s; longest frame %2 × the median")
                    .arg(number(faults, 0), number(w.spike, 1));
         if (m_recorder->cpu().sensors().hasThrottle())
@@ -3462,8 +3313,8 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
                         : tr("CPU package power: %1 W (limits %2 W long term, %3 W short term)")
                               .arg(number(m_recorder->cpu().last().power, 0), number(m_recorder->cpu().sensors().longTermLimit(), 0),
                                    number(m_recorder->cpu().sensors().shortTermLimit(), 0)));
-        if (!m_shownVerdict.certain)
-            tip << (m_shownVerdict.verdict == Verdict::Io
+        if (!verdict.certain)
+            tip << (verdict.verdict == Verdict::Io
                         ? tr("The application's cgroup is out of sight: from the system's pressure, "
                              "a guess.")
                         : tr("No GPU time: the gpuwatch layer could not measure it, so the verdict is "
@@ -3477,12 +3328,12 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
         return;
     m_bottleneckStale = false;
     m_verdict->setText(text.isEmpty() ? tr("No frames") : text);
-    const QString rule = m_shownVerdict.verdict == Verdict::None
+    const QString rule = verdict.verdict == Verdict::None
                              ? QString()
                              : otherLoad.isEmpty()
-                                 ? tr("over the last second: %1").arg(QLatin1String(m_shownVerdict.rule))
+                                 ? tr("over the last second: %1").arg(QLatin1String(verdict.rule))
                                  : tr("%1 · over the last second: %2")
-                                       .arg(otherLoad, QLatin1String(m_shownVerdict.rule));
+                                       .arg(otherLoad, QLatin1String(verdict.rule));
     // Elided to the room it has; the whole rule is in the tooltip.
     m_verdictRule->setFullText(rule);
     // The dot in the verdict's colour of the bar under the first chart.
@@ -3491,11 +3342,11 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
                                       Category::Memory, Category::Power};
     const Theme theme = Theme::fromPalette(palette());
     QPalette dot = m_verdictDot->palette();
-    if (const QColor c = theme.color(colors[int(m_shownVerdict.verdict)]); dot.color(QPalette::WindowText) != c) {
+    if (const QColor c = theme.color(colors[int(verdict.verdict)]); dot.color(QPalette::WindowText) != c) {
         dot.setColor(QPalette::WindowText, c);
         m_verdictDot->setPalette(dot);
     }
-    m_verdictDot->setVisible(m_shownVerdict.verdict != Verdict::None);
+    m_verdictDot->setVisible(verdict.verdict != Verdict::None);
     QPalette muted = m_verdictRule->palette();
     if (const QColor c = Theme::fromPalette(palette()).muted; muted.color(QPalette::WindowText) != c) {
         muted.setColor(QPalette::WindowText, c);
@@ -3509,11 +3360,11 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
     // Shown numbers smoothed over about a second, as on the other cards.
     auto shown = [&](const char *key, double v) { return number(smooth(key, v, now), 1); };
     m_gpuShareCard->setValue(shown("bn-gpu", 100 * w.gpuShare), tr("%"));
-    m_gpuShareCard->setSecondValue(shown("bn-busiest", m_cpu.ok ? m_cpu.busiest : NAN), tr("%"));
+    m_gpuShareCard->setSecondValue(shown("bn-busiest", m_frameRecorder->cpu().ok ? m_frameRecorder->cpu().busiest : NAN), tr("%"));
     m_waitCard->setValue(shown("bn-wait", 100 * w.blockedMs / w.frameMs), tr("%"));
-    m_waitCard->setSecondValue(shown("bn-delay", m_cpu.ok ? m_cpu.busiestDelay : NAN), tr("%"));
+    m_waitCard->setSecondValue(shown("bn-delay", m_frameRecorder->cpu().ok ? m_frameRecorder->cpu().busiestDelay : NAN), tr("%"));
     m_waitCard->setThirdValue(shown("bn-stall", stall), tr("%"));
-    const auto &rows = m_ranking.rows();
+    const auto &rows = m_frameRecorder->ranking().rows();
     for (size_t r = 0; r < m_threadRows.size(); ++r) {
         const bool have = r < rows.size();
         const auto *u = have ? &rows[r] : nullptr;
@@ -3576,7 +3427,7 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
         it = listed ? std::next(it) : m_threadGlow.erase(it);
     }
     // The I/O wait column only with delay accounting.
-    const bool ioWait = m_threadCpu.hasIoWait();
+    const bool ioWait = m_frameRecorder->hasIoWait();
     if (QLayoutItem *head = m_threadGrid->itemAtPosition(0, 6); head && head->widget())
         head->widget()->setVisible(ioWait);
     for (const auto &row : m_threadRows)
