@@ -1828,8 +1828,12 @@ void MainWindow::buildCpuPage()
     m_cpuDetail->addReference(tr("Clock"), m_cpuCoreCard, {}, m_cpuDetail->series()[2]);
     if (m_cpuSensors.hasPowerZone())
         m_cpuDetail->addReference(tr("Power"), m_cpuPowerCard, {0}, m_cpuDetail->series()[4]);
-    if (m_fanCard && !m_fanCard->chart()->series().empty())
-        m_cpuDetail->addReference(tr("Fans"), m_fanCard, {}, {tr("Fans"), m_fanCard->chart()->series().front().store, QString(), 0});
+    if (m_fanCard && !m_fanCard->chart()->series().empty()) {
+        // The first line: the GPU's first fan in %, else a system fan in rpm.
+        const QString unit = m_nvmlFans > 0 ? tr("%") : tr("rpm");
+        m_cpuDetail->addReference(tr("Fans"), m_fanCard, {},
+                                  {tr("Fans"), m_fanCard->chart()->series().front().store, unit, 0});
+    }
     // Throttling as a strip: the share of each bucket the package and the
     // most throttled core were held back.
     if (m_cpuSensors.hasThrottle())
