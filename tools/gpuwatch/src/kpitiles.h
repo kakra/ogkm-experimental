@@ -6,6 +6,8 @@
 
 #include <vector>
 
+#include "theme.h"
+
 class QLabel;
 
 // A small card with one figure: a muted label, the value in large with its
@@ -18,8 +20,11 @@ public:
     // warn 0..1: how strongly the value shows in the warning colour (see
     // Glow), 0 neutral.
     void setValue(const QString &value, const QString &unit, const QString &detail, double warn = 0);
-    // A tooltip that changes with the values, after the fixed one.
+    // A tooltip that changes with the values, after the fixed one; rich
+    // text if it starts with a tag.
     void setDetails(const QString &text);
+    // The warning colour, red (Pressure) unless set.
+    void setWarnColor(Category color);
 
 protected:
     void paintEvent(QPaintEvent *event) override;
@@ -33,6 +38,7 @@ private:
     QLabel *m_unit = nullptr;
     QLabel *m_detail = nullptr;
     double m_warn = 0;
+    Category m_warnColor = Category::Pressure;
     QString m_toolTip;
 };
 

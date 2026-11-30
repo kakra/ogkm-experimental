@@ -36,6 +36,7 @@ public:
         int decimals = 0;
         bool counter = false;   // counts per sample: shown as rate per second
         double scale = 1.0;     // stored value * scale = shown value
+        QString group = QString();  // the table it goes in, with this heading
     };
 
     DetailView(SensorCard *overview, std::vector<Series> series, QWidget *parent = nullptr);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "detailview.h"
 
+
 #include <QButtonGroup>
 #include <QFont>
 #include <QPainter>
@@ -46,6 +47,73 @@ protected:
     }
 };
 
+// The tables of a detail page: beside each other where they fit, the
+// first at the left and the last at the right edge with the spare width
+// between them; below each other, all at the right edge, where not.
+class Tables : public QWidget
+{
+public:
+    explicit Tables(QWidget *parent)
+        : QWidget(parent)
+    {
+        m_grid = new QGridLayout(this);
+        m_grid->setContentsMargins(0, 0, 0, 0);
+        m_grid->setHorizontalSpacing(24);
+        m_grid->setVerticalSpacing(12);
+    }
+    void add(QWidget *table)
+    {
+        m_tables.push_back(table);
+        place(true);
+    }
+    QSize minimumSizeHint() const override
+    {
+        int width = 0;
+        for (QWidget *t : m_tables)
+            width = std::max(width, t->minimumSizeHint().width());
+        return {width, QWidget::minimumSizeHint().height()};
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *event) override
+    {
+        QWidget::resizeEvent(event);
+        int needed = 0;
+        for (QWidget *t : m_tables)
+            needed += t->sizeHint().width();
+        needed += int(m_tables.size() - 1) * m_grid->horizontalSpacing();
+        const bool beside = m_tables.size() > 1 && needed <= width();
+        if (beside != m_beside)
+            place(beside);
+    }
+
+private:
+    void place(bool beside)
+    {
+        m_beside = beside;
+        for (QWidget *t : m_tables)
+            m_grid->removeWidget(t);
+        for (int c = 0; c < m_grid->columnCount(); ++c)
+            m_grid->setColumnStretch(c, 0);
+        if (m_tables.size() == 1 || !beside) {
+            // At the right edge, one below the other.
+            for (size_t i = 0; i < m_tables.size(); ++i)
+                m_grid->addWidget(m_tables[i], int(i), 1, Qt::AlignRight | Qt::AlignTop);
+            m_grid->setColumnStretch(0, 1);
+            return;
+        }
+        // The first left, the others right, the stretch between.
+        m_grid->addWidget(m_tables.front(), 0, 0, Qt::AlignLeft | Qt::AlignTop);
+        m_grid->setColumnStretch(1, 1);
+        for (size_t i = 1; i < m_tables.size(); ++i)
+            m_grid->addWidget(m_tables[i], 0, int(i) + 1, Qt::AlignRight | Qt::AlignTop);
+    }
+
+    QGridLayout *m_grid;
+    std::vector<QWidget *> m_tables;
+    bool m_beside = false;
+};
+
 } // namespace
 
 DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget *parent)
@@ -55,58 +123,80 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
     m_card = new SensorCard(overview->title(), overview->source(), overview->category(), this);
     overview->addMirror(m_card);
 
-    // Min, max and mean per series and window, in tabular figures.
-    auto *table = new QWidget(this);
-    auto *grid = new QGridLayout(table);
-    grid->setContentsMargins(14, 4, 14, 4);
-    grid->setHorizontalSpacing(18);
-    grid->setVerticalSpacing(6);
+    // Min, max and mean per series and window, in tabular figures; one
+    // table per group of series, side by side where they fit.
     QFont figures = font();
     figures.setFeature(QFont::Tag("tnum"), 1);
     QFont head = font();
     head.setPointSizeF(head.pointSizeF() * 0.85);
+    QFont heading = font();
+    heading.setBold(true);
     const QColor muted = Theme::fromPalette(palette()).muted;
-    auto mutedLabel = [&](const QString &text, Qt::Alignment align) {
-        auto *l = new QLabel(text, table);
-        l->setFont(head);
-        l->setForegroundRole(QPalette::WindowText);
-        QPalette p = l->palette();
-        p.setColor(QPalette::WindowText, muted);
-        l->setPalette(p);
-        l->setAlignment(align);
-        m_mutedLabels.push_back(l);
-        return l;
-    };
-    const QString windows[] = {tr("10 s"), tr("1 min"), tr("15 min")};
-    for (int w = 0; w < 3; ++w)
-        grid->addWidget(mutedLabel(windows[w], Qt::AlignCenter), 0, 1 + 3 * w, 1, 3);
-    const QString columns[] = {tr("min"), tr("max"), tr("avg")};
-    for (int c = 0; c < 9; ++c)
-        grid->addWidget(mutedLabel(columns[c % 3], Qt::AlignRight), 1, 1 + c);
-    int row = 2;
+    std::vector<QString> groups;
     for (const auto &s : m_series) {
-        auto *name = new QLabel(s.counter ? tr("%1 (/s)").arg(s.name)
-                                          : QStringLiteral("%1 (%2)").arg(s.name, s.unit),
-                                table);
-        name->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-        grid->addWidget(name, row, 0);
-        std::vector<QLabel *> cells;
-        for (int c = 0; c < 9; ++c) {
-            auto *cell = new QLabel(QStringLiteral("–"), table);
-            cell->setFont(figures);
-            cell->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            grid->addWidget(cell, row, 1 + c);
-            cells.push_back(cell);
+        if (std::find(groups.begin(), groups.end(), s.group) == groups.end())
+            groups.push_back(s.group);
+    }
+    auto *tables = new Tables(this);
+    m_cells.resize(m_series.size());
+    for (const QString &group : groups) {
+        auto *table = new QWidget(tables);
+        auto *grid = new QGridLayout(table);
+        grid->setContentsMargins(14, 4, 14, 4);
+        grid->setHorizontalSpacing(18);
+        grid->setVerticalSpacing(6);
+        auto mutedLabel = [&](const QString &text, Qt::Alignment align) {
+            auto *l = new QLabel(text, table);
+            l->setFont(head);
+            l->setForegroundRole(QPalette::WindowText);
+            QPalette p = l->palette();
+            p.setColor(QPalette::WindowText, muted);
+            l->setPalette(p);
+            l->setAlignment(align);
+            m_mutedLabels.push_back(l);
+            return l;
+        };
+        int row = 0;
+        if (!group.isEmpty()) {
+            auto *title = new QLabel(group, table);
+            title->setFont(heading);
+            grid->addWidget(title, row++, 0, 1, 10, Qt::AlignLeft);
         }
-        m_cells.push_back(std::move(cells));
+        const QString windows[] = {tr("10 s"), tr("1 min"), tr("15 min")};
+        for (int w = 0; w < 3; ++w)
+            grid->addWidget(mutedLabel(windows[w], Qt::AlignCenter), row, 1 + 3 * w, 1, 3);
         ++row;
+        const QString columns[] = {tr("min"), tr("max"), tr("avg")};
+        for (int c = 0; c < 9; ++c)
+            grid->addWidget(mutedLabel(columns[c % 3], Qt::AlignRight), row, 1 + c);
+        ++row;
+        for (size_t i = 0; i < m_series.size(); ++i) {
+            const auto &s = m_series[i];
+            if (s.group != group)
+                continue;
+            auto *name = new QLabel(s.counter ? tr("%1 (/s)").arg(s.name)
+                                              : QStringLiteral("%1 (%2)").arg(s.name, s.unit),
+                                    table);
+            name->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            grid->addWidget(name, row, 0);
+            std::vector<QLabel *> cells;
+            for (int c = 0; c < 9; ++c) {
+                auto *cell = new QLabel(QStringLiteral("–"), table);
+                cell->setFont(figures);
+                cell->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                grid->addWidget(cell, row, 1 + c);
+                cells.push_back(cell);
+            }
+            m_cells[i] = std::move(cells);
+            ++row;
+        }
+        tables->add(table);
     }
     // A compact block: the names right next to the numbers, spare width
-    // outside the table.
+    // outside the tables.
     auto *tableRow = new QHBoxLayout;
     tableRow->setContentsMargins(0, 0, 0, 0);
-    tableRow->addStretch(1);
-    tableRow->addWidget(table);
+    tableRow->addWidget(tables, 1);
 
     // The reference: one line with name, value and chips, and the chart;
     // hidden until an option is added.

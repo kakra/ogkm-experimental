@@ -76,9 +76,20 @@ void KpiTile::setValue(const QString &value, const QString &unit, const QString 
 
 void KpiTile::setDetails(const QString &text)
 {
-    const QString tip = text.isEmpty() ? m_toolTip : m_toolTip + QStringLiteral("\n\n") + text;
+    // Rich text details (a table) take the fixed text along as rich text.
+    const bool rich = text.startsWith(QLatin1Char('<'));
+    const QString fixed = rich ? QStringLiteral("<p>%1</p>").arg(m_toolTip.toHtmlEscaped().replace(
+                                     QLatin1Char('\n'), QStringLiteral("<br>")))
+                               : m_toolTip;
+    const QString tip = text.isEmpty() ? m_toolTip : fixed + (rich ? QString() : QStringLiteral("\n\n")) + text;
     if (toolTip() != tip)
         setToolTip(tip);
+}
+
+void KpiTile::setWarnColor(Category color)
+{
+    m_warnColor = color;
+    applyColors();
 }
 
 void KpiTile::paintEvent(QPaintEvent *)
@@ -110,7 +121,7 @@ void KpiTile::applyColors()
     set(m_unit, theme.muted);
     set(m_detail, theme.muted);
     // The warning colour mixed into the text colour by its strength.
-    const QColor a = theme.text, b = theme.color(Category::Pressure);
+    const QColor a = theme.text, b = theme.color(m_warnColor);
     const float t = float(std::clamp(m_warn, 0.0, 1.0));
     set(m_value, QColor::fromRgbF(a.redF() + t * (b.redF() - a.redF()), a.greenF() + t * (b.greenF() - a.greenF()),
                                   a.blueF() + t * (b.blueF() - a.blueF())));

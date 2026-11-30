@@ -17,6 +17,7 @@
 #include "cpusensors.h"
 #include "ema.h"
 #include "hwmon.h"
+#include "memstats.h"
 #include "nvml.h"
 #include "pcilink.h"
 #include "proccounters.h"
@@ -130,6 +131,32 @@ private:
     void sampleSystemFans(int64_t now);
     void showSystemFan(size_t fan);
     void sampleCpu(int64_t now);
+    // Memory: the card (video memory and RAM used) and its page with the
+    // page cache, writeback, free, swap, refaults, pressure and faults,
+    // one quantity per chart, and health tiles for fragmentation.
+    void sampleMemory(int64_t now);
+    QWidget *buildMemoryPage(DetailView *detail);
+    SensorCard *m_memoryCard = nullptr;
+    SeriesStore *m_vramStore = nullptr, *m_ramStore = nullptr, *m_cacheStore = nullptr, *m_dirtyStore = nullptr;
+    SeriesStore *m_freeStore = nullptr, *m_swapStore = nullptr, *m_refaultStore = nullptr, *m_memPsiStore = nullptr;
+    SeriesStore *m_majorStore = nullptr, *m_fragStore = nullptr, *m_compactStore = nullptr, *m_thpStore = nullptr;
+    SeriesStore *m_vramTotalStore = nullptr, *m_ramTotalStore = nullptr, *m_availStore = nullptr;
+    SeriesStore *m_memPsiFullStore = nullptr;
+    std::vector<SensorCard *> m_memoryRefCards;     // hidden sources of the page's references
+    std::vector<KpiTile *> m_memoryTiles;           // fragmentation, compaction, THP, refaults, pressure
+    memstats::MemInfo m_mem;
+    memstats::VmStat m_lastVm;
+    int64_t m_lastVmNs = 0;
+    std::vector<uint64_t> m_buddy;
+    PressureSource m_memoryPressure;
+    // (time, swap used GiB, compact stalls, THP fallbacks), the last 10 s
+    struct MemoryPoint
+    {
+        int64_t t;
+        double swap;
+        uint64_t compact, thp;
+    };
+    std::deque<MemoryPoint> m_memoryHistory;
     // The overview's cards in their order, in two columns, three on a wide
     // window.
     void relayoutGrid();
