@@ -61,7 +61,7 @@ class WindowFrame;
 // 2 dark), in a colour.
 QIcon schemeIcon(int scheme, const QColor &color, qreal dpr);
 
-class MainWindow : public QMainWindow
+class GpuView : public QMainWindow
 {
     Q_OBJECT
 
@@ -74,8 +74,8 @@ public:
         bool serverDecorations = false;     // force the window manager's frame
     };
 
-    explicit MainWindow(const Options &options, QWidget *parent = nullptr);
-    ~MainWindow() override;
+    explicit GpuView(const Options &options, QWidget *parent = nullptr);
+    ~GpuView() override;
 
 protected:
     void changeEvent(QEvent *event) override;

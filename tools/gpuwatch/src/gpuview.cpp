@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-#include "mainwindow.h"
+#include "gpuview.h"
 
 #include "gpuchannel.h"
 
@@ -292,7 +292,7 @@ QString megabytesPerSec(double bytesPerSec)
 
 } // namespace
 
-MainWindow::MainWindow(const Options &options, QWidget *parent)
+GpuView::GpuView(const Options &options, QWidget *parent)
     : QMainWindow(parent)
     , m_options(options)
 {
@@ -649,13 +649,13 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
 
     m_sampleTimer = new QTimer(this);
     m_sampleTimer->setTimerType(Qt::PreciseTimer);
-    connect(m_sampleTimer, &QTimer::timeout, this, &MainWindow::sample);
+    connect(m_sampleTimer, &QTimer::timeout, this, &GpuView::sample);
     m_sampleTimer->start(kSampleMs);
 
     // The choices of the last run.
     QSettings settings;
     m_redrawTimer = new QTimer(this);
-    connect(m_redrawTimer, &QTimer::timeout, this, &MainWindow::redraw);
+    connect(m_redrawTimer, &QTimer::timeout, this, &GpuView::redraw);
     setRedrawRate(settings.value(QStringLiteral("redrawRate"), 4).toInt());
     smooth->setChecked(settings.value(QStringLiteral("smooth"), false).toBool());
     average->setChecked(settings.value(QStringLiteral("average"), true).toBool());
@@ -672,14 +672,14 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     watchConfig();
 
     m_statusTimer = new QTimer(this);
-    connect(m_statusTimer, &QTimer::timeout, this, &MainWindow::updateStatus);
+    connect(m_statusTimer, &QTimer::timeout, this, &GpuView::updateStatus);
     m_statusTimer->start(1000);
 
     sample();
     updateStatus();
 }
 
-MainWindow::~MainWindow()
+GpuView::~GpuView()
 {
     if (m_nvml)
         m_nvml->stop();
@@ -780,7 +780,7 @@ QIcon schemeIcon(int scheme, const QColor &color, qreal dpr)
     return QIcon(pm);
 }
 
-QIcon MainWindow::tinted(const QIcon &icon, bool checkable) const
+QIcon GpuView::tinted(const QIcon &icon, bool checkable) const
 {
     // The icon theme's monochrome icons in our colours, so they read on a
     // dark palette too: for a checkable button muted when off and in the
@@ -809,7 +809,7 @@ QIcon MainWindow::tinted(const QIcon &icon, bool checkable) const
     return result;
 }
 
-void MainWindow::takeScreenshot(bool ask)
+void GpuView::takeScreenshot(bool ask)
 {
     const int page = m_pages->currentIndex();
     if (page > 0 && size_t(page - 1) < m_details.size())
@@ -849,7 +849,7 @@ void MainWindow::takeScreenshot(bool ask)
     m_shotTimer->start();
 }
 
-void MainWindow::updatePinButton()
+void GpuView::updatePinButton()
 {
     if (!m_pin)
         return;
@@ -878,7 +878,7 @@ void MainWindow::updatePinButton()
     m_pin->setIcon(icon);
 }
 
-void MainWindow::updatePauseIcon()
+void GpuView::updatePauseIcon()
 {
     const QIcon icon = QIcon::fromTheme(QStringLiteral("media-playback-pause"));
     if (!icon.isNull() && m_pause)
@@ -894,7 +894,7 @@ void MainWindow::updatePauseIcon()
     }
 }
 
-void MainWindow::setColorScheme(ColorScheme scheme)
+void GpuView::setColorScheme(ColorScheme scheme)
 {
     m_scheme = scheme;
     const Qt::ColorScheme requested = scheme == ColorScheme::Light  ? Qt::ColorScheme::Light
@@ -908,7 +908,7 @@ void MainWindow::setColorScheme(ColorScheme scheme)
     syncSettingsPage();
 }
 
-void MainWindow::applySchemePalette()
+void GpuView::applySchemePalette()
 {
     if (m_scheme == ColorScheme::Auto) {
         // An empty palette: every role from the platform theme, which
@@ -923,7 +923,7 @@ void MainWindow::applySchemePalette()
     QApplication::setPalette(schemePalette(m_scheme == ColorScheme::Dark));
 }
 
-void MainWindow::updateThemeButton()
+void GpuView::updateThemeButton()
 {
     const int s = int(m_scheme);
     // Own icons: the icon themes draw these in colour, or not at all.
@@ -933,7 +933,7 @@ void MainWindow::updateThemeButton()
     m_themeButton->setToolTip(tr("Colour scheme: %1").arg(state[s]));
 }
 
-void MainWindow::openGpu()
+void GpuView::openGpu()
 {
     m_gpus = findGpus();
     // --hwmon names the device; its GPU is the one of the PCI device.
@@ -975,7 +975,7 @@ void MainWindow::openGpu()
         m_gpuProblem = QString::fromStdString(m_channel->problem());
 }
 
-void MainWindow::updateDeviceLabel()
+void GpuView::updateDeviceLabel()
 {
     if (m_gpuDevice.pci.empty()) {
         m_device->setText(tr("No GPU"));
@@ -1005,7 +1005,7 @@ void MainWindow::updateDeviceLabel()
         m_gpuChoice->setToolTip(m_device->toolTip());
 }
 
-void MainWindow::buildGpuChoice()
+void GpuView::buildGpuChoice()
 {
     // Only with a choice, and not where --hwmon named the device.
     if (m_gpus.size() < 2 || !m_options.hwmonDir.empty())
@@ -1036,7 +1036,7 @@ void MainWindow::buildGpuChoice()
             [this](int index) { switchGpu(m_gpuChoice->itemData(index).toString()); });
 }
 
-void MainWindow::switchGpu(const QString &pci)
+void GpuView::switchGpu(const QString &pci)
 {
     if (pci.toStdString() == m_gpuDevice.pci)
         return;
@@ -1049,7 +1049,7 @@ void MainWindow::switchGpu(const QString &pci)
         close();
 }
 
-void MainWindow::changeEvent(QEvent *event)
+void GpuView::changeEvent(QEvent *event)
 {
     // Also when the window manager changes the state.
     if (event->type() == QEvent::WindowStateChange) {
@@ -1078,7 +1078,7 @@ void MainWindow::changeEvent(QEvent *event)
     QMainWindow::changeEvent(event);
 }
 
-void MainWindow::updateFrame()
+void GpuView::updateFrame()
 {
     if (!m_clientDecorations)
         return;
@@ -1091,7 +1091,7 @@ void MainWindow::updateFrame()
     update();
 }
 
-void MainWindow::paintEvent(QPaintEvent *event)
+void GpuView::paintEvent(QPaintEvent *event)
 {
     if (!m_clientDecorations) {
         QMainWindow::paintEvent(event);
@@ -1113,7 +1113,7 @@ void MainWindow::paintEvent(QPaintEvent *event)
     p.fillPath(path.simplified(), window);
 }
 
-void MainWindow::updateFullScreenButton()
+void GpuView::updateFullScreenButton()
 {
     const bool on = isFullScreen();
     m_fullScreen->setChecked(on);
@@ -1124,14 +1124,14 @@ void MainWindow::updateFullScreenButton()
     m_fullScreen->setText(icon.isNull() ? tr("Fullscreen") : QString());
 }
 
-void MainWindow::resizeEvent(QResizeEvent *event)
+void GpuView::resizeEvent(QResizeEvent *event)
 {
     QMainWindow::resizeEvent(event);
     // Below this the sidebar shows its colour squares only.
     m_sidebar->setCollapsed(width() < 1000);
 }
 
-int MainWindow::gridColumns() const
+int GpuView::gridColumns() const
 {
     // As many columns as the widest card's minimum fits beside
     // each other, with the spacing and margins, and room for the vertical
@@ -1149,7 +1149,7 @@ int MainWindow::gridColumns() const
     return 1;
 }
 
-void MainWindow::relayoutGrid()
+void GpuView::relayoutGrid()
 {
     // The categories, GPU and CPU side by side in each, in a fixed order;
     // Frames last, as it shows only while an application presents.
@@ -1175,7 +1175,7 @@ void MainWindow::relayoutGrid()
     m_overviewScroll->widget()->updateGeometry();
 }
 
-void MainWindow::showPage(int page)
+void GpuView::showPage(int page)
 {
     m_pages->setCurrentIndex(page);
     m_sidebar->setCurrent(page);
@@ -1187,7 +1187,7 @@ void MainWindow::showPage(int page)
         m_details[size_t(page - 1)]->refresh(monotonicNs());
 }
 
-void MainWindow::buildDetails()
+void GpuView::buildDetails()
 {
     if (m_detailsBuilt)
         return;
@@ -1512,7 +1512,7 @@ void MainWindow::buildDetails()
         showPage(m_settingsPage);
 }
 
-bool MainWindow::eventFilter(QObject *watched, QEvent *event)
+bool GpuView::eventFilter(QObject *watched, QEvent *event)
 {
     // Three columns of cards on a wide overview, so a Full HD screen shows
     // all of them, the Frames card included, without scrolling.
@@ -1524,7 +1524,7 @@ bool MainWindow::eventFilter(QObject *watched, QEvent *event)
     return QMainWindow::eventFilter(watched, event);
 }
 
-void MainWindow::updateStatusLayout()
+void GpuView::updateStatusLayout()
 {
     // Everything at full width: the LEDs with full labels, the sources with
     // names, the long self CPU text. Short of that the sources and the self
@@ -1544,7 +1544,7 @@ void MainWindow::updateStatusLayout()
     updateSelfText();
 }
 
-void MainWindow::updateSelfText()
+void GpuView::updateSelfText()
 {
     if (std::isnan(m_selfShare))
         return;
@@ -1552,7 +1552,7 @@ void MainWindow::updateSelfText()
                                     : tr("self CPU %1 %").arg(m_selfShare, 0, 'f', 1));
 }
 
-void MainWindow::updateMinimumWidth()
+void GpuView::updateMinimumWidth()
 {
     // Never narrower than the status bar in its most compact form (LEDs
     // alone, sources as LEDs, the short self CPU text), nor than the header
@@ -1567,7 +1567,7 @@ void MainWindow::updateMinimumWidth()
         setMinimumWidth(width);
 }
 
-void MainWindow::startNvml()
+void GpuView::startNvml()
 {
     // One worker for every NVIDIA GPU, the others are done.
     std::vector<std::string> nvidia;
@@ -1606,10 +1606,10 @@ void MainWindow::startNvml()
                 updateMinimumWidth();
                 updateStatus();
             });
-    connect(m_nvml, &NvmlWorker::sampled, this, &MainWindow::nvmlSampled);
+    connect(m_nvml, &NvmlWorker::sampled, this, &GpuView::nvmlSampled);
 }
 
-void MainWindow::buildLeds()
+void GpuView::buildLeds()
 {
     using namespace NvmlReason;
     // From the comments of nvml.h where NVIDIA documents a reason; board
@@ -1677,11 +1677,11 @@ void MainWindow::buildLeds()
     m_leds->setToolTipProvider([this](int item) { return ledToolTip(item); });
 }
 
-void MainWindow::addNvmlCards()
+void GpuView::addNvmlCards()
 {
     // New cards follow the Avg button.
     auto addCard = [this](const QString &title, const QString &source, Category color) {
-        SensorCard *card = MainWindow::addCard(title, source, color);
+        SensorCard *card = GpuView::addCard(title, source, color);
         card->chart()->setShowAverage(m_showAverage);
         return card;
     };
@@ -1699,7 +1699,7 @@ void MainWindow::addNvmlCards()
                               Category::Clock, tr("Sent by the GPU"));
 }
 
-void MainWindow::addFansCard()
+void GpuView::addFansCard()
 {
     const bool system = std::any_of(m_recorder->fans().fans().fans().begin(), m_recorder->fans().fans().fans().end(),
                                     [](const SystemFans::Fan &f) { return !f.hidden; });
@@ -1739,7 +1739,7 @@ void MainWindow::addFansCard()
     }
 }
 
-void MainWindow::showSystemFan(size_t fan)
+void GpuView::showSystemFan(size_t fan)
 {
     if (!m_fanCard || m_systemFanShown[fan])
         return;
@@ -1753,7 +1753,7 @@ void MainWindow::showSystemFan(size_t fan)
     m_fanCard->chart()->addSeries({m_recorder->fans().fanStore(fan), color, ChartSeries::Kind::Gauge, m_channel->nvmlFans() > 0});
 }
 
-void MainWindow::sampleSystemFans(int64_t now)
+void GpuView::sampleSystemFans(int64_t now)
 {
     // Once a second: the Super I/O drivers refresh about that often.
     if (m_recorder->fans().readNs() != now)
@@ -1797,19 +1797,19 @@ void MainWindow::sampleSystemFans(int64_t now)
     m_fanCard->setExtraValues(extras);
 }
 
-QString MainWindow::sensorsConfigPath() const
+QString GpuView::sensorsConfigPath() const
 {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
            + QStringLiteral("/ogkm/gpuwatch-sensors.conf");
 }
 
-void MainWindow::watchConfig()
+void GpuView::watchConfig()
 {
     m_configWatcher = new QFileSystemWatcher(this);
     m_configTimer = new QTimer(this);
     m_configTimer->setSingleShot(true);
     m_configTimer->setInterval(300);
-    connect(m_configTimer, &QTimer::timeout, this, &MainWindow::reloadConfig);
+    connect(m_configTimer, &QTimer::timeout, this, &GpuView::reloadConfig);
     auto changed = [this]() { m_configTimer->start(); };
     connect(m_configWatcher, &QFileSystemWatcher::fileChanged, this, changed);
     connect(m_configWatcher, &QFileSystemWatcher::directoryChanged, this, changed);
@@ -1824,7 +1824,7 @@ void MainWindow::watchConfig()
     }
 }
 
-void MainWindow::reloadConfig()
+void GpuView::reloadConfig()
 {
     // A file replaced by renaming drops out of the watcher: again.
     for (const QString &file : {QSettings().fileName(), sensorsConfigPath(), layerConfigPath()}) {
@@ -1874,7 +1874,7 @@ void MainWindow::reloadConfig()
     syncSettingsPage();
 }
 
-void MainWindow::checkHeadValues() const
+void GpuView::checkHeadValues() const
 {
     for (const SensorCard *card : m_cards) {
         const int lines = int(card->chart()->series().size());
@@ -1884,7 +1884,7 @@ void MainWindow::checkHeadValues() const
     }
 }
 
-void MainWindow::buildCpuPage()
+void GpuView::buildCpuPage()
 {
     if (!m_recorder->cpu().sensors().hasTemperature() && !m_recorder->cpu().sensors().hasThrottle())
         return;
@@ -1960,7 +1960,7 @@ constexpr double kFragmentedAbove = 90;
 
 } // namespace
 
-QWidget *MainWindow::buildMemoryPage(DetailView *detail)
+QWidget *GpuView::buildMemoryPage(DetailView *detail)
 {
     // References, one quantity each, from hidden source cards.
     // The table row of the same store gives the reference its statistics.
@@ -2018,7 +2018,7 @@ QWidget *MainWindow::buildMemoryPage(DetailView *detail)
     return page;
 }
 
-void MainWindow::sampleMemory(int64_t now)
+void GpuView::sampleMemory(int64_t now)
 {
     const memstats::MemInfo &mem = m_recorder->memory().info();
     const std::vector<uint64_t> &buddy = m_recorder->memory().buddy();
@@ -2089,7 +2089,7 @@ void MainWindow::sampleMemory(int64_t now)
                                tr("some; full %1 %").arg(number(smooth("mem-psi-full", 100 * pressure.full, now), 1)));
 }
 
-void MainWindow::sampleCpu(int64_t now)
+void GpuView::sampleCpu(int64_t now)
 {
     const CpuSensors::Sample &s = m_recorder->cpu().last();
     if (m_cpuPageCard) {
@@ -2099,7 +2099,7 @@ void MainWindow::sampleCpu(int64_t now)
     }
 }
 
-void MainWindow::nvmlSampled(const NvmlSample &s)
+void GpuView::nvmlSampled(const NvmlSample &s)
 {
     GpuChannel *channel = m_recorder->addNvml(s, kSampleMs * int64_t(1000000));
     if (!channel || channel != m_channel)
@@ -2123,7 +2123,7 @@ void MainWindow::nvmlSampled(const NvmlSample &s)
     refreshLeds(s.t_ns);
 }
 
-void MainWindow::buildSidebarStatus(const std::function<int(const QString &)> &pageOf)
+void GpuView::buildSidebarStatus(const std::function<int(const QString &)> &pageOf)
 {
     using S = Sidebar::Status;
     std::map<int, std::vector<S>> rows;
@@ -2204,7 +2204,7 @@ void MainWindow::buildSidebarStatus(const std::function<int(const QString &)> &p
     };
 }
 
-const Activity *MainWindow::ledActivity(int led) const
+const Activity *GpuView::ledActivity(int led) const
 {
     for (const auto &r : m_reasonLeds) {
         if (r.led == led)
@@ -2223,13 +2223,13 @@ const Activity *MainWindow::ledActivity(int led) const
     return nullptr;
 }
 
-Activity::Level MainWindow::ledLevel(int led, int64_t now) const
+Activity::Level GpuView::ledLevel(int led, int64_t now) const
 {
     const Activity *a = ledActivity(led);
     return a ? a->level(now) : Activity::Level::Off;
 }
 
-void MainWindow::updateAlarms(int64_t now)
+void GpuView::updateAlarms(int64_t now)
 {
     const int64_t interval = kSampleMs * int64_t(1000000);
     const double temp = gpuValue(GpuQuantity::Temp);
@@ -2277,7 +2277,7 @@ void MainWindow::updateAlarms(int64_t now)
     }
 }
 
-void MainWindow::refreshLeds(int64_t now)
+void GpuView::refreshLeds(int64_t now)
 {
     for (const auto &r : m_reasonLeds)
         m_leds->setLevel(r.led, r.activity->level(now));
@@ -2291,7 +2291,7 @@ void MainWindow::refreshLeds(int64_t now)
         m_leds->setLevel(m_fanStopLed, m_recorder->fans().stopped().level(now));
 }
 
-QString MainWindow::ledToolTip(int item) const
+QString GpuView::ledToolTip(int item) const
 {
     const int64_t now = monotonicNs();
     auto describe = [&](const QString &name, const Activity &a) {
@@ -2350,13 +2350,13 @@ QString MainWindow::ledToolTip(int item) const
     return {};
 }
 
-SeriesStore *MainWindow::newStore()
+SeriesStore *GpuView::newStore()
 {
     m_stores.push_back(std::make_unique<SeriesStore>());
     return m_stores.back().get();
 }
 
-SensorCard *MainWindow::addCard(const QString &title, const QString &source, Category color)
+SensorCard *GpuView::addCard(const QString &title, const QString &source, Category color)
 {
     auto *card = new SensorCard(title, source, color, this);
     int n = int(m_cards.size());
@@ -2365,22 +2365,22 @@ SensorCard *MainWindow::addCard(const QString &title, const QString &source, Cat
     return card;
 }
 
-const GpuSensors *MainWindow::gpuSensors() const
+const GpuSensors *GpuView::gpuSensors() const
 {
     return m_channel ? m_channel->sensors() : nullptr;
 }
 
-bool MainWindow::hasGpu(GpuQuantity quantity) const
+bool GpuView::hasGpu(GpuQuantity quantity) const
 {
     return m_channel && m_channel->has(quantity);
 }
 
-double MainWindow::gpuValue(GpuQuantity quantity) const
+double GpuView::gpuValue(GpuQuantity quantity) const
 {
     return m_channel ? m_channel->value(quantity) : NAN;
 }
 
-void MainWindow::buildCards()
+void GpuView::buildCards()
 {
     const QString gpuSource = gpuSensors() ? QString::fromStdString(gpuSensors()->source()) : QStringLiteral("hwmon");
     // What the Intel GPU's values are: RC6 residency and RAPL, not hwmon.
@@ -2666,7 +2666,7 @@ void MainWindow::buildCards()
     }
 }
 
-void MainWindow::setAverageSource(SensorCard *card, std::vector<const SeriesStore *> stores,
+void GpuView::setAverageSource(SensorCard *card, std::vector<const SeriesStore *> stores,
                                   QString unit, int decimals, bool counter)
 {
     AverageSource a;
@@ -2678,12 +2678,12 @@ void MainWindow::setAverageSource(SensorCard *card, std::vector<const SeriesStor
     m_averages.push_back(std::move(a));
 }
 
-double MainWindow::smooth(const char *key, double value, int64_t t_ns)
+double GpuView::smooth(const char *key, double value, int64_t t_ns)
 {
     return m_ema[key].update(t_ns, value);
 }
 
-void MainWindow::updateAverages(int64_t now)
+void GpuView::updateAverages(int64_t now)
 {
     for (const auto &a : m_averages) {
         double v = NAN;
@@ -2715,7 +2715,7 @@ void MainWindow::updateAverages(int64_t now)
     }
 }
 
-void MainWindow::sample()
+void GpuView::sample()
 {
     const int64_t now = monotonicNs();
     m_sampleNs = now;
@@ -2769,7 +2769,7 @@ void MainWindow::sample()
     }
 }
 
-void MainWindow::redraw()
+void GpuView::redraw()
 {
     if (m_paused)
         return;
@@ -2798,7 +2798,7 @@ void MainWindow::redraw()
         m_verdictStrip->update();
 }
 
-void MainWindow::setRedrawRate(int hz)
+void GpuView::setRedrawRate(int hz)
 {
     if (hz != 1 && hz != 4 && hz != 30 && hz != 60)
         hz = 4;
@@ -2814,7 +2814,7 @@ void MainWindow::setRedrawRate(int hz)
     syncSettingsPage();
 }
 
-void MainWindow::updateStatus()
+void GpuView::updateStatus()
 {
     using State = StatusSources::State;
     std::vector<StatusSources::Source> sources;
@@ -2884,7 +2884,7 @@ void MainWindow::updateStatus()
     m_lastWallNs = wall;
 }
 
-void MainWindow::buildFrames()
+void GpuView::buildFrames()
 {
     // After all other cards: it shows only while a client presents.
     m_framesCard = addCard(tr("Frames"), tr("Vulkan layer"), Category::Frames);
@@ -2930,7 +2930,7 @@ void MainWindow::buildFrames()
                                     tr("GPU busy time per frame, measured by the gpuwatch layer"));
 }
 
-void MainWindow::restartCpu()
+void GpuView::restartCpu()
 {
     m_threadCpu.reset(m_clientPid, m_clientStart);
     m_cpu = ThreadCpu::Result();
@@ -2967,7 +2967,7 @@ void MainWindow::restartCpu()
     m_bottleneckStale = true;
 }
 
-void MainWindow::freezeFrames(int64_t at)
+void GpuView::freezeFrames(int64_t at)
 {
     if (!m_framesDetail)
         return;
@@ -2980,7 +2980,7 @@ void MainWindow::freezeFrames(int64_t at)
         m_verdictStrip->update();
 }
 
-const FrameClient *MainWindow::selectedClient() const
+const FrameClient *GpuView::selectedClient() const
 {
     for (const auto &c : m_frames->clients()) {
         if (c->pid == m_clientPid && c->startTime == m_clientStart)
@@ -2989,7 +2989,7 @@ const FrameClient *MainWindow::selectedClient() const
     return nullptr;
 }
 
-void MainWindow::selectClient(const FrameClient *client)
+void GpuView::selectClient(const FrameClient *client)
 {
     const int pid = client ? client->pid : 0;
     const uint64_t start = client ? client->startTime : 0;
@@ -3002,7 +3002,7 @@ void MainWindow::selectClient(const FrameClient *client)
     sampleFrames(monotonicNs());
 }
 
-void MainWindow::updateClients()
+void GpuView::updateClients()
 {
     const auto &clients = m_frames->clients();
     // The newest presenting client, unless the user picked one that is
@@ -3065,7 +3065,7 @@ void MainWindow::updateClients()
         m_kpis.front()->parentWidget()->setVisible(!items.isEmpty());
 }
 
-void MainWindow::sampleFrames(int64_t now)
+void GpuView::sampleFrames(int64_t now)
 {
     const int64_t interval = kSampleMs * int64_t(1000000);
     m_frames->sample(now, interval);
@@ -3131,7 +3131,7 @@ void MainWindow::sampleFrames(int64_t now)
         updateKpis(c, now);
 }
 
-void MainWindow::updateKpis(const FrameClient *c, int64_t now)
+void GpuView::updateKpis(const FrameClient *c, int64_t now)
 {
     const FrameClient::Stats s = c ? c->stats(now) : FrameClient::Stats();
     auto fps = [](double v) { return std::isnan(v) ? QStringLiteral("–") : number(v); };
@@ -3196,7 +3196,7 @@ void MainWindow::updateKpis(const FrameClient *c, int64_t now)
                               tr("ms"), tr("per frame, 10 s"));
 }
 
-const SeriesStore *MainWindow::gpuClockStore() const
+const SeriesStore *GpuView::gpuClockStore() const
 {
     for (const auto &a : m_averages) {
         if (a.card->title() == tr("Clocks"))
@@ -3205,7 +3205,7 @@ const SeriesStore *MainWindow::gpuClockStore() const
     return nullptr;
 }
 
-void MainWindow::updateNotes()
+void GpuView::updateNotes()
 {
     if (!m_framesNote)
         return;
@@ -3250,7 +3250,7 @@ void MainWindow::updateNotes()
                                  "Frames page."));
 }
 
-QComboBox *MainWindow::newClientBox(QWidget *parent)
+QComboBox *GpuView::newClientBox(QWidget *parent)
 {
     auto *box = new QComboBox(parent);
     box->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -3270,7 +3270,7 @@ QComboBox *MainWindow::newClientBox(QWidget *parent)
     return box;
 }
 
-void MainWindow::buildBottleneckPage()
+void GpuView::buildBottleneckPage()
 {
     m_gpuShareView = newStore();
     m_waitShareView = newStore();
@@ -3468,7 +3468,7 @@ void MainWindow::buildBottleneckPage()
         b->onClick = [this]() { showPage(bottleneckPage()); };
 }
 
-void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
+void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
 {
     if (!m_gpuShareView)
         return;

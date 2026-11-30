@@ -3,7 +3,7 @@
 // headed sections. A change is written and applied at once; until the
 // page is left, each changed field can go back to the value it had when
 // the page was entered.
-#include "mainwindow.h"
+#include "gpuview.h"
 
 #include <QActionGroup>
 #include <QApplication>
@@ -173,13 +173,13 @@ QIcon segmentIcon(const QString &name)
 
 } // namespace
 
-QString MainWindow::layerConfigPath() const
+QString GpuView::layerConfigPath() const
 {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
            + QStringLiteral("/ogkm/gpuwatch-layer.conf");
 }
 
-QString MainWindow::raplHint() const
+QString GpuView::raplHint() const
 {
     if (m_recorder->cpu().sensors().hasPower() || !m_recorder->cpu().sensors().hasPowerZone())
         return QString();
@@ -188,7 +188,7 @@ QString MainWindow::raplHint() const
         .arg(QString::fromStdString(m_recorder->cpu().sensors().powerProblem()));
 }
 
-SettingsUndo::Values MainWindow::settingsValues(bool files) const
+SettingsUndo::Values GpuView::settingsValues(bool files) const
 {
     SettingsUndo::Values v;
     QSettings settings;
@@ -223,7 +223,7 @@ SettingsUndo::Values MainWindow::settingsValues(bool files) const
     return v;
 }
 
-void MainWindow::writeSetting(const std::string &key, const std::string &value, bool runtime)
+void GpuView::writeSetting(const std::string &key, const std::string &value, bool runtime)
 {
     // gpuwatch.conf: through what runs, which saves it, or in the file
     // alone while reloadConfig() reads it next.
@@ -284,14 +284,14 @@ void MainWindow::writeSetting(const std::string &key, const std::string &value, 
     }
 }
 
-void MainWindow::editSetting(const std::string &key, const std::string &value)
+void GpuView::editSetting(const std::string &key, const std::string &value)
 {
     m_undo.set(key, value);
     writeSetting(key, value, true);
     syncSettingsPage();
 }
 
-void MainWindow::mergeOutsideSettings()
+void GpuView::mergeOutsideSettings()
 {
     // Edited outside while the page is open: the user's changes on the
     // page stay, so they go back into the files.
@@ -306,7 +306,7 @@ void MainWindow::mergeOutsideSettings()
     }
 }
 
-QLabel *MainWindow::makeHint(QWidget *parent)
+QLabel *GpuView::makeHint(QWidget *parent)
 {
     // Like a validator's text: shown while a setting differs from what
     // runs, in a room kept for it, so nothing moves when it comes or goes.
@@ -320,7 +320,7 @@ QLabel *MainWindow::makeHint(QWidget *parent)
     return hint;
 }
 
-QWidget *MainWindow::settingsField(const std::string &key, QWidget *control,
+QWidget *GpuView::settingsField(const std::string &key, QWidget *control,
                                    std::function<void(const std::string &)> show,
                                    std::function<QString(const std::string &)> describe)
 {
@@ -353,7 +353,7 @@ QWidget *MainWindow::settingsField(const std::string &key, QWidget *control,
     return box;
 }
 
-void MainWindow::retintSettings()
+void GpuView::retintSettings()
 {
     if (!m_settingsScroll)
         return;
@@ -385,7 +385,7 @@ void MainWindow::retintSettings()
     }
 }
 
-QWidget *MainWindow::segments(QWidget *parent, const std::string &key, const std::vector<Segment> &options,
+QWidget *GpuView::segments(QWidget *parent, const std::string &key, const std::vector<Segment> &options,
                               std::function<int(const std::string &)> index)
 {
     // Side by side, one of them checked, like the header's buttons; an
@@ -455,7 +455,7 @@ QWidget *MainWindow::segments(QWidget *parent, const std::string &key, const std
         });
 }
 
-void MainWindow::pickSegment(const std::string &key, const std::string &value)
+void GpuView::pickSegment(const std::string &key, const std::string &value)
 {
     // A sensor's ".show": the old "= -" goes, the name field shows none.
     const std::string suffix = ".show";
@@ -467,7 +467,7 @@ void MainWindow::pickSegment(const std::string &key, const std::string &value)
     editSetting(key, value);
 }
 
-QWidget *MainWindow::formRow(QWidget *parent, QWidget *left, QWidget *right, bool top)
+QWidget *GpuView::formRow(QWidget *parent, QWidget *left, QWidget *right, bool top)
 {
     // Like a form of the desktop's settings: the left part right-aligned
     // before a common anchor, the right part left-aligned after it.
@@ -495,7 +495,7 @@ QWidget *MainWindow::formRow(QWidget *parent, QWidget *left, QWidget *right, boo
     return row;
 }
 
-void MainWindow::layoutSettingsForm()
+void GpuView::layoutSettingsForm()
 {
     if (!m_settingsBlock)
         return;
@@ -528,7 +528,7 @@ void MainWindow::layoutSettingsForm()
     }
 }
 
-QWidget *MainWindow::buildSettingsPage()
+QWidget *GpuView::buildSettingsPage()
 {
     auto *scroll = new QScrollArea(this);
     m_settingsScroll = scroll;
@@ -736,7 +736,7 @@ QWidget *MainWindow::buildSettingsPage()
     return scroll;
 }
 
-void MainWindow::showSettings(const QString &section)
+void GpuView::showSettings(const QString &section)
 {
     if (m_settingsPage < 0)
         return;
@@ -751,7 +751,7 @@ void MainWindow::showSettings(const QString &section)
     });
 }
 
-void MainWindow::settingsPageShown(bool shown)
+void GpuView::settingsPageShown(bool shown)
 {
     // Entering the page: what to revert to; leaving it keeps every change.
     if (shown && !m_undo.active()) {
@@ -763,7 +763,7 @@ void MainWindow::settingsPageShown(bool shown)
     syncSettingsPage();
 }
 
-void MainWindow::syncSettingsPage()
+void GpuView::syncSettingsPage()
 {
     if (!m_settingsScroll || !m_revertAll)
         return;
@@ -797,7 +797,7 @@ void MainWindow::syncSettingsPage()
                                                          : QString());
 }
 
-void MainWindow::rebuildSensorSettings()
+void GpuView::rebuildSensorSettings()
 {
     if (!m_sensorRows)
         return;
@@ -1063,7 +1063,7 @@ void MainWindow::rebuildSensorSettings()
     }
 }
 
-void MainWindow::updateSensorSettingValues()
+void GpuView::updateSensorSettingValues()
 {
     // Only while the page shows, but once after a rebuild.
     if (m_sensorValues.empty() || (m_sensorValuesShown && m_pages->currentIndex() != m_settingsPage))
@@ -1080,7 +1080,7 @@ void MainWindow::updateSensorSettingValues()
                                        : QStringLiteral("–"));
 }
 
-void MainWindow::updateLayerStatus()
+void GpuView::updateLayerStatus()
 {
     if (!m_layerStatus)
         return;

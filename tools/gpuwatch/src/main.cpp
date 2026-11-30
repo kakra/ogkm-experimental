@@ -6,7 +6,7 @@
 #include <QIcon>
 
 #include "accentstyle.h"
-#include "mainwindow.h"
+#include "gpuview.h"
 
 int main(int argc, char *argv[])
 {
@@ -42,13 +42,13 @@ int main(int argc, char *argv[])
     parser.addOption(serverDecorations);
     parser.process(app);
 
-    MainWindow::Options options;
+    GpuView::Options options;
     options.hwmonDir = parser.value(hwmon).toStdString();
     options.procDir = parser.value(proc).toStdString();
     options.page = parser.value(page);
     options.serverDecorations = parser.isSet(serverDecorations);
 
-    MainWindow window(options);
+    GpuView window(options);
     window.show();
 
     return app.exec();
