@@ -181,11 +181,11 @@ QString MainWindow::layerConfigPath() const
 
 QString MainWindow::raplHint() const
 {
-    if (m_cpuSensors.hasPower() || !m_cpuSensors.hasPowerZone())
+    if (m_cpuChannel.sensors().hasPower() || !m_cpuChannel.sensors().hasPowerZone())
         return QString();
     return tr("CPU power disabled: %1. Install gpuwatch's udev rule (meson option install_udev_rules) and join "
               "its group, or make energy_uj readable another way; see the README.")
-        .arg(QString::fromStdString(m_cpuSensors.powerProblem()));
+        .arg(QString::fromStdString(m_cpuChannel.sensors().powerProblem()));
 }
 
 SettingsUndo::Values MainWindow::settingsValues(bool files) const

@@ -360,8 +360,8 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
         QString name = info.open(QIODevice::ReadOnly)
                            ? QString::fromStdString(CpuSensors::modelName(info.read(1 << 16).toStdString()))
                            : QString();
-        if (!name.isEmpty() && m_cpuSensors.hybrid())
-            name += QStringLiteral(" · %1P+%2E").arg(m_cpuSensors.performanceCores()).arg(m_cpuSensors.efficientCores());
+        if (!name.isEmpty() && m_cpuChannel.sensors().hybrid())
+            name += QStringLiteral(" · %1P+%2E").arg(m_cpuChannel.sensors().performanceCores()).arg(m_cpuChannel.sensors().efficientCores());
         cpu->setFullText(name);
         header->addWidget(cpu, 1);
     }
@@ -1421,8 +1421,8 @@ void MainWindow::buildDetails()
         };
         if (auto *temp = find(tr("Temperature")))
             add(0, temp->series().front().store, Category::Temperature, tr("GPU"));
-        if (m_cpuSensors.hasTemperature())
-            add(0, m_cpuTempStore, Category::Clock, tr("CPU package"));
+        if (m_cpuChannel.sensors().hasTemperature())
+            add(0, m_cpuChannel.packageTemp(), Category::Clock, tr("CPU package"));
         static const Category colors[] = {Category::Bus, Category::FixHits, Category::UtilizationAlt,
                                           Category::Memory, Category::FanAlt, Category::ClockAlt};
         size_t n = 0;
@@ -1686,9 +1686,9 @@ void MainWindow::buildLeds()
         src.led = m_leds->addLed(src.name, fix ? tr("FIX") : tr("VRAM"),
                                  fix ? Category::FixHits : Category::Pressure, 1);
     }
-    if (m_cpuSensors.hasThrottle())
+    if (m_cpuChannel.sensors().hasThrottle())
         m_cpuThermLed = m_leds->addLed(tr("CPU thermal"), tr("CPU THERM"), Category::Temperature, 2);
-    if (m_cpuSensors.hasPower() && !std::isnan(m_cpuSensors.longTermLimit()))
+    if (m_cpuChannel.sensors().hasPower() && !std::isnan(m_cpuChannel.sensors().longTermLimit()))
         m_cpuPowerLed = m_leds->addLed(tr("CPU power limit"), tr("CPU PWR"), Category::Power, 2);
     if (!m_systemFans->fans().empty())
         m_fanStopLed = m_leds->addLed(tr("Fan stopped"), tr("FAN"), Category::Pressure, 2);
@@ -1781,7 +1781,7 @@ void MainWindow::sampleSystemFans(int64_t now)
     QStringList lines;
     bool stopped = false;
     for (size_t i = 0; i < m_systemFanStores.size(); ++i) {
-        if (m_systemFans->fans()[i].visible() && m_systemFanRpm[i] == 0 && m_cpuSample.packageTemp >= 70)
+        if (m_systemFans->fans()[i].visible() && m_systemFanRpm[i] == 0 && m_cpuChannel.last().packageTemp >= 70)
             stopped = true;
         m_systemFanStores[i]->add(now, m_systemFanRpm[i], interval);
         const SystemFans::Fan &f = m_systemFans->fans()[i];
@@ -1917,7 +1917,7 @@ void MainWindow::checkHeadValues() const
 
 void MainWindow::buildCpuPage()
 {
-    if (!m_cpuSensors.hasTemperature() && !m_cpuSensors.hasThrottle())
+    if (!m_cpuChannel.sensors().hasTemperature() && !m_cpuChannel.sensors().hasThrottle())
         return;
     // Hidden source cards: the page's chart and its references.
     m_cpuPageCard = new SensorCard(tr("CPU"), tr("coretemp · cpufreq"), Category::Temperature, this);
@@ -1925,35 +1925,35 @@ void MainWindow::buildCpuPage()
     m_cpuPageCard->chart()->setShowAverage(m_showAverage);
     // One quantity per chart: the temperatures here, the clocks, the
     // power and the fans as references.
-    m_cpuPageCard->chart()->addSeries({m_cpuTempStore, Category::Temperature, ChartSeries::Kind::Gauge, false});
-    m_cpuPageCard->chart()->addSeries({m_cpuCoreTempStore, Category::FanAlt, ChartSeries::Kind::Gauge, false});
+    m_cpuPageCard->chart()->addSeries({m_cpuChannel.packageTemp(), Category::Temperature, ChartSeries::Kind::Gauge, false});
+    m_cpuPageCard->chart()->addSeries({m_cpuChannel.maxCoreTemp(), Category::FanAlt, ChartSeries::Kind::Gauge, false});
     m_cpuPageCard->chart()->setRange(20, 100, tr("°C"));
     m_cpuPageCard->reserveValueWidth(QStringLiteral("100.0"));
     m_cpuPageCard->setSeriesKeys(tr("Package"), tr("CPU package temperature (coretemp)"), tr("Hottest core"),
                                  Category::FanAlt, tr("The hottest core (coretemp)"));
     m_cpuPowerCard = new SensorCard(tr("CPU power"), tr("RAPL"), Category::Power, this);
     m_cpuPowerCard->hide();
-    m_cpuPowerCard->chart()->addSeries({m_cpuPowerStore, Category::Power, ChartSeries::Kind::Gauge, false});
+    m_cpuPowerCard->chart()->addSeries({m_cpuChannel.power(), Category::Power, ChartSeries::Kind::Gauge, false});
     m_cpuPowerCard->chart()->setRange(0, 0, tr("W"), true);
     m_cpuCoreCard = new SensorCard(tr("Clock"), tr("cpufreq"), Category::Clock, this);
     m_cpuCoreCard->hide();
-    m_cpuCoreCard->chart()->addSeries({m_cpuClockStore, Category::Clock, ChartSeries::Kind::Gauge, false});
-    m_cpuCoreCard->chart()->addSeries({m_cpuClockMaxStore, Category::ClockAlt, ChartSeries::Kind::Gauge, false});
+    m_cpuCoreCard->chart()->addSeries({m_cpuChannel.clockMean(), Category::Clock, ChartSeries::Kind::Gauge, false});
+    m_cpuCoreCard->chart()->addSeries({m_cpuChannel.clockMax(), Category::ClockAlt, ChartSeries::Kind::Gauge, false});
     m_cpuCoreCard->chart()->setRange(0, 0, tr("MHz"), true);
 
     std::vector<DetailView::Series> series = {
-        {tr("Package"), m_cpuTempStore, tr("°C"), 1},
-        {tr("Hottest core"), m_cpuCoreTempStore, tr("°C"), 1},
-        {tr("Mean clock"), m_cpuClockStore, tr("MHz"), 0},
-        {tr("Highest clock"), m_cpuClockMaxStore, tr("MHz"), 0},
-        {tr("Package power"), m_cpuPowerStore, tr("W"), 1},
-        {tr("Package throttled"), m_cpuPackageThrottleStore, tr("%"), 1, false, 100.0},
-        {tr("Core throttled"), m_cpuCoreThrottleStore, tr("%"), 1, false, 100.0},
+        {tr("Package"), m_cpuChannel.packageTemp(), tr("°C"), 1},
+        {tr("Hottest core"), m_cpuChannel.maxCoreTemp(), tr("°C"), 1},
+        {tr("Mean clock"), m_cpuChannel.clockMean(), tr("MHz"), 0},
+        {tr("Highest clock"), m_cpuChannel.clockMax(), tr("MHz"), 0},
+        {tr("Package power"), m_cpuChannel.power(), tr("W"), 1},
+        {tr("Package throttled"), m_cpuChannel.packageThrottle(), tr("%"), 1, false, 100.0},
+        {tr("Core throttled"), m_cpuChannel.coreThrottle(), tr("%"), 1, false, 100.0},
     };
     m_cpuDetail = new DetailView(m_cpuPageCard, std::move(series), this);
     m_cpuDetail->card()->chart()->setShowAverage(m_showAverage);
     m_cpuDetail->addReference(tr("Clock"), m_cpuCoreCard, {}, m_cpuDetail->series()[2]);
-    if (m_cpuSensors.hasPowerZone())
+    if (m_cpuChannel.sensors().hasPowerZone())
         m_cpuDetail->addReference(tr("Power"), m_cpuPowerCard, {0}, m_cpuDetail->series()[4]);
     if (m_fanCard && !m_fanCard->chart()->series().empty()) {
         // The first line: the GPU's first fan in %, else a system fan in rpm.
@@ -1963,10 +1963,10 @@ void MainWindow::buildCpuPage()
     }
     // Throttling as a strip: the share of each bucket the package and the
     // most throttled core were held back.
-    if (m_cpuSensors.hasThrottle())
-        m_cpuDetail->addStateStrip({{tr("Package throttled"), m_cpuPackageThrottleStore, Category::Temperature,
+    if (m_cpuChannel.sensors().hasThrottle())
+        m_cpuDetail->addStateStrip({{tr("Package throttled"), m_cpuChannel.packageThrottle(), Category::Temperature,
                                      StateStrip::Row::Kind::Share},
-                                    {tr("Core throttled"), m_cpuCoreThrottleStore, Category::Pressure,
+                                    {tr("Core throttled"), m_cpuChannel.coreThrottle(), Category::Pressure,
                                      StateStrip::Row::Kind::Share}});
     auto *scroll = new QScrollArea(this);
     scroll->setWidget(m_cpuDetail);
@@ -2157,22 +2157,8 @@ void MainWindow::sampleMemory(int64_t now)
 
 void MainWindow::sampleCpu(int64_t now)
 {
-    m_cpuSample = m_cpuSensors.sample(now);
-    const int64_t interval = kSampleMs * int64_t(1000000);
-    const CpuSensors::Sample &s = m_cpuSample;
-    m_cpuTempStore->add(now, s.packageTemp, interval);
-    m_cpuCoreTempStore->add(now, s.maxCoreTemp, interval);
-    m_cpuClockStore->add(now, s.clockMean, interval);
-    m_cpuClockMaxStore->add(now, s.clockMax, interval);
-    if (m_cpuClockGhz)
-        m_cpuClockGhz->add(now, s.clockMean / 1000, interval);
-    m_cpuPowerStore->add(now, s.power, interval);
-    m_cpuPackageThrottleStore->add(now, s.packageThrottle, interval);
-    m_cpuCoreThrottleStore->add(now, s.coreThrottle, interval);
-    if (m_cpuSensors.hasThrottle())
-        m_cpuThermActivity.add(now, s.packageThrottled || s.coreThrottled, interval);
-    if (m_cpuPowerLed >= 0)
-        m_cpuPowerActivity.add(now, s.powerLimited, interval);
+    m_cpuChannel.sample(now, kSampleMs * int64_t(1000000));
+    const CpuSensors::Sample &s = m_cpuChannel.last();
     if (m_cpuPageCard) {
         m_cpuPageCard->setValue(number(smooth("cpupkg", s.packageTemp, now), 1), tr("°C"));
         m_cpuPageCard->setSecondValue(number(smooth("cpucore", s.maxCoreTemp, now), 1), tr("°C"));
@@ -2299,9 +2285,9 @@ const Activity *MainWindow::ledActivity(int led) const
             return &src.activity;
     }
     if (led >= 0 && led == m_cpuThermLed)
-        return &m_cpuThermActivity;
+        return &m_cpuChannel.thermal();
     if (led >= 0 && led == m_cpuPowerLed)
-        return &m_cpuPowerActivity;
+        return &m_cpuChannel.powerLimited();
     if (led >= 0 && led == m_fanStopLed)
         return &m_fanStopActivity;
     return nullptr;
@@ -2331,8 +2317,8 @@ void MainWindow::updateAlarms(int64_t now)
     // Hot: the GPU near its limit or throttled for temperature, the CPU
     // near Tjmax or throttled for at least a fifth of the last minute
     // (short throttling at the limit is normal for Intel CPUs).
-    const double cpuThrottled = m_cpuThermActivity.activeShare(now);
-    const bool hot = temp >= 90 || thermal || m_cpuSample.packageTemp >= 95
+    const double cpuThrottled = m_cpuChannel.thermal().activeShare(now);
+    const bool hot = temp >= 90 || thermal || m_cpuChannel.last().packageTemp >= 95
                      || (!std::isnan(cpuThrottled) && cpuThrottled >= 0.2);
     const bool stopped = m_fanStopActivity.level(now) == Activity::Level::On;
     const PciLink &link = m_channel->link();
@@ -2368,9 +2354,9 @@ void MainWindow::refreshLeds(int64_t now)
     for (const auto &src : m_counters)
         m_leds->setLevel(src.led, src.activity.level(now));
     if (m_cpuThermLed >= 0)
-        m_leds->setLevel(m_cpuThermLed, m_cpuThermActivity.level(now));
+        m_leds->setLevel(m_cpuThermLed, m_cpuChannel.thermal().level(now));
     if (m_cpuPowerLed >= 0)
-        m_leds->setLevel(m_cpuPowerLed, m_cpuPowerActivity.level(now));
+        m_leds->setLevel(m_cpuPowerLed, m_cpuChannel.powerLimited().level(now));
     if (m_fanStopLed >= 0)
         m_leds->setLevel(m_fanStopLed, m_fanStopActivity.level(now));
 }
@@ -2401,15 +2387,15 @@ QString MainWindow::ledToolTip(int item) const
                                              "temperature (thermal_throttle in sysfs): its clocks drop until "
                                              "it cools down. Points to cooling: cooler contact, paste, dust, "
                                              "fan curve."))),
-                        m_cpuThermActivity);
+                        m_cpuChannel.thermal());
     if (item == m_cpuPowerLed && item >= 0)
         return describe(tr("CPU power limit\n%1")
                             .arg(wrapText(tr("The CPU package ran at its power limit (RAPL: %1 W long term, "
                                              "%2 W short term): the firmware holds the clocks down for power, "
                                              "not for temperature.")
-                                              .arg(number(m_cpuSensors.longTermLimit(), 0),
-                                                   number(m_cpuSensors.shortTermLimit(), 0)))),
-                        m_cpuPowerActivity);
+                                              .arg(number(m_cpuChannel.sensors().longTermLimit(), 0),
+                                                   number(m_cpuChannel.sensors().shortTermLimit(), 0)))),
+                        m_cpuChannel.powerLimited());
     if (item == m_fanStopLed && item >= 0)
         return describe(tr("Fan stopped\n%1")
                             .arg(wrapText(tr("A fan of the system that turned before stands while the CPU "
@@ -2469,9 +2455,6 @@ void MainWindow::buildCards()
     const QString gpuSource = gpuSensors() ? QString::fromStdString(gpuSensors()->source()) : QStringLiteral("hwmon");
     // What the Intel GPU's values are: RC6 residency and RAPL, not hwmon.
     const bool intel = m_gpuDevice.driver == "i915" || m_gpuDevice.driver == "xe";
-    for (SeriesStore **store : {&m_cpuTempStore, &m_cpuCoreTempStore, &m_cpuClockStore, &m_cpuClockMaxStore,
-                                &m_cpuPowerStore, &m_cpuPackageThrottleStore, &m_cpuCoreThrottleStore})
-        *store = newStore();
 
     auto bind = [&](SensorCard *card, GpuQuantity quantity, Category c, bool right = false) {
         SeriesStore *store = m_channel->store(quantity);
@@ -2482,9 +2465,9 @@ void MainWindow::buildCards()
     // Each card has the GPU as its first series and the CPU second; without
     // the GPU's sensor the CPU alone is the first.
     const bool power = hasGpu(GpuQuantity::Power);
-    if (power || m_cpuSensors.hasPowerZone()) {
+    if (power || m_cpuChannel.sensors().hasPowerZone()) {
         const bool gpu = power;
-        const bool cpu = m_cpuSensors.hasPowerZone();
+        const bool cpu = m_cpuChannel.sensors().hasPowerZone();
         auto *card = addCard(tr("Power"), !gpu ? tr("CPU: RAPL") : cpu ? tr("GPU: %1 · CPU: RAPL").arg(gpuSource) : gpuSource,
                              Category::Power);
         const bool cap = hasGpu(GpuQuantity::PowerCap);
@@ -2496,18 +2479,18 @@ void MainWindow::buildCards()
                 card->chart()->setRange(0, 0, tr("W"), true);
         } else {
             // Alone, the CPU takes the card's colour, as its value does.
-            card->chart()->addSeries({m_cpuPowerStore, Category::Power, ChartSeries::Kind::Gauge, false});
-            setAverageSource(card, {m_cpuPowerStore}, tr("W"), 0, false);
+            card->chart()->addSeries({m_cpuChannel.power(), Category::Power, ChartSeries::Kind::Gauge, false});
+            setAverageSource(card, {m_cpuChannel.power()}, tr("W"), 0, false);
             card->chart()->setRange(0, 0, tr("W"), true);
         }
         // The CPU package beside it, from RAPL; where the counter is root
         // only, the key's tooltip says why the value is missing.
         QString tip = tr("CPU package power (RAPL)");
-        if (!m_cpuSensors.hasPower())
+        if (!m_cpuChannel.sensors().hasPower())
             tip += QLatin1Char('\n') + wrapText(raplHint());
         if (gpu && cpu) {
-            card->chart()->addSeries({m_cpuPowerStore, Category::Clock, ChartSeries::Kind::Gauge, false});
-            m_averages.back().second = m_cpuPowerStore;
+            card->chart()->addSeries({m_cpuChannel.power(), Category::Clock, ChartSeries::Kind::Gauge, false});
+            m_averages.back().second = m_cpuChannel.power();
             card->setSeriesKeys(tr("GPU"), intel ? tr("GPU power (RAPL uncore)") : tr("GPU board power"), tr("CPU"),
                                 Category::Clock, tip);
         } else if (!gpu) {
@@ -2525,13 +2508,13 @@ void MainWindow::buildCards()
                 card->setValueNote(0, std::isnan(c) ? QString() : tr("%1 W cap").arg(number(c)));
             }
             if (cpu) {
-                const QString value = number(smooth("cpupower", m_cpuSample.power, m_sampleNs), 1);
+                const QString value = number(smooth("cpupower", m_cpuChannel.last().power, m_sampleNs), 1);
                 if (cpuSlot == 0)
                     card->setValue(value, tr("W"));
                 else
                     card->setSecondValue(value, tr("W"));
-                const double pl1 = m_cpuSensors.longTermLimit();
-                if (!m_cpuSensors.hasPower()) {
+                const double pl1 = m_cpuChannel.sensors().longTermLimit();
+                if (!m_cpuChannel.sensors().hasPower()) {
                     // Disabled, in the colour of the hint in the settings.
                     const QColor warn = Theme::fromPalette(palette()).color(Category::Pressure);
                     card->setValueNote(cpuSlot, QStringLiteral("<span style=\"color:%1\">%2</span>")
@@ -2544,14 +2527,14 @@ void MainWindow::buildCards()
     }
 
     const bool gpuClock = hasGpu(GpuQuantity::Clock);
-    if (gpuClock || m_cpuSensors.cpuCount() > 0) {
+    if (gpuClock || m_cpuChannel.sensors().cpuCount() > 0) {
         // GPU core and CPU mean clock in GHz on one axis; the GPU memory
         // clock and the CPU's highest in the values' tooltips.
         const bool gpu = gpuClock;
-        const bool cpu = m_cpuSensors.cpuCount() > 0;
+        const bool cpu = m_cpuChannel.sensors().cpuCount() > 0;
         auto *card = addCard(tr("Clocks"), !gpu ? tr("CPU: cpufreq") : cpu ? tr("GPU: %1 · CPU: cpufreq").arg(gpuSource) : gpuSource,
                              Category::Clock);
-        m_cpuClockGhz = cpu ? newStore() : nullptr;
+        m_cpuClockGhz = cpu ? m_cpuChannel.clockGhz() : nullptr;
         if (gpu) {
             m_gpuClockGhz = m_channel->store(GpuQuantity::Clock);
             card->chart()->addSeries({m_gpuClockGhz, Category::Clock, ChartSeries::Kind::Gauge, false});
@@ -2573,7 +2556,7 @@ void MainWindow::buildCards()
         m_averages.back().extra = [this, mem, gpu](int value) {
             if (gpu && value == 0)
                 return mem ? tr("Memory clock: %1 GHz").arg(number(gpuValue(GpuQuantity::MemClock), 2)) : QString();
-            return tr("Highest CPU clock: %1 GHz").arg(number(m_cpuSample.clockMax / 1000, 2));
+            return tr("Highest CPU clock: %1 GHz").arg(number(m_cpuChannel.last().clockMax / 1000, 2));
         };
         card->chart()->setRange(0, 0, tr("GHz"), true);
         m_valueUpdaters.push_back([this, card, gpuClock, cpu]() {
@@ -2582,7 +2565,7 @@ void MainWindow::buildCards()
                 card->setValue(number(smooth("gpuclock", ghz, m_sampleNs), 2), tr("GHz"));
             }
             if (cpu) {
-                const QString value = number(smooth("cpuclock-ghz", m_cpuSample.clockMean / 1000, m_sampleNs), 2);
+                const QString value = number(smooth("cpuclock-ghz", m_cpuChannel.last().clockMean / 1000, m_sampleNs), 2);
                 if (gpuClock)
                     card->setSecondValue(value, tr("GHz"));
                 else
@@ -2592,23 +2575,23 @@ void MainWindow::buildCards()
     }
 
     const bool gpuTemp = hasGpu(GpuQuantity::Temp);
-    if (gpuTemp || m_cpuSensors.hasTemperature()) {
+    if (gpuTemp || m_cpuChannel.sensors().hasTemperature()) {
         const bool gpu = gpuTemp;
-        const bool cpu = m_cpuSensors.hasTemperature();
+        const bool cpu = m_cpuChannel.sensors().hasTemperature();
         auto *card = addCard(tr("Temperature"),
                              !gpu ? tr("CPU: coretemp") : cpu ? tr("GPU: %1 · CPU: coretemp").arg(gpuSource) : gpuSource,
                              Category::Temperature);
         if (gpu) {
             setAverageSource(card, {bind(card, GpuQuantity::Temp, Category::Temperature)}, tr("°C"), 0, false);
         } else {
-            card->chart()->addSeries({m_cpuTempStore, Category::Temperature, ChartSeries::Kind::Gauge, false});
-            setAverageSource(card, {m_cpuTempStore}, tr("°C"), 0, false);
+            card->chart()->addSeries({m_cpuChannel.packageTemp(), Category::Temperature, ChartSeries::Kind::Gauge, false});
+            setAverageSource(card, {m_cpuChannel.packageTemp()}, tr("°C"), 0, false);
             card->setToolTip(tr("CPU package temperature (coretemp)"));
         }
         // The CPU package second, the GPU memory (if any) then third.
         if (gpu && cpu) {
-            card->chart()->addSeries({m_cpuTempStore, Category::Clock, ChartSeries::Kind::Gauge, false});
-            m_averages.back().second = m_cpuTempStore;
+            card->chart()->addSeries({m_cpuChannel.packageTemp(), Category::Clock, ChartSeries::Kind::Gauge, false});
+            m_averages.back().second = m_cpuChannel.packageTemp();
             card->setSeriesKeys(tr("GPU"), tr("GPU temperature"), tr("CPU"), Category::Clock,
                                 tr("CPU package temperature (coretemp)"));
         }
@@ -2625,7 +2608,7 @@ void MainWindow::buildCards()
         }
         card->chart()->setRange(20, 100, tr("°C"));
         m_valueUpdaters.push_back([this, card, gpuTemp, mem, cpu]() {
-            const double cpuTemp = cpu ? smooth("cputemp", m_cpuSample.packageTemp, m_sampleNs) : NAN;
+            const double cpuTemp = cpu ? smooth("cputemp", m_cpuChannel.last().packageTemp, m_sampleNs) : NAN;
             if (!gpuTemp) {
                 card->setValue(number(cpuTemp, 1), tr("°C"));
                 return;
@@ -2650,19 +2633,18 @@ void MainWindow::buildCards()
         const bool gpu = gpuBusy;
         auto *card = addCard(tr("Utilization"), gpu ? tr("GPU: %1 · CPU: /proc/stat").arg(gpuSource) : tr("CPU: /proc/stat"),
                              Category::Utilization);
-        m_cpuBusyStore = newStore();
         if (gpu) {
             setAverageSource(card, {bind(card, GpuQuantity::Busy, Category::Utilization)}, tr("%"), 0, false);
-            card->chart()->addSeries({m_cpuBusyStore, Category::Clock, ChartSeries::Kind::Gauge, false});
-            m_averages.back().second = m_cpuBusyStore;
+            card->chart()->addSeries({m_cpuChannel.busyStore(), Category::Clock, ChartSeries::Kind::Gauge, false});
+            m_averages.back().second = m_cpuChannel.busyStore();
             card->setSeriesKeys(tr("GPU"),
                                 intel ? tr("GPU awake: the share of time out of RC6, not the engines' busy time")
                                       : tr("GPU busy"),
                                 tr("CPU"), Category::Clock,
                                 tr("CPU busy, all cores (/proc/stat)"));
         } else {
-            card->chart()->addSeries({m_cpuBusyStore, Category::Utilization, ChartSeries::Kind::Gauge, false});
-            setAverageSource(card, {m_cpuBusyStore}, tr("%"), 0, false);
+            card->chart()->addSeries({m_cpuChannel.busyStore(), Category::Utilization, ChartSeries::Kind::Gauge, false});
+            setAverageSource(card, {m_cpuChannel.busyStore()}, tr("%"), 0, false);
             card->setToolTip(tr("CPU busy, all cores (/proc/stat)"));
         }
         const bool mem = gpu && hasGpu(GpuQuantity::MemBusy);
@@ -2672,10 +2654,7 @@ void MainWindow::buildCards()
         }
         card->chart()->setRange(0, 100, tr("%"));
         m_valueUpdaters.push_back([this, card, gpuBusy, mem]() {
-            const double busy = m_overviewCpu.sample();
-            const double share = m_overviewCpu.cores() > 0 ? 100.0 * busy / m_overviewCpu.cores() : NAN;
-            m_cpuBusyStore->add(m_sampleNs, share, kSampleMs * int64_t(1000000));
-            const QString cpuValue = number(smooth("cpubusy", share, m_sampleNs), 1);
+            const QString cpuValue = number(smooth("cpubusy", m_cpuChannel.busy(), m_sampleNs), 1);
             if (!gpuBusy) {
                 card->setValue(cpuValue, tr("%"));
                 return;
@@ -2953,7 +2932,7 @@ void MainWindow::updateStatus()
     }
     // The CPU's power where its counter is there but closed: disabled,
     // with what to do; a click shows it in the settings.
-    if (m_cpuSensors.hasPowerZone() && !m_cpuSensors.hasPower())
+    if (m_cpuChannel.sensors().hasPowerZone() && !m_cpuChannel.sensors().hasPower())
         sources.push_back({tr("RAPL"), State::Disabled, wrapText(raplHint()), QStringLiteral("power")});
     m_sources->setSources(sources);
     updateLayerStatus();
@@ -3602,8 +3581,8 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
         in.processCores = m_cpu.ok ? m_cpu.process : NAN;
         in.systemBusyCores = systemCores;
         in.busyThreads = m_cpu.ok ? m_cpu.busyThreads : 0;
-        in.cpuThrottled = m_cpuSample.packageThrottled || m_cpuSample.coreThrottled;
-        in.cpuPowerLimited = m_cpuSample.powerLimited;
+        in.cpuThrottled = m_cpuChannel.last().packageThrottled || m_cpuChannel.last().coreThrottled;
+        in.cpuPowerLimited = m_cpuChannel.last().powerLimited;
         if (m_cpu.ok) {
             in.busiest = m_cpu.busiest;
             in.busiestName = m_cpu.busiestName;
@@ -3702,16 +3681,16 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
                    .arg(m_systemCpu.cores())
             << tr("Major page faults: %1/s; longest frame %2 × the median")
                    .arg(number(faults, 0), number(w.spike, 1));
-        if (m_cpuSensors.hasThrottle())
+        if (m_cpuChannel.sensors().hasThrottle())
             tip << tr("CPU throttled for temperature: package %1 %, most throttled core %2 % of the time")
-                       .arg(number(100 * m_cpuSample.packageThrottle, 0), number(100 * m_cpuSample.coreThrottle, 0));
-        if (m_cpuSensors.hasPower())
-            tip << (m_cpuSample.powerLimited
+                       .arg(number(100 * m_cpuChannel.last().packageThrottle, 0), number(100 * m_cpuChannel.last().coreThrottle, 0));
+        if (m_cpuChannel.sensors().hasPower())
+            tip << (m_cpuChannel.last().powerLimited
                         ? tr("CPU package at its power limit: %1 W of %2 W")
-                              .arg(number(m_cpuSample.power, 0), number(m_cpuSample.powerLimit, 0))
+                              .arg(number(m_cpuChannel.last().power, 0), number(m_cpuChannel.last().powerLimit, 0))
                         : tr("CPU package power: %1 W (limits %2 W long term, %3 W short term)")
-                              .arg(number(m_cpuSample.power, 0), number(m_cpuSensors.longTermLimit(), 0),
-                                   number(m_cpuSensors.shortTermLimit(), 0)));
+                              .arg(number(m_cpuChannel.last().power, 0), number(m_cpuChannel.sensors().longTermLimit(), 0),
+                                   number(m_cpuChannel.sensors().shortTermLimit(), 0)));
         if (!m_shownVerdict.certain)
             tip << (m_shownVerdict.verdict == Verdict::Io
                         ? tr("The application's cgroup is out of sight: from the system's pressure, "
@@ -3774,13 +3753,13 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
         QString core;
         bool coreThrottled = false;
         if (have && u->processor >= 0) {
-            const auto type = m_cpuSensors.coreType(u->processor);
+            const auto type = m_cpuChannel.sensors().coreType(u->processor);
             core = (type == CpuSensors::CoreType::Performance ? tr("P %1")
                     : type == CpuSensors::CoreType::Efficient ? tr("E %1")
                                                               : QStringLiteral("%1"))
                        .arg(u->processor);
-            coreThrottled = size_t(u->processor) < m_cpuSample.cpuThrottled.size()
-                            && m_cpuSample.cpuThrottled[size_t(u->processor)];
+            coreThrottled = size_t(u->processor) < m_cpuChannel.last().cpuThrottled.size()
+                            && m_cpuChannel.last().cpuThrottled[size_t(u->processor)];
         }
         m_threadRows[r][2]->setText(core);
         m_threadRows[r][3]->setText(have ? number(u->cpu, 1) : QString());

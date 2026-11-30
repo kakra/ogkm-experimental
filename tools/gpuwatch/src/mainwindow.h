@@ -17,7 +17,7 @@
 
 #include "activity.h"
 #include "bottleneck.h"
-#include "cpusensors.h"
+#include "cpuchannel.h"
 #include "ema.h"
 #include "gpudevices.h"
 #include "gpuquantity.h"
@@ -179,18 +179,14 @@ private:
     int m_gridColumns = 2;
     // Clocks in GHz, GPU and CPU on one axis; the CPU's share of busy time.
     SeriesStore *m_gpuClockGhz = nullptr, *m_cpuClockGhz = nullptr;
-    SeriesStore *m_cpuBusyStore = nullptr;
     // The value slot of the RAM on the Memory card: 1 beside the VRAM, else 0.
     int m_ramSlot = 1;
-    SystemCpu m_overviewCpu;
     // The CPU page: temperature and clock, power, fans and throttling.
     void buildCpuPage();
     SensorCard *m_cpuPageCard = nullptr, *m_cpuPowerCard = nullptr, *m_cpuCoreCard = nullptr;
     DetailView *m_cpuDetail = nullptr;
-    Activity m_cpuThermActivity;    // the package or a core throttled
-    int m_cpuThermLed = -1;
-    Activity m_cpuPowerActivity;    // the package at its power limit
-    int m_cpuPowerLed = -1;
+    int m_cpuThermLed = -1;         // the package or a core throttled
+    int m_cpuPowerLed = -1;         // the package at its power limit
     Activity m_fanStopActivity{5'000'000'000LL};  // a fan that turned stands while the CPU is warm
     int m_fanStopLed = -1;
     // The average text of a card: mean of its first store (gauges) or the
@@ -491,13 +487,8 @@ private:
     std::set<int> m_blacklistStale;     // clients running when the list changed
     int m_fanTick = 0;
     // The CPU: package and hottest core temperature, mean and highest
-    // clock, package power, and the share of time throttled (0..1).
-    CpuSensors m_cpuSensors;
-    CpuSensors::Sample m_cpuSample;
-    SeriesStore *m_cpuTempStore = nullptr, *m_cpuCoreTempStore = nullptr;
-    SeriesStore *m_cpuClockStore = nullptr, *m_cpuClockMaxStore = nullptr;
-    SeriesStore *m_cpuPowerStore = nullptr;
-    SeriesStore *m_cpuPackageThrottleStore = nullptr, *m_cpuCoreThrottleStore = nullptr;
+    // clock, package power, the share of time throttled (0..1), busy.
+    CpuChannel m_cpuChannel;
     struct AverageSource
     {
         SensorCard *card = nullptr;
