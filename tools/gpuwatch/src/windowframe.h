@@ -67,6 +67,10 @@ private:
 
     QMainWindow *m_window;
     std::vector<QWidget *> m_dragAreas;
+    // A press on a drag area: the window moves once the mouse went the
+    // drag distance, so a double click still reaches it.
+    QWidget *m_pressed = nullptr;
+    QPointF m_pressAt;
     QWidget *m_overlay;
     std::vector<QWidget *> m_grips;
 };

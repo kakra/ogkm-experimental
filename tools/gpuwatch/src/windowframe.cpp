@@ -274,15 +274,33 @@ bool WindowFrame::eventFilter(QObject *watched, QEvent *event)
 
     switch (event->type()) {
     case QEvent::MouseButtonPress: {
+        // Not moved on the press: on Wayland the compositor then takes the
+        // pointer, and the second click of a double click never comes.
         auto *press = static_cast<QMouseEvent *>(event);
         if (press->button() == Qt::LeftButton
             && std::find(m_dragAreas.begin(), m_dragAreas.end(), widget) != m_dragAreas.end()
             && m_window->windowHandle() && !m_window->isFullScreen()) {
-            m_window->windowHandle()->startSystemMove();
+            m_pressed = widget;
+            m_pressAt = press->globalPosition();
             return true;
         }
         break;
     }
+    case QEvent::MouseMove: {
+        auto *move = static_cast<QMouseEvent *>(event);
+        if (widget == m_pressed && (move->buttons() & Qt::LeftButton)
+            && (move->globalPosition() - m_pressAt).manhattanLength() >= QApplication::startDragDistance()) {
+            m_pressed = nullptr;
+            if (m_window->windowHandle())
+                m_window->windowHandle()->startSystemMove();
+            return true;
+        }
+        break;
+    }
+    case QEvent::MouseButtonRelease:
+        if (widget == m_pressed)
+            m_pressed = nullptr;
+        break;
     case QEvent::MouseButtonDblClick: {
         auto *click = static_cast<QMouseEvent *>(event);
         if (click->button() == Qt::LeftButton
