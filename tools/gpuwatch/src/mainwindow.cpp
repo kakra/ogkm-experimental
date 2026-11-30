@@ -2834,6 +2834,15 @@ void MainWindow::restartCpu()
     }
     m_verdicts.clear();
     m_shownVerdict = bottleneck::Result();
+    // The shown figures of the other client don't glide into this one's,
+    // and the Bottleneck page shows this one once, also before it presents.
+    for (auto it = m_ema.begin(); it != m_ema.end();) {
+        const std::string &key = it->first;
+        const bool client = key == "fps" || key == "frametime" || key == "gputime" || key.rfind("kpi-", 0) == 0
+                            || key.rfind("bn-", 0) == 0;
+        it = client ? m_ema.erase(it) : std::next(it);
+    }
+    m_bottleneckStale = true;
 }
 
 void MainWindow::freezeFrames(int64_t at)
@@ -2866,8 +2875,6 @@ void MainWindow::selectClient(const FrameClient *client)
         return;
     m_clientPid = pid;
     m_clientStart = start;
-    m_ema.erase("fps");
-    m_ema.erase("frametime");
     restartCpu();
     updateClients();
     sampleFrames(monotonicNs());
@@ -2894,9 +2901,6 @@ void MainWindow::updateClients()
         if (selected && (selected->pid != m_clientPid || selected->startTime != m_clientStart)) {
             m_clientPid = selected->pid;
             m_clientStart = selected->startTime;
-            m_ema.erase("fps");
-            m_ema.erase("frametime");
-            m_ema.erase("gputime");
             restartCpu();
         }
     }
@@ -3498,8 +3502,9 @@ void MainWindow::updateBottleneck(const FrameClient *c, int64_t now)
     for (ClickBadge *b : m_badgeWidgets)
         b->setValue(text, toolTip.isEmpty() ? QString() : toolTip + tr("\nClick for the Bottleneck page."));
 
-    if (m_pages->currentIndex() != bottleneckPage() || (!presenting && c))
+    if (m_pages->currentIndex() != bottleneckPage() || (!presenting && c && !m_bottleneckStale))
         return;
+    m_bottleneckStale = false;
     m_verdict->setText(text.isEmpty() ? tr("No frames") : text);
     const QString rule = m_shownVerdict.verdict == Verdict::None
                              ? QString()

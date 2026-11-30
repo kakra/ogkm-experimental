@@ -272,6 +272,9 @@ private:
     void updateNotes();
     int bottleneckPage() const { return int(m_details.size()) + 1; }
     QWidget *m_bottleneckPage = nullptr;
+    // The page still shows the previous client: drawn once, also without
+    // frames.
+    bool m_bottleneckStale = false;
     QStackedWidget *m_bottleneckStack = nullptr;
     QLabel *m_verdict = nullptr;
     class ElidedLabel *m_verdictRule = nullptr;
