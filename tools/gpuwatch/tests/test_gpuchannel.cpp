@@ -109,6 +109,82 @@ private slots:
         QCOMPARE(gpu.device().pci, std::string("0000:03:00.0"));
     }
 
+    void recordsNvml()
+    {
+        GpuChannel gpu(nvidia(), m_root.path().toStdString());
+        QCOMPARE(gpu.nvmlStatus(), GpuChannel::NvmlStatus::Starting);
+        QVERIFY(!gpu.rxStore());
+        QVERIFY(gpu.pstateStore());
+        gpu.setNvml(GpuChannel::NvmlStatus::Ok, "fan speed: OK", 2);
+        QCOMPARE(gpu.nvmlFans(), 2);
+        QVERIFY(gpu.rxStore() && gpu.txStore());
+
+        NvmlSample s;
+        s.pci = "0000:01:00.0";
+        s.t_ns = kInterval;
+        s.haveReasons = true;
+        s.reasons = NvmlReason::SwPowerCap | NvmlReason::HwThermal;
+        s.pstate = 2;
+        s.rxBytesPerSec = 3e6;
+        s.txBytesPerSec = 1e6;
+        s.fanPercent = {30, 40};
+        gpu.addNvml(s, kInterval);
+        s.t_ns = 2 * kInterval;
+        s.reasons = NvmlReason::SwPowerCap;
+        s.fanPercent.clear();       // fans come only every fourth time
+        gpu.addNvml(s, kInterval);
+
+        QCOMPARE(gpu.nvml().pstate, 2);
+        QCOMPARE(gpu.rxStore()->tier(0).back().last, 3.0);     // MB/s
+        QCOMPARE(gpu.txStore()->tier(0).back().last, 1.0);
+        QCOMPARE(gpu.fanStore(1)->tier(0).size(), size_t(1));
+        QCOMPARE(gpu.fanStore(1)->tier(0).back().last, 40.0);
+        QCOMPARE(gpu.pstateStore()->tier(0).back().last, 2.0);
+        QCOMPARE(gpu.reasonStore(NvmlReason::SwPowerCap)->tier(0).back().last, 1.0);
+        QCOMPARE(gpu.reasonStore(NvmlReason::HwThermal)->tier(0).back().last, 0.0);
+        QCOMPARE(gpu.reasonStore(NvmlReason::GpuIdle)->tier(0).back().last, 0.0);
+        QCOMPARE(gpu.reasonActivity(NvmlReason::SwPowerCap).level(2 * kInterval), Activity::Level::On);
+        QCOMPARE(gpu.reasonActivity(NvmlReason::HwThermal).level(2 * kInterval), Activity::Level::Afterglow);
+        QCOMPARE(gpu.reasonActivity(NvmlReason::GpuIdle).lastActiveNs(), int64_t(-1));
+        QVERIFY(!gpu.reasonStore(0x3));     // not a single reason
+    }
+
+    void nvmlUnavailable()
+    {
+        GpuChannel gpu(nvidia(), m_root.path().toStdString());
+        gpu.setNvml(GpuChannel::NvmlStatus::Unavailable, "no NVML");
+        QCOMPARE(gpu.nvmlInfo(), std::string("no NVML"));
+        QCOMPARE(gpu.nvmlFans(), 0);
+        QVERIFY(!gpu.rxStore());
+    }
+
+    void readsThePcieLink()
+    {
+        QDir root(m_root.path());
+        QVERIFY(root.mkpath(QStringLiteral("pci")));
+        const QString pci = root.filePath(QStringLiteral("pci"));
+        writeFile(pci + QStringLiteral("/current_link_speed"), "8.0 GT/s PCIe\n");
+        writeFile(pci + QStringLiteral("/current_link_width"), "16\n");
+        writeFile(pci + QStringLiteral("/max_link_speed"), "16.0 GT/s PCIe\n");
+        writeFile(pci + QStringLiteral("/max_link_width"), "16\n");
+        GpuDevice d = nvidia();
+        d.pciDir = pci.toStdString();
+        GpuChannel gpu(d, m_root.path().toStdString());
+        QVERIFY(!gpu.hasLink());
+        gpu.sampleLink(kInterval, kInterval);
+        QVERIFY(gpu.hasLink());
+        QCOMPARE(gpu.link().gen, 3);
+        QCOMPARE(gpu.link().maxGen, 4);
+        QCOMPARE(gpu.link().width, 16);
+        QCOMPARE(gpu.linkStore()->tier(0).back().last, 316.0);
+
+        // Without a PCI directory nothing is read or stored.
+        GpuChannel none(nvidia(), m_root.path().toStdString());
+        none.sampleLink(kInterval, kInterval);
+        QVERIFY(!none.hasLink());
+        QVERIFY(none.linkStore()->tier(0).empty());
+    }
+
     void missingHwmonDirectory()
     {
         GpuDevice d = nvidia();

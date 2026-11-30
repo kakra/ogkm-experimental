@@ -312,6 +312,9 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     resize(1280, 860);
 
     openGpu();
+    // Without a GPU an empty channel, so the window has its stores.
+    if (!m_channel)
+        m_channel = std::make_unique<GpuChannel>(m_gpuDevice);
 
     // Header: device, redraw rate, pause
     m_device = new QLabel(this);
@@ -1429,11 +1432,11 @@ void MainWindow::buildDetails()
         }
         return rows;
     };
-    const StateStrip::Row pstate{tr("P-state"), m_pstateStore, Category::Clock,
+    const StateStrip::Row pstate{tr("P-state"), m_channel->pstateStore(), Category::Clock,
                                  StateStrip::Row::Kind::PState};
-    const StateStrip::Row link{tr("PCIe link"), m_linkStore, Category::Bus,
+    const StateStrip::Row link{tr("PCIe link"), m_channel->linkStore(), Category::Bus,
                                StateStrip::Row::Kind::Link};
-    if (m_nvmlState == NvmlState::Ok) {
+    if (m_channel->nvmlStatus() == GpuChannel::NvmlStatus::Ok) {
         if (auto *d = find(tr("Power")))
             d->addStateStrip(reasons(false));
         if (auto *d = find(tr("Clocks"))) {
@@ -1567,8 +1570,9 @@ void MainWindow::updateMinimumWidth()
 void MainWindow::startNvml()
 {
     if (m_gpuDevice.driver != "nvidia" || m_gpuDevice.pci.empty()) {
-        m_nvmlState = NvmlState::Unavailable;
-        m_nvmlInfo = m_gpuDevice.pci.empty() ? tr("No PCI address of the GPU") : tr("Not an NVIDIA GPU");
+        m_channel->setNvml(GpuChannel::NvmlStatus::Unavailable,
+                           (m_gpuDevice.pci.empty() ? tr("No PCI address of the GPU") : tr("Not an NVIDIA GPU"))
+                               .toStdString());
         buildDetails();
         return;
     }
@@ -1580,12 +1584,12 @@ void MainWindow::startNvml()
                     m_gpuName = QString::fromStdString(shortModelName(name.toStdString()));
                     updateDeviceLabel();
                 }
-                m_nvmlState = ok ? NvmlState::Ok : NvmlState::Unavailable;
-                m_nvmlInfo = ok ? report.join(QLatin1Char('\n')) : error;
+                m_channel->setNvml(ok ? GpuChannel::NvmlStatus::Ok : GpuChannel::NvmlStatus::Unavailable,
+                                   (ok ? report.join(QLatin1Char('\n')) : error).toStdString(), fans);
                 for (const auto &r : m_reasonLeds)
                     m_leds->setLedVisible(r.led, ok);
                 if (ok)
-                    addNvmlCards(fans);
+                    addNvmlCards();
                 buildDetails();
                 updateMinimumWidth();
                 updateStatus();
@@ -1641,7 +1645,8 @@ void MainWindow::buildLeds()
             "names it without further documentation.")},
     };
     for (const auto &[bit, name, shortName, category, description] : reasons) {
-        ReasonLed r{bit, name, description, Activity(), -1, newStore(), category};
+        ReasonLed r{bit, name, description, &m_channel->reasonActivity(bit), -1, m_channel->reasonStore(bit),
+                    category};
         r.led = m_leds->addLed(name, shortName, category);
         m_leds->setLedVisible(r.led, false);    // until NVML is open
         m_reasonLeds.push_back(std::move(r));
@@ -1657,14 +1662,10 @@ void MainWindow::buildLeds()
         m_cpuPowerLed = m_leds->addLed(tr("CPU power limit"), tr("CPU PWR"), Category::Power, 2);
     if (!m_systemFans->fans().empty())
         m_fanStopLed = m_leds->addLed(tr("Fan stopped"), tr("FAN"), Category::Pressure, 2);
-    m_pstateStore = newStore();
-    m_linkStore = newStore();
     m_leds->setToolTipProvider([this](int item) { return ledToolTip(item); });
-
-    m_pciDir = m_gpuDevice.pciDir;
 }
 
-void MainWindow::addNvmlCards(int fans)
+void MainWindow::addNvmlCards()
 {
     // New cards follow the Avg button.
     auto addCard = [this](const QString &title, const QString &source, Category color) {
@@ -1675,47 +1676,43 @@ void MainWindow::addNvmlCards(int fans)
     const QString nvml = QStringLiteral("NVML");
 
     m_pcieCard = addCard(tr("PCIe"), nvml, Category::Bus);
-    m_rxStore = newStore();
-    m_txStore = newStore();
-    m_pcieCard->chart()->addSeries({m_rxStore, Category::Bus, ChartSeries::Kind::Gauge, false});
-    m_pcieCard->chart()->addSeries({m_txStore, Category::Clock, ChartSeries::Kind::Gauge, false});
+    SeriesStore *rx = m_channel->rxStore(), *tx = m_channel->txStore();
+    m_pcieCard->chart()->addSeries({rx, Category::Bus, ChartSeries::Kind::Gauge, false});
+    m_pcieCard->chart()->addSeries({tx, Category::Clock, ChartSeries::Kind::Gauge, false});
     m_pcieCard->chart()->setRange(0, 0, tr("MB/s"));
-    setAverageSource(m_pcieCard, {m_rxStore}, tr("MB/s"), 1, false);
-    m_averages.back().second = m_txStore;
+    setAverageSource(m_pcieCard, {rx}, tr("MB/s"), 1, false);
+    m_averages.back().second = tx;
     m_pcieCard->reserveValueWidth(QStringLiteral("25000.0"));
     m_pcieCard->setSeriesKeys(tr("RX"), tr("Received by the GPU"), tr("TX"),
                               Category::Clock, tr("Sent by the GPU"));
-
-    m_nvmlFans = fans;
 }
 
 void MainWindow::addFansCard()
 {
     const bool system = std::any_of(m_systemFans->fans().begin(), m_systemFans->fans().end(),
                                     [](const SystemFans::Fan &f) { return !f.hidden; });
-    if (m_nvmlFans == 0 && !system)
+    const int gpuFans = m_channel->nvmlFans();
+    if (gpuFans == 0 && !system)
         return;
     QStringList chips;
     for (const auto &f : m_systemFans->fans()) {
         if (!f.hidden && !chips.contains(QString::fromStdString(f.chip)))
             chips << QString::fromStdString(f.chip);
     }
-    const QString source = m_nvmlFans && system ? tr("GPU: NVML · System: %1").arg(chips.join(QStringLiteral(", ")))
-                           : m_nvmlFans         ? QStringLiteral("NVML")
+    const QString source = gpuFans && system ? tr("GPU: NVML · System: %1").arg(chips.join(QStringLiteral(", ")))
+                           : gpuFans         ? QStringLiteral("NVML")
                                                 : chips.join(QStringLiteral(", "));
     // The card's colour is that of the first fan, whose value it shows.
     const Category colors[] = {Category::Temperature, Category::FanAlt};
     m_fanCard = addCard(tr("Fans"), source, colors[0]);
     m_fanCard->chart()->setShowAverage(m_showAverage);
-    for (int i = 0; i < m_nvmlFans; ++i) {
-        m_fanStores.push_back(newStore());
-        m_fanCard->chart()->addSeries({m_fanStores.back(), colors[i % 2], ChartSeries::Kind::Gauge, false});
-    }
-    if (m_nvmlFans > 0) {
+    for (int i = 0; i < gpuFans; ++i)
+        m_fanCard->chart()->addSeries({m_channel->fanStore(i), colors[i % 2], ChartSeries::Kind::Gauge, false});
+    if (gpuFans > 0) {
         m_fanCard->chart()->setRange(0, 100, tr("%"));
-        setAverageSource(m_fanCard, {m_fanStores.front()}, tr("%"), 0, false);
-        if (m_nvmlFans > 1) {
-            m_averages.back().second = m_fanStores[1];
+        setAverageSource(m_fanCard, {m_channel->fanStore(0)}, tr("%"), 0, false);
+        if (gpuFans > 1) {
+            m_averages.back().second = m_channel->fanStore(1);
             m_fanCard->setSeriesKeys(tr("GPU fan 1"), QString(), tr("GPU fan 2"), colors[1], QString());
         }
         // The system's fans in rpm on the right.
@@ -1739,9 +1736,9 @@ void MainWindow::showSystemFan(size_t fan)
                                       Category::Memory, Category::Clock};
     const size_t n = size_t(std::count(m_systemFanShown.begin(), m_systemFanShown.end(), true)) - 1;
     // Without GPU fans the first takes the card's colour.
-    const Category color = !m_nvmlFans && n == 0 ? Category::Temperature : colors[n % 5];
+    const Category color = !m_channel->nvmlFans() && n == 0 ? Category::Temperature : colors[n % 5];
     m_systemFanColors[fan] = color;
-    m_fanCard->chart()->addSeries({m_systemFanStores[fan], color, ChartSeries::Kind::Gauge, m_nvmlFans > 0});
+    m_fanCard->chart()->addSeries({m_systemFanStores[fan], color, ChartSeries::Kind::Gauge, m_channel->nvmlFans() > 0});
 }
 
 void MainWindow::sampleSystemFans(int64_t now)
@@ -1785,9 +1782,9 @@ void MainWindow::sampleSystemFans(int64_t now)
         const QString name = QString::fromStdString(f.name);
         const QString key = QStringLiteral("sysfan-") + QString::fromStdString(f.chip + f.channel);
         const QString value = number(smooth(key.toLatin1().constData(), m_systemFanRpm[i], now), 1);
-        if (first && m_nvmlFans == 0) {
+        if (first && m_channel->nvmlFans() == 0) {
             m_fanCard->setValue(value, tr("rpm"));
-        } else if (first && m_nvmlFans >= 2) {
+        } else if (first && m_channel->nvmlFans() >= 2) {
             if (!m_systemFanThird) {
                 m_fanCard->setThirdKey(name, m_systemFanColors[i], tr("A fan of the system (hwmon)"));
                 m_systemFanThird = true;
@@ -1930,7 +1927,7 @@ void MainWindow::buildCpuPage()
         m_cpuDetail->addReference(tr("Power"), m_cpuPowerCard, {0}, m_cpuDetail->series()[4]);
     if (m_fanCard && !m_fanCard->chart()->series().empty()) {
         // The first line: the GPU's first fan in %, else a system fan in rpm.
-        const QString unit = m_nvmlFans > 0 ? tr("%") : tr("rpm");
+        const QString unit = m_channel->nvmlFans() > 0 ? tr("%") : tr("rpm");
         m_cpuDetail->addReference(tr("Fans"), m_fanCard, {},
                                   {tr("Fans"), m_fanCard->chart()->series().front().store, unit, 0});
     }
@@ -2155,31 +2152,20 @@ void MainWindow::sampleCpu(int64_t now)
 
 void MainWindow::nvmlSampled(const NvmlSample &s)
 {
-    const int64_t interval = kSampleMs * int64_t(1000000);
-    if (m_rxStore) {
-        const double rx = s.rxBytesPerSec / 1e6, tx = s.txBytesPerSec / 1e6;
-        m_rxStore->add(s.t_ns, rx, interval);
-        m_txStore->add(s.t_ns, tx, interval);
+    if (s.pci != m_gpuDevice.pci)
+        return;
+    m_channel->addNvml(s, kSampleMs * int64_t(1000000));
+    if (m_pcieCard) {
         m_pcieCard->setValue(megabytesPerSec(smooth("rx", s.rxBytesPerSec, s.t_ns)), tr("MB/s"));
         m_pcieCard->setSecondValue(megabytesPerSec(smooth("tx", s.txBytesPerSec, s.t_ns)),
                                    tr("MB/s"));
     }
-    if (m_fanCard && s.fanPercent.size() == m_fanStores.size()) {
+    if (m_fanCard && !s.fanPercent.empty() && int(s.fanPercent.size()) == m_channel->nvmlFans()) {
         // Fans are read once a second.
-        for (size_t i = 0; i < m_fanStores.size(); ++i)
-            m_fanStores[i]->add(s.t_ns, s.fanPercent[i], 4 * interval);
         m_fanCard->setValue(number(smooth("fan1", s.fanPercent.front(), s.t_ns), 1), tr("%"));
         if (s.fanPercent.size() > 1)
             m_fanCard->setSecondValue(number(smooth("fan2", s.fanPercent[1], s.t_ns), 1), tr("%"));
     }
-    const int64_t tick = kSampleMs * int64_t(1000000);
-    for (auto &r : m_reasonLeds) {
-        const bool on = s.haveReasons && (s.reasons & r.bit) != 0;
-        if (s.haveReasons)
-            r.activity.add(s.t_ns, on, tick);
-        r.store->add(s.t_ns, s.haveReasons ? double(on) : NAN, tick);
-    }
-    m_pstateStore->add(s.t_ns, s.pstate >= 0 ? double(s.pstate) : NAN, tick);
     if (s.pstate != m_pstate) {
         m_pstate = s.pstate;
         m_badges->setValue(m_pstateBadge, m_pstate >= 0 ? QStringLiteral("P%1").arg(m_pstate) : QString(),
@@ -2207,7 +2193,7 @@ void MainWindow::buildSidebarStatus(const std::function<int(const QString &)> &p
     };
     // The reason LEDs under the page of their cause, as their clicks did.
     for (auto &r : m_reasonLeds) {
-        if (m_nvmlState != NvmlState::Ok)
+        if (m_channel->nvmlStatus() != GpuChannel::NvmlStatus::Ok)
             break;
         const QString page = r.color == Category::Power         ? tr("Power")
                              : r.color == Category::Temperature ? tr("Temperature")
@@ -2273,7 +2259,7 @@ const Activity *MainWindow::ledActivity(int led) const
 {
     for (const auto &r : m_reasonLeds) {
         if (r.led == led)
-            return &r.activity;
+            return r.activity;
     }
     for (const auto &src : m_counters) {
         if (src.led == led)
@@ -2301,7 +2287,7 @@ void MainWindow::updateAlarms(int64_t now)
     const double load = gpuValue(GpuQuantity::Busy);
     bool thermal = false, power = false;
     for (const auto &r : m_reasonLeds) {
-        const bool on = r.activity.level(now) == Activity::Level::On;
+        const bool on = r.activity->level(now) == Activity::Level::On;
         if ((r.bit == NvmlReason::HwThermal || r.bit == NvmlReason::SwThermal) && on)
             thermal = true;
         // The hardware cut the clocks: overcurrent or an external brake,
@@ -2316,8 +2302,9 @@ void MainWindow::updateAlarms(int64_t now)
     const bool hot = temp >= 90 || thermal || m_cpuSample.packageTemp >= 95
                      || (!std::isnan(cpuThrottled) && cpuThrottled >= 0.2);
     const bool stopped = m_fanStopActivity.level(now) == Activity::Level::On;
-    const bool downgraded = m_haveLink && load >= 50
-                            && (m_link.gen < m_link.maxGen || m_link.width < m_link.maxWidth);
+    const PciLink &link = m_channel->link();
+    const bool downgraded = m_channel->hasLink() && load >= 50
+                            && (link.gen < link.maxGen || link.width < link.maxWidth);
     bool vram = false;
     for (const auto &src : m_counters) {
         if (src.name == QLatin1String("vram_pressure") && src.activity.level(now) == Activity::Level::On)
@@ -2344,7 +2331,7 @@ void MainWindow::updateAlarms(int64_t now)
 void MainWindow::refreshLeds(int64_t now)
 {
     for (const auto &r : m_reasonLeds)
-        m_leds->setLevel(r.led, r.activity.level(now));
+        m_leds->setLevel(r.led, r.activity->level(now));
     for (const auto &src : m_counters)
         m_leds->setLevel(src.led, src.activity.level(now));
     if (m_cpuThermLed >= 0)
@@ -2373,7 +2360,7 @@ QString MainWindow::ledToolTip(int item) const
         if (r.led == item)
             return describe(tr("Clock event reason: %1 (0x%2)\n%3")
                                 .arg(r.name, QString::number(r.bit, 16), wrapText(r.description)),
-                            r.activity);
+                            *r.activity);
     }
     if (item == m_cpuThermLed && item >= 0)
         return describe(tr("CPU thermal throttling\n%1")
@@ -2905,7 +2892,8 @@ void MainWindow::updateStatus()
         sources.push_back({src.name, src.ok ? State::Ok : State::Failing,
                            QString::fromStdString(src.path), QString()});
     sources.push_back({QStringLiteral("NVML"),
-                       m_nvmlState == NvmlState::Ok ? State::Ok : State::Missing, m_nvmlInfo, QString()});
+                       m_channel->nvmlStatus() == GpuChannel::NvmlStatus::Ok ? State::Ok : State::Missing,
+                       QString::fromStdString(m_channel->nvmlInfo()), QString()});
     m_frames->scan(monotonicNs());
     updateClients();
     {
@@ -2937,15 +2925,12 @@ void MainWindow::updateStatus()
     m_sources->setSources(sources);
     updateLayerStatus();
 
-    if (!m_pciDir.empty()) {
-        m_haveLink = readPciLink(m_pciDir, m_link);
-        m_linkStore->add(monotonicNs(), m_haveLink ? m_link.gen * 100.0 + m_link.width : NAN,
-                         1'000'000'000);
+    if (!m_gpuDevice.pciDir.empty()) {
+        m_channel->sampleLink(monotonicNs(), 1'000'000'000);
+        const PciLink &link = m_channel->link();
         m_badges->setValue(m_linkBadge,
-                           m_haveLink ? tr("Gen%1 x%2").arg(m_link.gen).arg(m_link.width) : QString(),
-                           tr("PCIe link, current; maximum Gen%1 x%2")
-                               .arg(m_link.maxGen)
-                               .arg(m_link.maxWidth));
+                           m_channel->hasLink() ? tr("Gen%1 x%2").arg(link.gen).arg(link.width) : QString(),
+                           tr("PCIe link, current; maximum Gen%1 x%2").arg(link.maxGen).arg(link.maxWidth));
     }
     // Badges appear and change with the first readings.
     updateMinimumWidth();

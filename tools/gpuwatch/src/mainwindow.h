@@ -101,7 +101,7 @@ private:
         uint64_t bit;
         QString name;
         QString description;
-        Activity activity;
+        const Activity *activity = nullptr;    // the shown GPU's
         int led = -1;
         SeriesStore *store = nullptr;   // 0/1 per sample, for the strips
         Category color = Category::Clock;
@@ -138,7 +138,7 @@ private:
     QIcon tinted(const QIcon &icon, bool checkable = false) const;
     void updateMinimumWidth();
     void nvmlSampled(const NvmlSample &sample);
-    void addNvmlCards(int fans);
+    void addNvmlCards();
     // The Fans card: the GPU's fans from NVML and the system's from hwmon,
     // once it is known whether NVML has any.
     void addFansCard();
@@ -378,22 +378,14 @@ private:
     void updateSelfText();
     QLabel *m_self = nullptr;
     NvmlWorker *m_nvml = nullptr;
-    enum class NvmlState { Starting, Ok, Unavailable } m_nvmlState = NvmlState::Starting;
-    QString m_nvmlInfo;     // tooltip: what each query returned, or the error
     StatusLeds *m_leds = nullptr;
     std::vector<ReasonLed> m_reasonLeds;
     HeaderBadges *m_badges = nullptr;
     int m_pstateBadge = -1;
     int m_linkBadge = -1;
     int m_pstate = -1;
-    SeriesStore *m_pstateStore = nullptr;
-    SeriesStore *m_linkStore = nullptr;
     SensorCard *m_pcieCard = nullptr;
-    SeriesStore *m_rxStore = nullptr;
-    SeriesStore *m_txStore = nullptr;
     SensorCard *m_fanCard = nullptr;
-    std::vector<SeriesStore *> m_fanStores;
-    int m_nvmlFans = 0;
     // The system's fans: a store each from the start, a series once shown.
     std::unique_ptr<SystemFans> m_systemFans;
     std::vector<SeriesStore *> m_systemFanStores;
@@ -517,9 +509,6 @@ private:
     };
     std::vector<AverageSource> m_averages;
     bool m_showAverage = true;
-    std::string m_pciDir;
-    PciLink m_link;
-    bool m_haveLink = false;
     bool m_paused = false;
     std::map<std::string, Ema> m_ema;
     int64_t m_sampleNs = 0;     // time of the hwmon sample being shown

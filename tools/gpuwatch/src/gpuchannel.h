@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "activity.h"
 #include "gpudevices.h"
 #include "gpuquantity.h"
 #include "gpusensors.h"
+#include "nvml.h"
+#include "pcilink.h"
 
 #include <cstdint>
 #include <memory>
@@ -12,9 +15,13 @@
 
 class SeriesStore;
 
+// The clock event reasons gpuwatch knows, NvmlReason bits 1 << 0 to 1 << 10.
+constexpr int kNvmlReasons = 11;
+
 // One GPU as gpuwatch records it: its sensors, whatever driver they come
-// from, and a store per quantity it has. It records whether a window
-// shows it or not, so a GPU can be shown with its history.
+// from, and a store per quantity it has; for an NVIDIA GPU what NVML
+// reads, and the PCIe link. It records whether a window shows it or not,
+// so a GPU can be shown with its history.
 class GpuChannel
 {
 public:
@@ -46,6 +53,35 @@ public:
     // interval_ns as for SeriesStore::add().
     void sample(int64_t now_ns, int64_t interval_ns);
 
+    // NVML is read elsewhere, in a thread of its own (NvmlWorker), and the
+    // channel records what it is handed. Until then it is Starting.
+    enum class NvmlStatus { Starting, Ok, Unavailable };
+    // info: what each query returned when it is Ok, else why NVML is not
+    // there. fans: how many fans NVML reads.
+    void setNvml(NvmlStatus status, const std::string &info, int fans = 0);
+    NvmlStatus nvmlStatus() const { return m_nvmlStatus; }
+    const std::string &nvmlInfo() const { return m_nvmlInfo; }
+    int nvmlFans() const { return int(m_fanStores.size()); }
+    // Adds a sample of this GPU; fans come every fourth interval.
+    void addNvml(const NvmlSample &sample, int64_t interval_ns);
+    // The latest sample, with no values before the first.
+    const NvmlSample &nvml() const { return m_nvml; }
+    // P-state, -1 unknown; the reasons 0 or 1 by sample.
+    SeriesStore *pstateStore() const { return m_pstateStore.get(); }
+    SeriesStore *reasonStore(uint64_t bit) const;
+    const Activity &reasonActivity(uint64_t bit) const;
+    // PCIe traffic in MB/s and the fans in %, once NVML is Ok.
+    SeriesStore *rxStore() const { return m_rxStore.get(); }
+    SeriesStore *txStore() const { return m_txStore.get(); }
+    SeriesStore *fanStore(int fan) const { return m_fanStores[size_t(fan)].get(); }
+
+    // Reads the PCIe link from the device's sysfs directory and adds it,
+    // gen * 100 + width, to its store.
+    void sampleLink(int64_t now_ns, int64_t interval_ns);
+    bool hasLink() const { return m_hasLink; }
+    const PciLink &link() const { return m_link; }
+    SeriesStore *linkStore() const { return m_linkStore.get(); }
+
 private:
     void bind();
 
@@ -56,4 +92,17 @@ private:
     int m_sensor[kGpuQuantities];
     double m_value[kGpuQuantities];
     std::unique_ptr<SeriesStore> m_stores[kGpuQuantities];
+
+    NvmlStatus m_nvmlStatus = NvmlStatus::Starting;
+    std::string m_nvmlInfo;
+    NvmlSample m_nvml;
+    std::unique_ptr<SeriesStore> m_pstateStore;
+    std::unique_ptr<SeriesStore> m_reasonStores[kNvmlReasons];
+    Activity m_reasonActivity[kNvmlReasons];
+    std::unique_ptr<SeriesStore> m_rxStore, m_txStore;
+    std::vector<std::unique_ptr<SeriesStore>> m_fanStores;
+
+    bool m_hasLink = false;
+    PciLink m_link;
+    std::unique_ptr<SeriesStore> m_linkStore;
 };
