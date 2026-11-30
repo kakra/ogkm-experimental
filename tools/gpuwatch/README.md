@@ -63,7 +63,9 @@ and the RAM still show. What changed is listed in the
   at 95 °C or throttled a fifth of the last minute), FAN, POWER (the
   GPU's hardware slowdown or power brake), PCIe (the link below its
   maximum under load), VRAM (refused allocations) and XID (no source
-  yet). On the right the data sources and gpuwatch's own CPU use; a
+  yet). With several GPUs, the HOT, POWER and PCIe alarms of a GPU not
+  shown get a pill of their own with its name ("GPU 0 HOT", "iGPU
+  PCIe"); a click shows that GPU. On the right the data sources and gpuwatch's own CPU use; a
   source that is there but closed to gpuwatch (the CPU power's RAPL
   counter readable by root only) has a red LED, says why in its tooltip
   and opens the Settings page there on a click. Badges in the header
@@ -126,7 +128,9 @@ with the PCI device and its driver) and the hwmon devices named `nvidia`
 (also without nvidia-drm), and names them from `pci.ids`. It shows the GPU
 chosen last time (`gpu` in `gpuwatch.conf`), else the first it can read,
 discrete before integrated; with several GPUs a drop-down list in the
-header chooses another, and gpuwatch starts anew with it. For an NVIDIA
+header chooses another. gpuwatch records every GPU it can read all the
+time, at the same rate, and keeps a view for each, so another GPU shows
+at once with its history, on the same page. For an NVIDIA
 GPU it reads the hwmon device of the ogkm series, with the labels of its
 hwmon patch:
 
@@ -577,8 +581,8 @@ code:
 ## Limitations
 
 - GPU sensors only for NVIDIA with the hwmon device of the ogkm series and
-  for Intel GPUs; see [Other GPUs](#other-gpus). Choosing another GPU
-  restarts gpuwatch, and the charts start over.
+  for Intel GPUs; see [Other GPUs](#other-gpus).
+- A view for each GPU: every GPU's cards and pages exist side by side.
 - No recording or export of the data yet; only screenshots.
 - Frame data only from Vulkan applications (which covers DXVK and
   vkd3d-proton), and only 64-bit ones.

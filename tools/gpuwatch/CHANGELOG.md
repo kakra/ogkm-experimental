@@ -96,7 +96,10 @@ Unreleased.
   zone. The GPUs are found through their DRM cards and named from
   pci.ids.
 - With several GPUs, a drop-down list in the header chooses the one
-  shown; gpuwatch then starts anew with it.
+  shown. Every GPU is recorded all the time (NVML for all NVIDIA GPUs
+  in one thread), each has its view, so the switch is immediate and
+  keeps the history; the alarms of the GPUs not shown appear in the
+  status bar with the GPU's name and switch to it on a click.
 - Tests for the stores, parsers, frame data, GPU timing, thread CPU time,
   pressure, the bottleneck rules, the CPU sensors, the system's fans,
   the GPU list and the Intel sensors.
