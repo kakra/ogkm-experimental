@@ -313,8 +313,10 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
 
     openGpu();
     // Without a GPU an empty channel, so the window has its stores.
-    if (!m_channel)
-        m_channel = std::make_unique<GpuChannel>(m_gpuDevice);
+    if (!m_channel) {
+        m_channels.push_back(std::make_unique<GpuChannel>(m_gpuDevice));
+        m_channel = m_channels.back().get();
+    }
 
     // Header: device, redraw rate, pause
     m_device = new QLabel(this);
@@ -969,10 +971,26 @@ void MainWindow::openGpu()
         m_gpuDevice = *it;
     }
 
-    m_channel = std::make_unique<GpuChannel>(m_gpuDevice);
+    if (m_options.hwmonDir.empty()) {
+        for (const GpuDevice &g : m_gpus) {
+            if (g.supported() && g.pci != m_gpuDevice.pci)
+                m_channels.push_back(std::make_unique<GpuChannel>(g));
+        }
+    }
+    m_channels.push_back(std::make_unique<GpuChannel>(m_gpuDevice));
+    m_channel = m_channels.back().get();
     m_gpuPowerProblem = QString::fromStdString(m_channel->powerProblem());
     if (!m_channel->sensors())
         m_gpuProblem = QString::fromStdString(m_channel->problem());
+}
+
+GpuChannel *MainWindow::channelOf(const std::string &pci) const
+{
+    for (const auto &c : m_channels) {
+        if (c->device().pci == pci)
+            return c.get();
+    }
+    return nullptr;
 }
 
 void MainWindow::updateDeviceLabel()
@@ -1569,23 +1587,35 @@ void MainWindow::updateMinimumWidth()
 
 void MainWindow::startNvml()
 {
-    if (m_gpuDevice.driver != "nvidia" || m_gpuDevice.pci.empty()) {
-        m_channel->setNvml(GpuChannel::NvmlStatus::Unavailable,
-                           (m_gpuDevice.pci.empty() ? tr("No PCI address of the GPU") : tr("Not an NVIDIA GPU"))
-                               .toStdString());
-        buildDetails();
-        return;
+    // One worker for every NVIDIA GPU, the others are done.
+    std::vector<std::string> nvidia;
+    for (const auto &c : m_channels) {
+        const GpuDevice &d = c->device();
+        if (d.driver == "nvidia" && !d.pci.empty())
+            nvidia.push_back(d.pci);
+        else
+            c->setNvml(GpuChannel::NvmlStatus::Unavailable,
+                       (d.pci.empty() ? tr("No PCI address of the GPU") : tr("Not an NVIDIA GPU")).toStdString());
     }
-    m_nvml = NvmlWorker::start({m_gpuDevice.pci}, this);
+    if (m_channel->nvmlStatus() == GpuChannel::NvmlStatus::Unavailable)
+        buildDetails();
+    if (nvidia.empty())
+        return;
+    m_nvml = NvmlWorker::start(nvidia, this);
     connect(m_nvml, &NvmlWorker::opened, this,
-            [this](const QString &, bool ok, const QString &error, int fans, const QStringList &report,
+            [this](const QString &pci, bool ok, const QString &error, int fans, const QStringList &report,
                    const QString &name) {
+                GpuChannel *channel = channelOf(pci.toStdString());
+                if (!channel)
+                    return;
+                channel->setNvml(ok ? GpuChannel::NvmlStatus::Ok : GpuChannel::NvmlStatus::Unavailable,
+                                 (ok ? report.join(QLatin1Char('\n')) : error).toStdString(), fans);
+                if (channel != m_channel)
+                    return;
                 if (m_gpuName.isEmpty() && !name.isEmpty()) {
                     m_gpuName = QString::fromStdString(shortModelName(name.toStdString()));
                     updateDeviceLabel();
                 }
-                m_channel->setNvml(ok ? GpuChannel::NvmlStatus::Ok : GpuChannel::NvmlStatus::Unavailable,
-                                   (ok ? report.join(QLatin1Char('\n')) : error).toStdString(), fans);
                 for (const auto &r : m_reasonLeds)
                     m_leds->setLedVisible(r.led, ok);
                 if (ok)
@@ -2152,9 +2182,12 @@ void MainWindow::sampleCpu(int64_t now)
 
 void MainWindow::nvmlSampled(const NvmlSample &s)
 {
-    if (s.pci != m_gpuDevice.pci)
+    GpuChannel *channel = channelOf(s.pci);
+    if (!channel)
         return;
-    m_channel->addNvml(s, kSampleMs * int64_t(1000000));
+    channel->addNvml(s, kSampleMs * int64_t(1000000));
+    if (channel != m_channel)
+        return;
     if (m_pcieCard) {
         m_pcieCard->setValue(megabytesPerSec(smooth("rx", s.rxBytesPerSec, s.t_ns)), tr("MB/s"));
         m_pcieCard->setSecondValue(megabytesPerSec(smooth("tx", s.txBytesPerSec, s.t_ns)),
@@ -2786,8 +2819,8 @@ void MainWindow::sample()
     sampleSystemFans(now);
     sampleMemory(now);
 
-    if (m_channel)
-        m_channel->sample(now, kSampleMs * int64_t(1000000));
+    for (const auto &c : m_channels)
+        c->sample(now, kSampleMs * int64_t(1000000));
     // Also without the GPU: the cards then show the CPU and the RAM.
     for (const auto &update : m_valueUpdaters)
         update();
@@ -2925,8 +2958,9 @@ void MainWindow::updateStatus()
     m_sources->setSources(sources);
     updateLayerStatus();
 
+    for (const auto &c : m_channels)
+        c->sampleLink(monotonicNs(), 1'000'000'000);
     if (!m_gpuDevice.pciDir.empty()) {
-        m_channel->sampleLink(monotonicNs(), 1'000'000'000);
         const PciLink &link = m_channel->link();
         m_badges->setValue(m_linkBadge,
                            m_channel->hasLink() ? tr("Gen%1 x%2").arg(link.gen).arg(link.width) : QString(),

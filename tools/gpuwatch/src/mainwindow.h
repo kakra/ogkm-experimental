@@ -325,12 +325,16 @@ private:
     QStringList m_clientItems;
 
     Options m_options;
-    // The GPUs of the system, the one shown and its channel, without
-    // sensors if it has no source gpuwatch can read (m_gpuProblem says
-    // why); no channel without a GPU.
+    // The GPUs of the system and a channel for each gpuwatch can read,
+    // all recorded whether shown or not (with --hwmon only that one). The
+    // shown GPU's channel is without sensors if it has no source gpuwatch
+    // can read (m_gpuProblem says why), and empty without a GPU.
     std::vector<GpuDevice> m_gpus;
+    std::vector<std::unique_ptr<GpuChannel>> m_channels;
     GpuDevice m_gpuDevice;
-    std::unique_ptr<GpuChannel> m_channel;
+    GpuChannel *m_channel = nullptr;
+    // The channel of the GPU at the PCI address, null if there is none.
+    GpuChannel *channelOf(const std::string &pci) const;
     QString m_gpuProblem, m_gpuPowerProblem;
     std::vector<std::unique_ptr<SeriesStore>> m_stores;
     std::vector<CounterSource> m_counters;
