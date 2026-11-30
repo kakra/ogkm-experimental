@@ -170,6 +170,19 @@ SeriesStore::Stats SeriesStore::windowStats(int64_t now_ns, int64_t window_ns) c
     return {lo, hi, recentMean(now_ns, window_ns)};
 }
 
+SeriesStore::Extent SeriesStore::extent(int64_t now_ns, int64_t window_ns) const
+{
+    Extent e{std::nan(""), std::nan(""), 0.0};
+    forEachNewestFirst([&](const Bucket &b, int) {
+        if (now_ns - b.end_ns >= window_ns || b.empty())
+            return;
+        e.min = std::isnan(e.min) ? b.min : std::min(e.min, b.min);
+        e.max = std::isnan(e.max) ? b.max : std::max(e.max, b.max);
+        e.maxSum = std::max(e.maxSum, b.sum);
+    });
+    return e;
+}
+
 const Bucket *SeriesStore::bucketAt(int64_t now_ns, int64_t age_ns) const
 {
     const int64_t t = now_ns - age_ns;

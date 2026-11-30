@@ -101,6 +101,15 @@ public:
     };
     Stats windowStats(int64_t now_ns, int64_t window_ns) const;
 
+    // What a chart of window_ns before now_ns scales to, from the buckets
+    // that end within it: the extremes (gauges) and the largest sum
+    // (counters' bars); gaps left out, NaN (0 for the sum) without data.
+    struct Extent
+    {
+        double min, max, maxSum;
+    };
+    Extent extent(int64_t now_ns, int64_t window_ns) const;
+
     // The bucket that covers the time age_ns before now_ns, nullptr if
     // none does; after the newest sample, for one of its intervals, the
     // newest.

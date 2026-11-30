@@ -191,16 +191,17 @@ ChartWidget::Range ChartWidget::resolved(const Range &r, bool right) const
     if (r.hi > r.lo)
         return r;
 
+    // What the chart shows: a store keeps more than its span.
+    const int64_t window = int64_t(m_axis.span * 1e9);
     double lo = INFINITY, hi = -INFINITY;
     for (const auto &s : m_series) {
         if (s.kind != ChartSeries::Kind::Gauge || s.rightAxis != right || !s.store)
             continue;
-        s.store->forEachNewestFirst([&](const Bucket &b, int) {
-            if (b.empty())
-                return;
-            lo = std::min(lo, b.min);
-            hi = std::max(hi, b.max);
-        });
+        const SeriesStore::Extent e = s.store->extent(m_now, window);
+        if (!std::isnan(e.min)) {
+            lo = std::min(lo, e.min);
+            hi = std::max(hi, e.max);
+        }
     }
     if (!(hi >= lo))
         return {0, 1, r.unit, r.fromZero};
@@ -403,8 +404,9 @@ void ChartWidget::paintEvent(QPaintEvent *)
         band.setAlphaF(theme.bandAlpha * (dimmed ? 0.2 : 1.0));
 
         if (s.kind == ChartSeries::Kind::Counter) {
-            double top = 1;
-            s.store->forEachNewestFirst([&](const Bucket &b, int) { top = std::max(top, b.sum); });
+            // Scaled to the bars in sight, not to a burst older than the
+            // span that the store still keeps.
+            const double top = std::max(1.0, s.store->extent(m_now, int64_t(m_axis.span * 1e9)).maxSum);
             s.store->forEachNewestFirst([&](const Bucket &b, int) {
                 if (b.empty() || b.sum <= 0)
                     return;

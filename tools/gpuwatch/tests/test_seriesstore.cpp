@@ -277,6 +277,23 @@ private slots:
         auto none = s.windowStats(1000 * tick, tick);
         QVERIFY(std::isnan(none.avg));
     }
+    void extentOfTheWindowOnly()
+    {
+        // A burst older than the window (but still kept) neither raises
+        // the counters' scale nor widens the gauges' range.
+        SeriesStore s;
+        const int64_t tick = 250'000'000;
+        s.add(tick, 500.0, tick);
+        for (int i = 2; i <= 100; ++i)
+            s.add(i * tick, double(i % 5), tick);
+        const auto e = s.extent(100 * tick, 50 * tick);
+        QCOMPARE(e.max, 4.0);
+        QCOMPARE(e.min, 0.0);
+        QCOMPARE(e.maxSum, 4.0);
+        QCOMPARE(s.extent(100 * tick, 200 * tick).maxSum, 500.0);
+        QVERIFY(std::isnan(s.extent(1000 * tick, tick).min));
+    }
+
     void lateTimerLeavesNoGaps()
     {
         // A 250 ms timer that fires 10 ms late each time: every moment
