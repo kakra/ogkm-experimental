@@ -8,6 +8,8 @@
 #include <sstream>
 
 #include <dirent.h>
+#include <climits>
+#include <map>
 
 namespace {
 
@@ -58,6 +60,42 @@ std::vector<int> channelsOf(const std::string &dir, const std::string &prefix)
     return channels;
 }
 
+// The hwmon devices below root in their order (hwmon10 after hwmon9),
+// each with its chip id: its name, and where several devices have that
+// name (two NVMe drives), "@" and the device's own name: its block device
+// (drivetemp: "sda"), else the name of its device (nvme: "nvme0").
+std::vector<std::pair<std::string, std::string>> chipsOf(const std::string &root)
+{
+    std::vector<std::string> devices = listDir(root);
+    std::sort(devices.begin(), devices.end(), [](const std::string &a, const std::string &b) {
+        return a.size() != b.size() ? a.size() < b.size() : a < b;
+    });
+    std::vector<std::pair<std::string, std::string>> chips;
+    std::map<std::string, int> count;
+    for (const std::string &dev : devices) {
+        const std::string name = readLine(root + "/" + dev + "/name");
+        chips.emplace_back(dev, name);
+        ++count[name];
+    }
+    for (auto &[dev, chip] : chips) {
+        if (chip.empty() || count[chip] < 2)
+            continue;
+        const std::string dir = root + "/" + dev;
+        std::vector<std::string> block = listDir(dir + "/device/block");
+        std::sort(block.begin(), block.end());
+        std::string own = block.empty() ? std::string() : block.front();
+        if (own.empty()) {
+            if (char *real = realpath((dir + "/device").c_str(), nullptr)) {
+                own = real;
+                own.erase(0, own.rfind('/') + 1);
+                std::free(real);
+            }
+        }
+        chip += "@" + (own.empty() ? dev : own);
+    }
+    return chips;
+}
+
 } // namespace
 
 std::map<std::string, std::string> SystemFans::parseConfig(const std::string &text)
@@ -81,16 +119,10 @@ std::map<std::string, std::string> SystemFans::parseConfig(const std::string &te
 
 SystemFans::SystemFans(const std::string &root, const std::string &config, const std::vector<std::string> &skip)
 {
-    const auto names = parseConfig(config);
-    std::vector<std::string> devices = listDir(root);
-    // hwmon10 after hwmon9.
-    std::sort(devices.begin(), devices.end(), [](const std::string &a, const std::string &b) {
-        return a.size() != b.size() ? a.size() < b.size() : a < b;
-    });
-    for (const std::string &dev : devices) {
+    for (const auto &[dev, chip] : chipsOf(root)) {
         const std::string dir = root + "/" + dev;
-        const std::string chip = readLine(dir + "/name");
-        if (chip.empty() || std::find(skip.begin(), skip.end(), chip) != skip.end())
+        const std::string name = readLine(dir + "/name");
+        if (name.empty() || std::find(skip.begin(), skip.end(), name) != skip.end())
             continue;
         for (int n : channelsOf(dir, "fan")) {
             Fan fan;
@@ -145,23 +177,24 @@ bool SystemFans::read(std::vector<double> &rpm)
 SystemTemps::SystemTemps(const std::string &root, const std::string &config, const std::vector<std::string> &skip)
 {
     const auto names = SystemFans::parseConfig(config);
-    std::vector<std::string> devices = listDir(root);
-    std::sort(devices.begin(), devices.end(), [](const std::string &a, const std::string &b) {
-        return a.size() != b.size() ? a.size() < b.size() : a < b;
-    });
-    for (const std::string &dev : devices) {
+    for (const auto &[dev, chip] : chipsOf(root)) {
         const std::string dir = root + "/" + dev;
-        const std::string chip = readLine(dir + "/name");
-        if (chip.empty() || std::find(skip.begin(), skip.end(), chip) != skip.end())
+        const std::string name = readLine(dir + "/name");
+        if (name.empty() || std::find(skip.begin(), skip.end(), name) != skip.end())
             continue;
+        // A drive by its model where it has one ("Samsung SSD 860").
+        const bool drive = name == "nvme" || name == "drivetemp";
+        const std::string model = drive ? readLine(dir + "/device/model") : std::string();
         for (int n : channelsOf(dir, "temp")) {
             Sensor s;
             s.chip = chip;
             s.channel = "temp" + std::to_string(n);
             s.input = dir + "/" + s.channel + "_input";
             const std::string label = readLine(dir + "/" + s.channel + "_label");
-            const bool drive = chip == "nvme" || chip == "drivetemp";
-            s.name = label.empty() ? chip + " " + s.channel : drive ? chip + " " + label : label;
+            const std::string what = model.empty() ? chip : model;
+            s.name = label.empty() ? what + (drive && !model.empty() ? "" : " " + s.channel)
+                     : drive       ? what + " " + label
+                                   : label;
             s.group = drive ? Group::Drives : label.compare(0, 4, "PECI") == 0 ? Group::Chips : Group::Board;
             if (auto it = names.find("temp." + chip + "." + s.channel + ".group"); it != names.end())
                 s.group = it->second == "chips" ? Group::Chips : it->second == "drives" ? Group::Drives : Group::Board;

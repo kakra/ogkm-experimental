@@ -168,6 +168,10 @@ fan.nct6798.fan3.show = always
 fan.nct6798.fan7.show = hide
 ```
 
+Where several hwmon devices have the same name (two NVMe drives, one
+drivetemp device per disk), their chip in these keys carries the device:
+`nvme@nvme0`, `drivetemp@sda`; drives show their model as name.
+
 The Fans page's temperature reference has a chip per group: Chips (GPU,
 CPU package, the CPU's PECI reading), Board (the Super I/O's inputs
 whose first reading lies between 10 and 120 °C; unconnected ones read

@@ -7,6 +7,7 @@
 #include <string>
 
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "systemfans.h"
 
@@ -127,6 +128,32 @@ private slots:
         write(root + "/hwmon2/temp1_input", "5000\n");
         temps.read(c);
         QVERIFY(s[0].visible);
+    }
+    void tellsChipsOfTheSameNameApart()
+    {
+        // Two NVMe drives: their own devices name them, models show.
+        QTemporaryDir dir;
+        const std::string root = dir.path().toStdString();
+        for (const char *d : {"/nvme0", "/nvme1", "/hwmon0", "/hwmon1", "/hwmon2"})
+            mkdir((root + d).c_str(), 0755);
+        write(root + "/nvme0/model", "CT1000P3PSSD8      \n");
+        for (const char *d : {"/hwmon0", "/hwmon1", "/hwmon2"})
+            write(root + d + "/temp1_input", "40000\n");
+        write(root + "/hwmon0/name", "nvme\n");
+        write(root + "/hwmon0/temp1_label", "Composite\n");
+        write(root + "/hwmon1/name", "nvme\n");
+        write(root + "/hwmon2/name", "nct6798\n");
+        QVERIFY(symlink((root + "/nvme0").c_str(), (root + "/hwmon0/device").c_str()) == 0);
+        QVERIFY(symlink((root + "/nvme1").c_str(), (root + "/hwmon1/device").c_str()) == 0);
+
+        SystemTemps temps(root, "temp.nvme@nvme1.temp1 = Games\n");
+        const auto &s = temps.sensors();
+        QCOMPARE(s.size(), size_t(3));
+        QCOMPARE(s[0].chip, std::string("nvme@nvme0"));
+        QCOMPARE(s[0].name, std::string("CT1000P3PSSD8 Composite"));
+        QCOMPARE(s[1].chip, std::string("nvme@nvme1"));
+        QCOMPARE(s[1].name, std::string("Games"));
+        QCOMPARE(s[2].chip, std::string("nct6798"));    // alone: its name
     }
 };
 

@@ -69,7 +69,9 @@ Unreleased.
   power limit) after a CPU verdict and the core (P or E) each thread ran
   on.
 - The system's fans from hwmon on the Fans card, shown once they turned,
-  with optional names in `~/.config/ogkm/gpuwatch-sensors.conf`.
+  with optional names in `~/.config/ogkm/gpuwatch-sensors.conf`; devices
+  of the same name are told apart there (`nvme@nvme0`, `drivetemp@sda`),
+  drives show their model.
 - An optional udev rule (`-Dinstall_udev_rules=true`) that lets a group
   read the RAPL energy counter for the CPU power.
 - A Memory card and page: video memory and RAM used, the page cache,
