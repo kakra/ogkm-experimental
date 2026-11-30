@@ -440,14 +440,6 @@ meson setup --prefix ~/.local build-install
 meson install -C build-install
 ```
 
-Inside a distrobox the installed binary runs only in the box, while the
-desktop file in the shared home is read by the host. Either change its
-`Exec=` line to `distrobox enter <box> -- gpuwatch`, or create a host entry
-with `distrobox-export --app gpuwatch` from inside the box (and remove the
-one installed by meson to avoid a duplicate). A layer installed this way
-lands in the shared home, so the host's applications load it too; that
-needs a box whose glibc is not newer than the host's.
-
 ### CPU power and the udev rule
 
 The CPU package power comes from the RAPL energy counter
