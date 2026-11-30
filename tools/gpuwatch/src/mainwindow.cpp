@@ -1235,20 +1235,20 @@ void MainWindow::buildDetails()
             // Two tables: how the memory is used, and how it holds up.
             const QString usage = tr("Usage"), health = tr("Pressure & health");
             series = {
-                {tr("RAM used"), m_ramStore, tr("GiB"), 1, false, 1.0, usage},
-                {tr("RAM total"), m_ramTotalStore, tr("GiB"), 1, false, 1.0, usage},
-                {tr("Available"), m_availStore, tr("GiB"), 1, false, 1.0, usage},
-                {tr("Page cache"), m_cacheStore, tr("GiB"), 1, false, 1.0, usage},
-                {tr("Dirty and writeback"), m_dirtyStore, tr("MiB"), 0, false, 1.0, usage},
-                {tr("Free"), m_freeStore, tr("GiB"), 1, false, 1.0, usage},
-                {tr("Swap used"), m_swapStore, tr("GiB"), 1, false, 1.0, usage},
-                {tr("Cache refaults"), m_refaultStore, tr("/s"), 0, false, 1.0, health},
-                {tr("Memory pressure, some"), m_memPsiStore, tr("%"), 1, false, 1.0, health},
-                {tr("Memory pressure, full"), m_memPsiFullStore, tr("%"), 1, false, 1.0, health},
-                {tr("Major faults"), m_majorStore, tr("/s"), 0, false, 1.0, health},
-                {tr("Compaction stalls"), m_compactStore, tr("/s"), 1, false, 1.0, health},
-                {tr("THP fallbacks"), m_thpStore, tr("/s"), 1, false, 1.0, health},
-                {tr("Fragmentation"), m_fragStore, tr("%"), 0, false, 1.0, health},
+                {tr("RAM used"), m_memoryChannel.used(), tr("GiB"), 1, false, 1.0, usage},
+                {tr("RAM total"), m_memoryChannel.total(), tr("GiB"), 1, false, 1.0, usage},
+                {tr("Available"), m_memoryChannel.available(), tr("GiB"), 1, false, 1.0, usage},
+                {tr("Page cache"), m_memoryChannel.cache(), tr("GiB"), 1, false, 1.0, usage},
+                {tr("Dirty and writeback"), m_memoryChannel.dirty(), tr("MiB"), 0, false, 1.0, usage},
+                {tr("Free"), m_memoryChannel.free(), tr("GiB"), 1, false, 1.0, usage},
+                {tr("Swap used"), m_memoryChannel.swap(), tr("GiB"), 1, false, 1.0, usage},
+                {tr("Cache refaults"), m_memoryChannel.refaultStore(), tr("/s"), 0, false, 1.0, health},
+                {tr("Memory pressure, some"), m_memoryChannel.pressureSome(), tr("%"), 1, false, 1.0, health},
+                {tr("Memory pressure, full"), m_memoryChannel.pressureFull(), tr("%"), 1, false, 1.0, health},
+                {tr("Major faults"), m_memoryChannel.majorFaults(), tr("/s"), 0, false, 1.0, health},
+                {tr("Compaction stalls"), m_memoryChannel.compactStalls(), tr("/s"), 1, false, 1.0, health},
+                {tr("THP fallbacks"), m_memoryChannel.thpFallbacks(), tr("/s"), 1, false, 1.0, health},
+                {tr("Fragmentation"), m_memoryChannel.fragmentationStore(), tr("%"), 0, false, 1.0, health},
             };
         }
         if (memory && m_vramStore) {
@@ -1979,12 +1979,6 @@ void MainWindow::buildCpuPage()
 
 namespace {
 
-QString readProcFile(const char *path)
-{
-    QFile file{QString::fromLatin1(path)};
-    return file.open(QIODevice::ReadOnly) ? QString::fromLatin1(file.readAll()) : QString();
-}
-
 // Page cache refaults per second at which the cache counts as too small:
 // pages evicted from it come back soon after, about 4 MiB/s with 4 KiB
 // pages.
@@ -2011,14 +2005,14 @@ QWidget *MainWindow::buildMemoryPage(DetailView *detail)
         m_memoryRefCards.push_back(card);
         detail->addReference(label, card, {0}, *row);
     };
-    ref(tr("Page cache"), m_cacheStore, tr("GiB"), Category::Clock);
-    ref(tr("Dirty"), m_dirtyStore, tr("MiB"), Category::Power);
-    ref(tr("Free"), m_freeStore, tr("GiB"), Category::Utilization);
-    ref(tr("Swap"), m_swapStore, tr("GiB"), Category::ClockAlt);
-    ref(tr("Refaults"), m_refaultStore, tr("/s"), Category::Power);
-    ref(tr("Pressure"), m_memPsiStore, tr("%"), Category::Pressure);
-    ref(tr("Major faults"), m_majorStore, tr("/s"), Category::Pressure);
-    ref(tr("Fragmentation"), m_fragStore, tr("%"), Category::Memory);
+    ref(tr("Page cache"), m_memoryChannel.cache(), tr("GiB"), Category::Clock);
+    ref(tr("Dirty"), m_memoryChannel.dirty(), tr("MiB"), Category::Power);
+    ref(tr("Free"), m_memoryChannel.free(), tr("GiB"), Category::Utilization);
+    ref(tr("Swap"), m_memoryChannel.swap(), tr("GiB"), Category::ClockAlt);
+    ref(tr("Refaults"), m_memoryChannel.refaultStore(), tr("/s"), Category::Power);
+    ref(tr("Pressure"), m_memoryChannel.pressureSome(), tr("%"), Category::Pressure);
+    ref(tr("Major faults"), m_memoryChannel.majorFaults(), tr("/s"), Category::Pressure);
+    ref(tr("Fragmentation"), m_memoryChannel.fragmentationStore(), tr("%"), Category::Memory);
 
     // Health above the chart: what holds allocations up.
     auto *page = new QWidget(this);
@@ -2057,44 +2051,16 @@ QWidget *MainWindow::buildMemoryPage(DetailView *detail)
 
 void MainWindow::sampleMemory(int64_t now)
 {
-    const int64_t interval = kSampleMs * int64_t(1000000);
-    using namespace memstats;
-    m_mem = parseMemInfo(readProcFile("/proc/meminfo").toStdString());
-    const VmStat vm = parseVmStat(readProcFile("/proc/vmstat").toStdString());
-    m_buddy = parseBuddyInfo(readProcFile("/proc/buddyinfo").toStdString());
-    const double seconds = m_lastVmNs && now > m_lastVmNs ? double(now - m_lastVmNs) / 1e9 : 0;
-    auto rate = [&](uint64_t cur, uint64_t last) { return seconds > 0 && cur >= last ? double(cur - last) / seconds : NAN; };
-    const double refaults = rate(vm.refaultFile, m_lastVm.refaultFile);
-    m_ramStore->add(now, m_mem.used(), interval);
-    m_ramTotalStore->add(now, m_mem.total, interval);
-    m_availStore->add(now, m_mem.available, interval);
-    m_cacheStore->add(now, m_mem.cache(), interval);
-    m_dirtyStore->add(now, (m_mem.dirty + m_mem.writeback) * 1024, interval);
-    m_freeStore->add(now, m_mem.free, interval);
-    m_swapStore->add(now, m_mem.swapUsed(), interval);
-    m_refaultStore->add(now, refaults, interval);
-    m_majorStore->add(now, rate(vm.majorFaults, m_lastVm.majorFaults), interval);
-    // Fragmentation: free memory not in blocks of 2 MiB or more, high is bad.
-    const double frag = 100 - fragmentationHealth(m_buddy);
-    m_fragStore->add(now, frag, interval);
-    m_compactStore->add(now, rate(vm.compactStall, m_lastVm.compactStall), interval);
-    m_thpStore->add(now, rate(vm.thpFallback, m_lastVm.thpFallback), interval);
-    const PressureSource::Share pressure = m_memoryPressure.sample(now);
+    m_memoryChannel.sample(now, kSampleMs * int64_t(1000000));
+    const memstats::MemInfo &mem = m_memoryChannel.info();
+    const std::vector<uint64_t> &buddy = m_memoryChannel.buddy();
+    const double refaults = m_memoryChannel.refaults();
+    const double frag = m_memoryChannel.fragmentation();
+    const PressureSource::Share &pressure = m_memoryChannel.pressure();
     const double psi = 100 * pressure.some;
-    m_memPsiStore->add(now, psi, interval);
-    m_memPsiFullStore->add(now, 100 * pressure.full, interval);
-    m_lastVm = vm;
-    m_lastVmNs = now;
-
-    // The last 10 s for swap growth and the rates of the tiles.
-    m_memoryHistory.push_back({now, m_mem.swapUsed(), vm.compactStall, vm.thpFallback});
-    while (m_memoryHistory.size() > 1 && now - m_memoryHistory.front().t > 10'000'000'000LL)
-        m_memoryHistory.pop_front();
-    const MemoryPoint &first = m_memoryHistory.front();
-    const double window = double(now - first.t) / 1e9;
-    const double compact = window > 0 ? double(vm.compactStall - first.compact) / window : 0;
-    const double thp = window > 0 ? double(vm.thpFallback - first.thp) / window : 0;
-    const bool swapGrows = m_mem.swapUsed() > first.swap + 0.01;
+    const double compact = m_memoryChannel.compactRate();
+    const double thp = m_memoryChannel.thpRate();
+    const bool swapGrows = m_memoryChannel.swapGrows();
 
     const double refaultsS = smooth("mem-refaults", refaults, now);
     const QString yellow = Theme::fromPalette(palette()).color(Category::Power).name();
@@ -2103,14 +2069,14 @@ void MainWindow::sampleMemory(int64_t now)
     };
     if (m_memoryCard) {
         if (m_ramSlot == 0)
-            m_memoryCard->setValue(number(m_mem.used(), 1), tr("GiB"));
+            m_memoryCard->setValue(number(mem.used(), 1), tr("GiB"));
         else
-            m_memoryCard->setSecondValue(number(m_mem.used(), 1), tr("GiB"));
-        QString note = tr("of %1").arg(number(m_mem.total, 0));
+            m_memoryCard->setSecondValue(number(mem.used(), 1), tr("GiB"));
+        QString note = tr("of %1").arg(number(m_memoryChannel.info().total, 0));
         note += QStringLiteral(" · ")
-                + mark(tr("cache %1").arg(number(m_mem.cache(), 0)), refaultsS >= kRefaultsPerSecond);
-        if (m_mem.swapTotal > 0)
-            note += QStringLiteral(" · ") + mark(tr("swap %1").arg(number(m_mem.swapUsed(), 1)), swapGrows);
+                + mark(tr("cache %1").arg(number(mem.cache(), 0)), refaultsS >= kRefaultsPerSecond);
+        if (mem.swapTotal > 0)
+            note += QStringLiteral(" · ") + mark(tr("swap %1").arg(number(mem.swapUsed(), 1)), swapGrows);
         m_memoryCard->setValueNote(m_ramSlot, note);
     }
     if (m_memoryTiles.empty() || m_pages->currentWidget() == nullptr)
@@ -2118,13 +2084,13 @@ void MainWindow::sampleMemory(int64_t now)
     // The orders as bars in the tooltip, as rich text: the block size, a
     // bar as wide as the share of free memory in such blocks, the share.
     double pages = 0;
-    for (size_t o = 0; o < m_buddy.size(); ++o)
-        pages += double(m_buddy[o]) * double(uint64_t(1) << o);
+    for (size_t o = 0; o < buddy.size(); ++o)
+        pages += double(buddy[o]) * double(uint64_t(1) << o);
     const QString barColor = Theme::fromPalette(palette()).color(Category::Memory).name();
     constexpr int kBarWidth = 120;
     QString rows;
-    for (size_t o = 0; o < m_buddy.size() && pages > 0; ++o) {
-        const double share = double(m_buddy[o]) * double(uint64_t(1) << o) / pages;
+    for (size_t o = 0; o < buddy.size() && pages > 0; ++o) {
+        const double share = double(buddy[o]) * double(uint64_t(1) << o) / pages;
         const QString size = o >= 8 ? tr("%1 MiB").arg(1 << (o - 8)) : tr("%1 KiB").arg(4 << o);
         const int width = int(std::round(share * kBarWidth));
         QString bar = QStringLiteral("<table cellspacing=\"0\" cellpadding=\"0\"><tr>");
@@ -2149,7 +2115,7 @@ void MainWindow::sampleMemory(int64_t now)
         tr("<p>Free memory per block size:</p><table cellspacing=\"2\" cellpadding=\"1\">%1</table>").arg(rows));
     m_memoryTiles[1]->setValue(number(compactS, 1), tr("/s"), tr("over 10 s"), compactS >= 0.05 ? 1.0 : 0.0);
     m_memoryTiles[2]->setValue(number(thpS, 1), tr("/s"), tr("over 10 s"), thpS >= 0.05 ? 1.0 : 0.0);
-    m_memoryTiles[3]->setValue(number(refaultsS, 1), tr("/s"), tr("cache %1 GiB").arg(number(m_mem.cache(), 1)),
+    m_memoryTiles[3]->setValue(number(refaultsS, 1), tr("/s"), tr("cache %1 GiB").arg(number(mem.cache(), 1)),
                                refaultsS >= kRefaultsPerSecond ? 1.0 : 0.0);
     m_memoryTiles[4]->setValue(number(psiS, 1), tr("%"),
                                tr("some; full %1 %").arg(number(smooth("mem-psi-full", 100 * pressure.full, now), 1)));
@@ -2669,12 +2635,7 @@ void MainWindow::buildCards()
     // Memory: video memory used and RAM used (MemTotal - MemAvailable) on
     // one axis in GiB; the page cache and swap in the RAM's note. Without
     // video memory (no GPU, or one that shares the RAM) the RAM alone.
-    for (SeriesStore **store : {&m_ramStore, &m_ramTotalStore, &m_availStore, &m_vramTotalStore, &m_memPsiFullStore,
-                                &m_cacheStore, &m_dirtyStore, &m_freeStore, &m_swapStore,
-                                &m_refaultStore, &m_memPsiStore, &m_majorStore, &m_fragStore, &m_compactStore,
-                                &m_thpStore})
-        *store = newStore();
-    m_memoryPressure.setPath("/proc/pressure/memory");
+    m_vramTotalStore = newStore();
     {
         const bool used = hasGpu(GpuQuantity::VramUsed);
         const bool gpu = used;
@@ -2687,12 +2648,12 @@ void MainWindow::buildCards()
         if (gpu) {
             m_vramStore = bind(card, GpuQuantity::VramUsed, Category::Memory);
             setAverageSource(card, {m_vramStore}, tr("GiB"), 1, false);
-            card->chart()->addSeries({m_ramStore, Category::Clock, ChartSeries::Kind::Gauge, false});
-            m_averages.back().second = m_ramStore;
+            card->chart()->addSeries({m_memoryChannel.used(), Category::Clock, ChartSeries::Kind::Gauge, false});
+            m_averages.back().second = m_memoryChannel.used();
             card->setSeriesKeys(tr("VRAM"), tr("Video memory used"), tr("RAM"), Category::Clock, ramTip);
         } else {
-            card->chart()->addSeries({m_ramStore, Category::Memory, ChartSeries::Kind::Gauge, false});
-            setAverageSource(card, {m_ramStore}, tr("GiB"), 1, false);
+            card->chart()->addSeries({m_memoryChannel.used(), Category::Memory, ChartSeries::Kind::Gauge, false});
+            setAverageSource(card, {m_memoryChannel.used()}, tr("GiB"), 1, false);
             card->setToolTip(ramTip);
         }
         card->chart()->setRange(0, 0, tr("GiB"), true);
@@ -2700,7 +2661,7 @@ void MainWindow::buildCards()
         m_valueUpdaters.push_back([this, card, used, total]() {
             const double t = total ? gpuValue(GpuQuantity::VramTotal) : NAN;
             m_vramTotalStore->add(m_sampleNs, t, kSampleMs * int64_t(1000000));
-            const double top = std::max(std::isnan(t) ? 0.0 : t, std::isnan(m_mem.total) ? 0.0 : m_mem.total);
+            const double top = std::max(std::isnan(t) ? 0.0 : t, std::isnan(m_memoryChannel.info().total) ? 0.0 : m_memoryChannel.info().total);
             if (top > 0)
                 card->chart()->setRange(0, top, tr("GiB"));
             if (!used)
