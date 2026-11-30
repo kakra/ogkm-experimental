@@ -30,6 +30,8 @@ struct Fake
     std::vector<VkCommandBuffer> queued;    // submitted, not run yet
     std::vector<std::unique_ptr<int>> handles;
     int submissions = 0;
+    bool failQueryPool = false;
+    int queryPoolsCreated = 0, commandPoolsCreated = 0, commandPoolsDestroyed = 0;
 
     void run(VkCommandBuffer b)
     {
@@ -66,10 +68,14 @@ VKAPI_ATTR VkResult VKAPI_CALL setLoaderData(VkDevice, void *) { return VK_SUCCE
 VKAPI_ATTR VkResult VKAPI_CALL createCommandPool(VkDevice, const VkCommandPoolCreateInfo *,
                                                  const VkAllocationCallbacks *, VkCommandPool *p)
 {
+    ++g_fake->commandPoolsCreated;
     *p = reinterpret_cast<VkCommandPool>(uintptr_t(1));
     return VK_SUCCESS;
 }
-VKAPI_ATTR void VKAPI_CALL destroyCommandPool(VkDevice, VkCommandPool, const VkAllocationCallbacks *) {}
+VKAPI_ATTR void VKAPI_CALL destroyCommandPool(VkDevice, VkCommandPool, const VkAllocationCallbacks *)
+{
+    ++g_fake->commandPoolsDestroyed;
+}
 VKAPI_ATTR VkResult VKAPI_CALL allocateCommandBuffers(VkDevice, const VkCommandBufferAllocateInfo *info,
                                                       VkCommandBuffer *buffers)
 {
@@ -95,6 +101,9 @@ VKAPI_ATTR void VKAPI_CALL cmdResetQueryPool(VkCommandBuffer b, VkQueryPool, uin
 VKAPI_ATTR VkResult VKAPI_CALL createQueryPool(VkDevice, const VkQueryPoolCreateInfo *,
                                                const VkAllocationCallbacks *, VkQueryPool *p)
 {
+    ++g_fake->queryPoolsCreated;
+    if (g_fake->failQueryPool)
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     *p = reinterpret_cast<VkQueryPool>(uintptr_t(1));
     return VK_SUCCESS;
 }
@@ -194,6 +203,7 @@ private:
 private slots:
     void init()
     {
+        timing.reset();     // the previous test's, against its own fake
         fake = Fake();
         g_fake = &fake;
         timing = std::make_unique<GpuTiming>(handle<VkDevice>(), functions(), 1.0, families());
@@ -222,6 +232,25 @@ private slots:
         QCOMPARE(written[0].busy, 200u);
         QCOMPARE(written[0].n, 1u);
         QCOMPARE(written[0].record, uint64_t(2));
+    }
+
+    void failedResourcesAreNotTriedAgain()
+    {
+        // A query pool the driver refuses: the command pool made before
+        // goes, the queue stays unmeasured, and no submission tries again.
+        fake.failQueryPool = true;
+        present();
+        for (int f = 0; f < 5; ++f) {
+            submit(graphics);
+            present();
+        }
+        QCOMPARE(fake.queryPoolsCreated, 1);
+        QCOMPARE(fake.commandPoolsCreated, 1);
+        QCOMPARE(fake.commandPoolsDestroyed, 1);
+        QCOMPARE(fake.submissions, 5);      // the application's only
+        QVERIFY(written.empty());
+        timing.reset();
+        QCOMPARE(fake.commandPoolsDestroyed, 1);    // not twice
     }
 
     void copyQueueSubmissionsDontDropTheFrame()

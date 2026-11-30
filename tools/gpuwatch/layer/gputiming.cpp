@@ -86,6 +86,23 @@ bool GpuTiming::prepare(Queue &q)
 {
     if (q.ready)
         return true;
+    if (q.failed)
+        return false;
+    // Once: what was made goes again, and the queue stays unmeasured
+    // instead of trying (and leaking a pool) on every submission.
+    auto fail = [&] {
+        if (q.queries)
+            m_fn.destroyQueryPool(m_device, q.queries, nullptr);
+        if (q.pool)
+            m_fn.destroyCommandPool(m_device, q.pool, nullptr);   // frees the buffers
+        q.queries = VK_NULL_HANDLE;
+        q.pool = VK_NULL_HANDLE;
+        q.init = VK_NULL_HANDLE;
+        q.begin.clear();
+        q.end.clear();
+        q.failed = true;
+        return false;
+    };
     VkCommandPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     poolInfo.queueFamilyIndex = q.family;
@@ -93,9 +110,14 @@ bool GpuTiming::prepare(Queue &q)
     queryInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
     queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
     queryInfo.queryCount = 2 * kSlots;
-    if (m_fn.createCommandPool(m_device, &poolInfo, nullptr, &q.pool) != VK_SUCCESS
-        || m_fn.createQueryPool(m_device, &queryInfo, nullptr, &q.queries) != VK_SUCCESS)
-        return false;
+    if (m_fn.createCommandPool(m_device, &poolInfo, nullptr, &q.pool) != VK_SUCCESS) {
+        q.pool = VK_NULL_HANDLE;
+        return fail();
+    }
+    if (m_fn.createQueryPool(m_device, &queryInfo, nullptr, &q.queries) != VK_SUCCESS) {
+        q.queries = VK_NULL_HANDLE;
+        return fail();
+    }
 
     std::vector<VkCommandBuffer> buffers(2 * kSlots + 1);
     VkCommandBufferAllocateInfo alloc{};
@@ -104,11 +126,11 @@ bool GpuTiming::prepare(Queue &q)
     alloc.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     alloc.commandBufferCount = 2 * kSlots + 1;
     if (m_fn.allocateCommandBuffers(m_device, &alloc, buffers.data()) != VK_SUCCESS)
-        return false;
+        return fail();
     // Command buffers the layer makes need the loader's dispatch table.
     for (VkCommandBuffer b : buffers) {
         if (m_fn.setLoaderData(m_device, b) != VK_SUCCESS)
-            return false;
+            return fail();
     }
 
     VkCommandBufferBeginInfo begin{};
@@ -138,8 +160,10 @@ bool GpuTiming::prepare(Queue &q)
                                            uint32_t(2 * k + 1));
                 });
     }
-    q.ready = ok;
-    return ok;
+    if (!ok)
+        return fail();
+    q.ready = true;
+    return true;
 }
 
 int64_t GpuTiming::reserve(Queue &q, int n)

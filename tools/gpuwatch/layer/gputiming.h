@@ -115,6 +115,7 @@ private:
         uint32_t family = 0;
         bool usable = false;        // can write timestamps, not protected
         bool ready = false;         // resources created
+        bool failed = false;        // creating them failed: not tried again
         VkCommandPool pool = VK_NULL_HANDLE;
         VkQueryPool queries = VK_NULL_HANDLE;
         VkCommandBuffer init = VK_NULL_HANDLE;  // resets all pairs, before use 0
