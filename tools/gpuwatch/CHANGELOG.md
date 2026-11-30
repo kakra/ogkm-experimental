@@ -35,8 +35,9 @@ Unreleased.
   every present without locks or system calls on the present path: frame
   time, waits of the presenting thread in acquire, present and fences,
   and the presenting thread. Shared with gpuwatch through one file per
-  swapchain in `/dev/shm` (frame data protocol version 1). Programs can
-  be left out by a blacklist or `GPUWATCH_LAYER_DISABLE=1`.
+  swapchain in `/dev/shm` (frame data protocol version 1). Known
+  launchers and their embedded browsers are left out (`allow=` lets one
+  in), more programs by a blacklist or `GPUWATCH_LAYER_DISABLE=1`.
 - GPU time per frame, measured by the layer with timestamp queries while
   gpuwatch reads, with counters that tell why a frame has no GPU time.
 - Frames card on the overview (frame rate and frame time) and a Frames

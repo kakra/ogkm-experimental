@@ -19,7 +19,6 @@
 #include <algorithm>
 #include <type_traits>
 #include <atomic>
-#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -36,6 +35,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "blacklist.h"
 #include "gpuwatch_shm.h"
 #include "gputiming.h"
 
@@ -106,48 +106,15 @@ std::string readFile(const char *path)
     return data;
 }
 
-bool sameName(const std::string &a, const char *b)
-{
-    if (a.size() != std::strlen(b))
-        return false;
-    for (size_t i = 0; i < a.size(); ++i) {
-        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i])))
-            return false;
-    }
-    return true;
-}
-
-// Built in: launchers and helpers that draw with Vulkan but are no game,
-// and gpuwatch itself.
+// The names to leave out, after the configuration.
 std::vector<std::string> blacklist()
 {
-    std::vector<std::string> names = {"EDLaunch.exe", "steamwebhelper", "gpuwatch"};
     std::string path;
     if (const char *config = std::getenv("XDG_CONFIG_HOME"); config && *config)
         path = std::string(config) + "/ogkm/gpuwatch-layer.conf";
     else if (const char *home = std::getenv("HOME"); home && *home)
         path = std::string(home) + "/.config/ogkm/gpuwatch-layer.conf";
-    if (path.empty())
-        return names;
-    const std::string text = readFile(path.c_str());
-    size_t pos = 0;
-    while (pos < text.size()) {
-        size_t end = text.find('\n', pos);
-        if (end == std::string::npos)
-            end = text.size();
-        std::string line = text.substr(pos, end - pos);
-        pos = end + 1;
-        while (!line.empty() && std::isspace(static_cast<unsigned char>(line.back())))
-            line.pop_back();
-        size_t start = 0;
-        while (start < line.size() && std::isspace(static_cast<unsigned char>(line[start])))
-            ++start;
-        line.erase(0, start);
-        static const char kKey[] = "blacklist=";
-        if (line.compare(0, sizeof(kKey) - 1, kKey) == 0 && line.size() > sizeof(kKey) - 1)
-            names.push_back(line.substr(sizeof(kKey) - 1));
-    }
-    return names;
+    return gpuwatch_layer::blacklistFrom(path.empty() ? std::string() : readFile(path.c_str()));
 }
 
 void initProcess()
@@ -177,10 +144,7 @@ void initProcess()
         g_process.startTime = std::strtoull(p, nullptr, 10);
     }
 
-    for (const std::string &name : blacklist()) {
-        if (sameName(name, g_process.comm) || sameName(name, g_process.exe))
-            g_process.blacklisted = true;
-    }
+    g_process.blacklisted = gpuwatch_layer::leftOut(blacklist(), g_process.comm, g_process.exe);
 
     // A child of fork() inherits the mappings but must not write into them.
     pthread_atfork(nullptr, nullptr, [] { g_forked.store(true, std::memory_order_relaxed); });

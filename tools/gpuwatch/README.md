@@ -315,14 +315,30 @@ pid namespace with the host, and makes the library path visible.
 loads the layer.
 
 **Leaving applications out:** `GPUWATCH_LAYER_DISABLE=1` keeps the loader
-from loading the layer. Launchers that draw with Vulkan (`EDLaunch.exe`,
-`steamwebhelper`) and gpuwatch are left out by the layer itself; more can
-be listed in `~/.config/ogkm/gpuwatch-layer.conf`, one per line, matched
-case-insensitively against the process name (`comm`) and the base name of
-`argv[0]` (the `.exe` under Wine):
+from loading the layer. The layer itself leaves out launchers and their
+browsers, which draw with Vulkan (directly or through DXVK) but are no
+game, and gpuwatch:
+
+- Steam: `steamwebhelper`, `steamwebhelper.exe`, `gameoverlayui`
+- Stores: `EpicGamesLauncher.exe`, `EpicWebHelper.exe`, `GalaxyClient.exe`,
+  `GalaxyClient Helper.exe`, `upc.exe`, `UbisoftConnect.exe`,
+  `UplayWebCore.exe`, `EADesktop.exe`, `EALauncher.exe`, `Origin.exe`,
+  `Battle.net.exe`, `LauncherPatcher.exe`, `SocialClubHelper.exe`
+  (Rockstar), `2KLauncher.exe`, `Paradox Launcher.exe`, `dowser.exe`
+  (Paradox)
+- Games' own launchers: `EDLaunch.exe` (Elite Dangerous)
+- Embedded browsers: `CefSharp.BrowserSubprocess.exe`,
+  `msedgewebview2.exe`, `QtWebEngineProcess`, `QtWebEngineProcess.exe`
+- `gpuwatch`
+
+More can be listed in `~/.config/ogkm/gpuwatch-layer.conf`, and one of
+the list above can be let in again with `allow=`. Names are matched case-insensitively against the process name
+(`comm`, at most 15 characters) and the base name of `argv[0]` (the `.exe`
+under Wine):
 
 ```
 blacklist=SomeLauncher.exe
+allow=EDLaunch.exe
 ```
 
 Only 64-bit applications are covered for now: 32-bit games under Proton

@@ -9,6 +9,15 @@ foreach name : ['activity', 'bottleneck', 'configlines', 'cpusensors', 'ema', 'f
       dependencies : [qt6_test_dep, core_dep]))
 endforeach
 
+# The layer's list of programs to leave out.
+src = files('test_layerblacklist.cpp')
+test('layerblacklist',
+  executable('test_layerblacklist',
+    src, '../layer/blacklist.cpp',
+    qt6.compile_moc(sources : src, dependencies : qt6_test_dep),
+    include_directories : include_directories('../layer'),
+    dependencies : [qt6_test_dep]))
+
 # The layer's GPU timing against a fake driver, where the Vulkan headers are.
 if vulkan_dep.found()
   src = files('test_gputiming.cpp')
