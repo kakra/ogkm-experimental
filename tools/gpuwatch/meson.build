@@ -15,7 +15,7 @@ core_lib = static_library('gpuwatch-core',
   files('src/activity.cpp', 'src/bottleneck.cpp', 'src/configlines.cpp', 'src/cpusensors.cpp', 'src/ema.cpp', 'src/frameclients.cpp',
         'src/framering.cpp', 'src/gpuinfo.cpp', 'src/hwmon.cpp', 'src/labelmode.cpp', 'src/memstats.cpp',
         'src/nvml.cpp', 'src/pcilink.cpp', 'src/pressure.cpp', 'src/proccounters.cpp',
-        'src/seriesstore.cpp', 'src/statusfit.cpp', 'src/systemfans.cpp', 'src/threadcpu.cpp', 'src/timeaxis.cpp'),
+        'src/seriesstore.cpp', 'src/settingsundo.cpp', 'src/statusfit.cpp', 'src/systemfans.cpp', 'src/threadcpu.cpp', 'src/timeaxis.cpp'),
   include_directories : include_directories('layer'),
   dependencies : dl_dep)
 core_dep = declare_dependency(link_with : core_lib, dependencies : dl_dep,
