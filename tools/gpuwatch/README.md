@@ -6,8 +6,10 @@ the diagnostic counters it adds (`vram_pressure`, `fix_hits`), and, where
 available, NVML data such as clock event reasons, PCIe traffic and fans. It
 is meant for watching what the driver does while a game or a desktop runs,
 and for screenshots in bug reports. With its Vulkan layer it also shows the
-frame rate and frame times of games next to the sensors. What changed is
-listed in the [changelog](CHANGELOG.md).
+frame rate and frame times of games next to the sensors. Intel GPUs (i915,
+xe) show with what sysfs offers for them, and without a GPU source the CPU
+and the RAM still show. What changed is listed in the
+[changelog](CHANGELOG.md).
 
 ![gpuwatch overview, dark colour scheme](docs/gpuwatch-overview-dark.png)
 
@@ -119,9 +121,14 @@ listed in the [changelog](CHANGELOG.md).
 
 ## Data sources
 
-gpuwatch finds the first hwmon device named `nvidia`
-(`/sys/class/hwmon/hwmon*/name`) and reads, with the labels of the ogkm hwmon
-patch:
+gpuwatch finds the GPUs through their DRM cards (`/sys/class/drm/card*`,
+with the PCI device and its driver) and the hwmon devices named `nvidia`
+(also without nvidia-drm), and names them from `pci.ids`. It shows the GPU
+chosen last time (`gpu` in `gpuwatch.conf`), else the first it can read,
+discrete before integrated; with several GPUs a drop-down list in the
+header chooses another, and gpuwatch starts anew with it. For an NVIDIA
+GPU it reads the hwmon device of the ogkm series, with the labels of its
+hwmon patch:
 
 | File | Shown as |
 |---|---|
@@ -143,6 +150,26 @@ NVML is optional: gpuwatch loads `libnvidia-ml.so.1` at run time with
 250 ms: clock event reasons, performance state, the PCIe byte counters
 (field values 197/198, falling back to the sampled throughput query), and
 once a second the fan speeds and the PCIe replay counter.
+
+An Intel GPU (i915 or xe) has no hwmon device when it is integrated; its
+values come from the DRM card:
+
+| Source | Shown as |
+|---|---|
+| i915 `gt_act_freq_mhz`, xe `tile0/gt0/freq0/act_freq` | Clocks (GPU) |
+| i915 `power/rc6_residency_ms`, xe `tile0/gt0/gtidle/idle_residency_ms` | Utilization (GPU): the share of time the GT was out of RC6 |
+| RAPL zone `uncore` (`/sys/class/powercap/intel-rapl:0:N`), integrated GPUs only | Power (GPU) |
+
+Time out of RC6 is time awake, not the engines' busy time: a GT that keeps
+the display fed or waits briefly counts as awake. The engines' busy time is
+in the i915 PMU, which perf opens only for root or with
+`kernel.perf_event_paranoid` at 0 or below; gpuwatch does not read it yet.
+The uncore zone needs a kernel with `CONFIG_POWERCAP` and
+`CONFIG_INTEL_RAPL`, and is readable by root only like the package zone
+(see [CPU power and the udev rule](#cpu-power-and-the-udev-rule)); the
+header's tooltip says why the GPU power is missing. An integrated GPU has
+no temperature and no memory of its own. NVML, the PCIe throughput and the
+clock event reasons are NVIDIA only.
 
 The CPU, Intel for now, comes from sysfs: the package and core
 temperatures from the `coretemp` hwmon device, thermal throttling from
@@ -205,7 +232,9 @@ Detail pages remember their chosen reference in `gpuwatch.conf`.
 
 Without a source, the parts that need it are left out and the rest works:
 
-- **No ogkm hwmon device:** no sensor cards; the header says so.
+- **No GPU source** (no GPU, a driver gpuwatch cannot read, or NVIDIA
+  without the ogkm hwmon device): the cards show the CPU and the RAM
+  alone; the header's tooltip says why.
 - **No `vram_pressure`/`fix_hits`:** no Driver events card or LEDs.
 - **No NVML:** no clock event reason LEDs and strips, no performance state,
   no PCIe and Fans cards; the status bar says "NVML unavailable" and its
@@ -443,7 +472,9 @@ meson install -C build-install
 ### CPU power and the udev rule
 
 The CPU package power comes from the RAPL energy counter
-(`/sys/class/powercap/intel-rapl:0/energy_uj`). Since CVE-2020-8694
+(`/sys/class/powercap/intel-rapl:0/energy_uj`), the power of an
+integrated Intel GPU from the zone `uncore` below it. Both need a kernel
+with `CONFIG_POWERCAP` and `CONFIG_INTEL_RAPL`. Since CVE-2020-8694
 ("PLATYPUS") the kernel makes it readable by root only: its fine steps let
 a process infer what other code works on, up to keys inside SGX enclaves.
 Without access gpuwatch shows the CPU power as disabled: on the Power card,
@@ -471,7 +502,7 @@ Command line options:
 |---|---|
 | `--page NAME` | start on a page, by its name in the sidebar (e.g. `power`, `frames`, `bottleneck`) |
 | `--server-decorations` | use the window manager's title bar and frame |
-| `--hwmon DIR` | hwmon directory to read (default: the first named `nvidia`) |
+| `--hwmon DIR` | hwmon directory to read instead of the chosen GPU (an nvidia device of the ogkm series) |
 | `--proc DIR` | directory of `vram_pressure` and `fix_hits` (default `/proc/driver/nvidia`) |
 
 Keyboard: **F11** toggles fullscreen, **Esc** leaves it, **Ctrl+S** or
@@ -488,6 +519,7 @@ Settings are kept in `~/.config/ogkm/gpuwatch.conf`:
 | `average` | `true` or `false` (10 s average lines) |
 | `decorations` | `client` (default) or `server` |
 | `keepAbove` | `true` or `false` |
+| `gpu` | PCI address of the GPU shown, e.g. `0000:00:02.0` |
 
 The Settings page edits these files and `gpuwatch-sensors.conf` and
 `gpuwatch-layer.conf` (see [Frame data](#frame-data-vulkan-layer)) line by
@@ -531,16 +563,18 @@ code:
 |---|---|
 | Vulkan layer, Frames and Bottleneck pages, GPU time | No: plain Vulkan, timestamp queries as every driver offers them. Untested on other drivers. |
 | CPU time of an application's threads | No: `/proc/<pid>/task/*/schedstat` and `stat`. |
-| hwmon sensor cards | The device is found by the name `nvidia` only. `--hwmon DIR` can point at another device, but the cards look for the labels the nvidia device of the ogkm series uses (`gpu`, `mem` for clocks and temperatures), and for `gpu_busy_percent` and `mem_info_vram_*` in the hwmon directory, where amdgpu has them in the PCI device directory instead. So with amdgpu at most the power card would show; not supported yet. |
+| Intel GPUs (i915, xe) | Clock, time out of RC6 and, integrated, power from RAPL; see [Data sources](#data-sources). Tested on an i915 iGPU (UHD Graphics 630); xe only against a fake sysfs. Intel dGPUs' own hwmon device (power, temperature, fans) is not read yet. |
+| hwmon sensor cards | The nvidia device of the ogkm series only. `--hwmon DIR` can point at another device, but the cards look for the labels the nvidia device of the ogkm series uses (`gpu`, `mem` for clocks and temperatures), and for `gpu_busy_percent` and `mem_info_vram_*` in the hwmon directory, where amdgpu has them in the PCI device directory instead. So with amdgpu at most the power card would show; not supported yet. |
 | Clock event reasons, P-state, PCIe throughput, fans | Yes: NVML. |
-| GPU name, driver version | Yes: `/proc/driver/nvidia`. |
+| GPU name, driver version | Name from `pci.ids` for all GPUs; the NVIDIA name, minor, VBIOS and driver version from `/proc/driver/nvidia`. |
 | Driver events (`vram_pressure`, `fix_hits`) | Yes: counters of the ogkm series. |
-| PCIe link badge | No: the PCI device's `current_link_speed` and `current_link_width`, but found through the hwmon device. |
+| PCIe link badge | No: the PCI device's `current_link_speed` and `current_link_width`; integrated GPUs have no link. |
 
 ## Limitations
 
-- The sensor cards need the hwmon device of the ogkm series; see
-  [Other GPUs](#other-gpus).
+- GPU sensors only for NVIDIA with the hwmon device of the ogkm series and
+  for Intel GPUs; see [Other GPUs](#other-gpus). Choosing another GPU
+  restarts gpuwatch, and the charts start over.
 - No recording or export of the data yet; only screenshots.
 - Frame data only from Vulkan applications (which covers DXVK and
   vkd3d-proton), and only 64-bit ones.

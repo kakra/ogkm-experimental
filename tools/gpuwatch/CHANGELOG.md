@@ -91,8 +91,15 @@ Unreleased.
 - A red "disabled" state for sources that are there but closed to
   gpuwatch: the RAPL LED in the status bar (a click opens its settings),
   the Power card and the Settings page say why.
+- Intel GPUs on the i915 and xe drivers: the GPU clock, the share of
+  time out of RC6 and, for integrated GPUs, the power of RAPL's uncore
+  zone. The GPUs are found through their DRM cards and named from
+  pci.ids.
+- With several GPUs, a drop-down list in the header chooses the one
+  shown; gpuwatch then starts anew with it.
 - Tests for the stores, parsers, frame data, GPU timing, thread CPU time,
-  pressure, the bottleneck rules, the CPU sensors and the system's fans.
+  pressure, the bottleneck rules, the CPU sensors, the system's fans,
+  the GPU list and the Intel sensors.
 
 ### Changed
 
@@ -115,6 +122,10 @@ Unreleased.
 
 ### Fixed
 
+- gpuwatch no longer crashes at start on systems without the ogkm hwmon
+  device.
+- Without a GPU source the overview shows the CPU's and the RAM's cards
+  and the Memory page, instead of nothing.
 - The menu arrow of the sample rate button no longer overlaps its text.
 - Warnings from Qt and Vulkan headers no longer show in builds.
 - On detail pages, the strip panel's tooltip no longer alternates with

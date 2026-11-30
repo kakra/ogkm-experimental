@@ -1,6 +1,7 @@
 # Lets the members of the group @GROUP@ read the energy counters of the
 # CPU (RAPL, powercap intel-rapl), so gpuwatch can show the CPU package
-# power. Installed only with -Dinstall_udev_rules=true.
+# power and, from the zone "uncore", the power of an integrated Intel GPU.
+# Installed only with -Dinstall_udev_rules=true.
 #
 # The kernel makes energy_uj readable by root only since CVE-2020-8694
 # ("PLATYPUS"): the counter's fine steps let a process infer data that
