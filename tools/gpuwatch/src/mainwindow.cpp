@@ -646,6 +646,9 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     buildCards();
     buildLeds();
     updateMinimumWidth();
+    // Before startNvml(): without a GPU it builds the detail pages at once,
+    // and the Frames page reads the clients.
+    m_frames = std::make_unique<FrameClients>();
     startNvml();
 
     m_sampleTimer = new QTimer(this);
@@ -670,7 +673,6 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     else if (scheme == QLatin1String("dark"))
         setColorScheme(ColorScheme::Dark);
 
-    m_frames = std::make_unique<FrameClients>();
     watchConfig();
 
     m_statusTimer = new QTimer(this);
