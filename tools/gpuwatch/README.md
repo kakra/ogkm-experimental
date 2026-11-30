@@ -99,6 +99,20 @@ listed in the [changelog](CHANGELOG.md).
 - **Keep above.** A pin button keeps the window above others: on X11 and
   XWayland through the window manager hint, on Wayland under KWin through a
   short KWin script over D-Bus; elsewhere the button is hidden.
+- **Settings.** A page at the bottom of the sidebar, a form whose rows
+  share one anchor, labels before it and controls after it, as in the
+  desktop's settings: Appearance (the header's buttons, both ways in step,
+  and the window frame), Sensors (every fan and temperature with its
+  current value, a name, and buttons for when it shows and its group;
+  entries of sensors not present are marked unknown and can be removed)
+  and the Vulkan layer (its manifest, the protocol version, the
+  applications presenting, and the programs it leaves out). On top, only
+  while it applies, what needs doing: the CPU power's RAPL counter that
+  gpuwatch can't read. A change applies and is saved at once;
+  one that takes effect later says so next to it until it has. Until the
+  page is left, a changed field has a button that takes it back to the
+  value it had when the page was opened, and "Revert all" takes back
+  everything; a removed entry stays struck out, to be restored.
 
 ## Data sources
 
@@ -438,7 +452,7 @@ The CPU package power comes from the RAPL energy counter
 ("PLATYPUS") the kernel makes it readable by root only: its fine steps let
 a process infer what other code works on, up to keys inside SGX enclaves.
 Without access gpuwatch leaves the CPU power out and says why in the
-tooltip of the Power card's CPU key.
+tooltip of the Power card's CPU key and on the Settings page.
 
 To let a group read it, build with the optional udev rule, which changes
 the group of `energy_uj` and gives it read access when the zone appears:
@@ -479,9 +493,13 @@ Settings are kept in `~/.config/ogkm/gpuwatch.conf`:
 | `decorations` | `client` (default) or `server` |
 | `keepAbove` | `true` or `false` |
 
-Edited outside gpuwatch, `gpuwatch.conf` and `gpuwatch-sensors.conf` apply
-live, about 300 ms after saving; a fan newly hidden keeps its line until
-the next start.
+The Settings page edits these files and `gpuwatch-sensors.conf` and
+`gpuwatch-layer.conf` (see [Frame data](#frame-data-vulkan-layer)) line by
+line, keeping comments and entries it does not know. Edited outside
+gpuwatch, they apply live, about 300 ms after saving, and the page follows;
+fields changed on the open page keep their value. A fan newly hidden keeps
+its line until the next start, temperatures are chosen at the start, and
+the layer reads its list when an application starts.
 
 ## Performance
 

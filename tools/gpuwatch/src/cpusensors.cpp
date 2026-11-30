@@ -193,7 +193,7 @@ CpuSensors::CpuSensors(std::string sys)
             m_powerReadable = true;
         } else if (errno == EACCES || errno == EPERM) {
             m_powerProblem = "energy_uj is readable by root only (the kernel's default since "
-                             "CVE-2020-8694); see the gpuwatch README for the udev rule";
+                             "CVE-2020-8694)";
         } else {
             m_powerProblem = std::string("energy_uj: ") + std::strerror(errno);
         }

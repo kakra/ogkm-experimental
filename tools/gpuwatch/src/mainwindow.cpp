@@ -740,8 +740,10 @@ QPalette schemePalette(bool dark)
     return p;
 }
 
-// Small icons for the colour scheme button when the icon theme has none:
-// a half-filled circle, a sun, a moon.
+} // namespace
+
+// Small icons for the colour scheme button: a half-filled circle, a sun,
+// a moon; also on the Settings page.
 QIcon schemeIcon(int scheme, const QColor &color, qreal dpr)
 {
     const int size = 16;
@@ -778,8 +780,6 @@ QIcon schemeIcon(int scheme, const QColor &color, qreal dpr)
     }
     return QIcon(pm);
 }
-
-} // namespace
 
 QIcon MainWindow::tinted(const QIcon &icon, bool checkable) const
 {
@@ -906,6 +906,7 @@ void MainWindow::setColorScheme(ColorScheme scheme)
     QSettings().setValue(QStringLiteral("colorScheme"), QLatin1String(names[int(scheme)]));
     applySchemePalette();
     updateThemeButton();
+    syncSettingsPage();
 }
 
 void MainWindow::applySchemePalette()
@@ -929,7 +930,7 @@ void MainWindow::updateThemeButton()
     // Own icons: the icon themes draw these in colour, or not at all.
     const QIcon icon = schemeIcon(s, palette().color(QPalette::ButtonText), devicePixelRatioF());
     m_themeButton->setIcon(icon);
-    const QString state[] = {tr("Auto"), tr("Light"), tr("Dark")};
+    const QString state[] = {tr("System"), tr("Light"), tr("Dark")};
     m_themeButton->setToolTip(tr("Colour scheme: %1").arg(state[s]));
 }
 
@@ -976,6 +977,7 @@ void MainWindow::changeEvent(QEvent *event)
         updateFullScreenButton();
         updatePauseIcon();
         updatePinButton();
+        retintSettings();
     }
     QMainWindow::changeEvent(event);
 }
@@ -1081,6 +1083,10 @@ void MainWindow::showPage(int page)
 {
     m_pages->setCurrentIndex(page);
     m_sidebar->setCurrent(page);
+    if (m_settingsPage >= 0)
+        settingsPageShown(page == m_settingsPage);
+    if (page == m_settingsPage)
+        updateSensorSettingValues();
     if (page > 0 && size_t(page - 1) < m_details.size())
         m_details[size_t(page - 1)]->refresh(monotonicNs());
 }
@@ -1377,33 +1383,10 @@ void MainWindow::buildDetails()
     };
     m_leds->setCursor(Qt::PointingHandCursor);
 
-    // Settings, pinned to the bottom of the sidebar: for now where they
-    // are kept, so they can be edited.
+    // Settings, pinned to the bottom of the sidebar.
     {
-        auto *page = new QWidget(this);
-        auto *layout = new QVBoxLayout(page);
-        layout->setContentsMargins(20, 16, 20, 20);
-        const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-                            + QStringLiteral("/ogkm/");
-        auto *note = new NoteCard(
-            tr("Settings"),
-            tr("gpuwatch keeps its settings in text files:<br><br>"
-               "<code>%1gpuwatch.conf</code>: colour scheme, drawing rate, smoothing, averages, "
-               "keep above; the header's buttons set them.<br>"
-               "<code>%1gpuwatch-sensors.conf</code>: names of the system's fans, and fans to "
-               "show from the start or to hide.<br>"
-               "<code>%1gpuwatch-layer.conf</code>: programs the Vulkan layer leaves out.<br><br>"
-               "See the README for their format.")
-                .arg(dir.toHtmlEscaped()),
-            page);
-        auto *row = new QHBoxLayout;
-        row->addStretch(1);
-        row->addWidget(note, 100);
-        row->addStretch(1);
-        layout->addStretch(1);
-        layout->addLayout(row);
-        layout->addStretch(2);
-        m_pages->addWidget(page);
+        m_pages->addWidget(buildSettingsPage());
+        m_settingsPage = m_pages->count() - 1;
         QIcon gear = QIcon::fromTheme(QStringLiteral("configure"));
         if (gear.isNull())
             gear = QIcon::fromTheme(QStringLiteral("preferences-system"));
@@ -1420,6 +1403,8 @@ void MainWindow::buildDetails()
     }
     if (m_options.page.compare(tr("Bottleneck"), Qt::CaseInsensitive) == 0)
         showPage(bottleneckPage());
+    if (m_options.page.compare(tr("Settings"), Qt::CaseInsensitive) == 0)
+        showPage(m_settingsPage);
 }
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
@@ -1684,6 +1669,7 @@ void MainWindow::sampleSystemFans(int64_t now)
         for (size_t i = 0; i < m_systemTempStores.size(); ++i)
             m_systemTempStores[i]->add(now, m_systemTempValues[i], interval);
     }
+    updateSensorSettingValues();
     if (!m_fanCard)
         return;
     m_fanCard->setToolTip(lines.join(QLatin1Char('\n')));
@@ -1735,7 +1721,7 @@ void MainWindow::watchConfig()
         if (QFileInfo::exists(dir) && !m_configWatcher->directories().contains(dir))
             m_configWatcher->addPath(dir);
     }
-    for (const QString &file : {settings, sensorsConfigPath()}) {
+    for (const QString &file : {settings, sensorsConfigPath(), layerConfigPath()}) {
         if (QFileInfo::exists(file))
             m_configWatcher->addPath(file);
     }
@@ -1744,10 +1730,12 @@ void MainWindow::watchConfig()
 void MainWindow::reloadConfig()
 {
     // A file replaced by renaming drops out of the watcher: again.
-    for (const QString &file : {QSettings().fileName(), sensorsConfigPath()}) {
+    for (const QString &file : {QSettings().fileName(), sensorsConfigPath(), layerConfigPath()}) {
         if (QFileInfo::exists(file) && !m_configWatcher->files().contains(file))
             m_configWatcher->addPath(file);
     }
+    // Changes on the open Settings page win over the files.
+    mergeOutsideSettings();
     // gpuwatch.conf: what the header's buttons set.
     QSettings settings;
     settings.sync();
@@ -1784,7 +1772,9 @@ void MainWindow::reloadConfig()
             if (m_systemFans->fans()[i].visible())
                 showSystemFan(i);
         }
+        rebuildSensorSettings();
     }
+    syncSettingsPage();
 }
 
 void MainWindow::checkHeadValues() const
@@ -2691,6 +2681,7 @@ void MainWindow::setRedrawRate(int hz)
     }
     m_redrawTimer->setTimerType(hz > 4 ? Qt::PreciseTimer : Qt::CoarseTimer);
     m_redrawTimer->start(1000 / hz);
+    syncSettingsPage();
 }
 
 void MainWindow::updateStatus()
@@ -2730,6 +2721,7 @@ void MainWindow::updateStatus()
                            tip});
     }
     m_sources->setSources(sources);
+    updateLayerStatus();
 
     if (!m_pciDir.empty()) {
         m_haveLink = readPciLink(m_pciDir, m_link);

@@ -81,8 +81,13 @@ Unreleased.
   compaction stalls and THP fallbacks.
 - Alarm pills in the status bar that show only while something is
   critical (HOT, FAN, POWER, PCIe, VRAM; XID without a source yet).
-- A Settings entry at the bottom of the sidebar, for now naming the files
-  that keep the settings, which apply live when edited outside gpuwatch.
+- A Settings page at the bottom of the sidebar: appearance (coupled with
+  the header's buttons), the system's sensors (names, when they show,
+  groups, unknown entries to remove), the Vulkan layer (state and the
+  programs it leaves out) and the CPU power. Changes apply and are saved
+  at once, keeping comments in the files; a setting that applies later
+  says so; until the page is left, each change can be reverted. The files
+  apply live when edited outside gpuwatch.
 - Tests for the stores, parsers, frame data, GPU timing, thread CPU time,
   pressure, the bottleneck rules, the CPU sensors and the system's fans.
 

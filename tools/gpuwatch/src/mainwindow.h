@@ -3,11 +3,14 @@
 
 #include <QMainWindow>
 #include <QIcon>
+#include <QHash>
 #include <QPalette>
+#include <QPointer>
 
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -22,6 +25,7 @@
 #include "pcilink.h"
 #include "proccounters.h"
 #include "pressure.h"
+#include "settingsundo.h"
 #include "systemfans.h"
 #include "theme.h"
 #include "threadcpu.h"
@@ -48,6 +52,10 @@ class StatusLeds;
 class StatusSources;
 class WindowButton;
 class WindowFrame;
+
+// The colour scheme's icons of the header's button (0 automatic, 1 light,
+// 2 dark), in a colour.
+QIcon schemeIcon(int scheme, const QColor &color, qreal dpr);
 
 class MainWindow : public QMainWindow
 {
@@ -394,6 +402,80 @@ private:
     QTimer *m_configTimer = nullptr;
     QToolButton *m_smoothButton = nullptr, *m_averageButton = nullptr;
     QByteArray m_sensorsConfig;
+    // The Settings page (settingspage.cpp): one scrolling page of headed
+    // sections, each change written and applied at once; the header's
+    // buttons and the page follow each other. A setting that applies
+    // later has a hint next to it until it does. Until the page is left,
+    // a changed field can go back to its value when the page was entered.
+    QWidget *buildSettingsPage();
+    // The fields anew from what runs and the files.
+    void syncSettingsPage();
+    void settingsPageShown(bool shown);
+    // The page's fields by key ("app/rate", "sensors/fan.nct6798.fan2",
+    // "layer/blacklist"): from what runs or from the files.
+    SettingsUndo::Values settingsValues(bool files) const;
+    // Writes a field's value, applying it (runtime) or in the file alone.
+    void writeSetting(const std::string &key, const std::string &value, bool runtime);
+    // The user changed a field on the page.
+    void editSetting(const std::string &key, const std::string &value);
+    // The files changed outside while the page is open.
+    void mergeOutsideSettings();
+    // A control with its revert button, registered as a field.
+    QWidget *settingsField(const std::string &key, QWidget *control, std::function<void(const std::string &)> show,
+                           std::function<QString(const std::string &)> describe);
+    struct SettingsField
+    {
+        std::string key;
+        std::function<void(const std::string &)> show;
+        std::function<QString(const std::string &)> describe;
+        QPointer<QToolButton> revert;
+    };
+    std::vector<SettingsField> m_settingsFields;
+    SettingsUndo m_undo;
+    SettingsUndo::Values m_settingsNow;     // as last shown
+    class QPushButton *m_revertAll = nullptr;
+    void rebuildSensorSettings();
+    void updateSensorSettingValues();
+    void updateLayerStatus();
+    // The page's coloured texts again after a palette change.
+    void retintSettings();
+    class QLabel *makeHint(QWidget *parent);
+    // Shows the page with a section ("appearance", "sensors", "layer",
+    // "power") at the top.
+    void showSettings(const QString &section);
+    QString layerConfigPath() const;
+    // Why the CPU power is disabled (a RAPL zone gpuwatch can't read),
+    // for the page, the Power card and the status bar; empty otherwise.
+    QString raplHint() const;
+    int m_settingsPage = -1;
+    class QScrollArea *m_settingsScroll = nullptr;
+    QHash<QString, QWidget *> m_settingsSections;
+    QLabel *m_frameHint = nullptr, *m_layerStatus = nullptr, *m_blacklistHint = nullptr, *m_raplStatus = nullptr;
+    class QVBoxLayout *m_sensorRows = nullptr;
+    // The form's rows: left parts right-aligned before a common anchor,
+    // right parts after it; the anchor in the middle where they fit.
+    QWidget *formRow(QWidget *parent, QWidget *left, QWidget *right, bool top = false);
+    void layoutSettingsForm();
+    // Exclusive buttons side by side for a field's values; index maps a
+    // value to its button where that is not the plain match.
+    struct Segment
+    {
+        std::string value;
+        QString text;
+        const char *icon;       // of the icon theme, or null for the text
+        QString tip;
+    };
+    QWidget *segments(QWidget *parent, const std::string &key, const std::vector<Segment> &options,
+                      std::function<int(const std::string &)> index = {});
+    void pickSegment(const std::string &key, const std::string &value);
+    std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget>>> m_formLefts;     // box, content
+    std::vector<QPointer<QWidget>> m_formRights;
+    QWidget *m_settingsBlock = nullptr;
+    class QSpacerItem *m_settingsIndent = nullptr;
+    std::vector<QLabel *> m_sensorValues;
+    bool m_sensorValuesShown = false;
+    class QListWidget *m_blacklist = nullptr;
+    std::set<int> m_blacklistStale;     // clients running when the list changed
     int m_fanTick = 0;
     // The CPU: package and hottest core temperature, mean and highest
     // clock, package power, and the share of time throttled (0..1).
