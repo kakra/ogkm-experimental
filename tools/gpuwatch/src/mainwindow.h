@@ -121,6 +121,8 @@ private:
     void startNvml();
     void updateFullScreenButton();
     void openGpu();
+    void buildGpuChoice();
+    void switchGpu(const QString &pci);
     void updateDeviceLabel();
     enum class ColorScheme { Auto, Light, Dark };
     void setColorScheme(ColorScheme scheme);
@@ -347,6 +349,8 @@ private:
     QToolButton *m_rateButton = nullptr;
     QActionGroup *m_rateActions = nullptr;
     QLabel *m_device = nullptr;
+    // The GPU choice in place of m_device, where there are several GPUs.
+    QComboBox *m_gpuChoice = nullptr;
     QString m_gpuName, m_driverVersion, m_vbios;
     int m_gpuMinor = -1;
     QToolButton *m_fullScreen = nullptr;

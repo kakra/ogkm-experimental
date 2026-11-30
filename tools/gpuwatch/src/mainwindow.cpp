@@ -21,6 +21,8 @@
 #include <QStyleHints>
 #include <QApplication>
 #include <QComboBox>
+#include <QProcess>
+#include <QStandardItemModel>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QEvent>
@@ -332,6 +334,9 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     auto *header = new QHBoxLayout;
     header->setSpacing(8);
     header->addWidget(m_device);
+    buildGpuChoice();
+    if (m_gpuChoice)
+        header->addWidget(m_gpuChoice);
     // Performance state and PCIe link next to the name; they take the
     // room that is left and shrink first.
     m_badges = new HeaderBadges(this);
@@ -989,8 +994,10 @@ void MainWindow::updateDeviceLabel()
     if (m_gpuName.isEmpty() && !m_gpuDevice.name.empty())
         m_gpuName = QString::fromStdString(m_gpuDevice.name);
     const QString gpu = m_gpuMinor >= 0 ? tr("GPU %1").arg(m_gpuMinor) : tr("GPU");
+    // "GPU 0 · <name>" with the nvidia device minor, else the name alone.
     m_device->setText(m_gpuName.isEmpty() ? tr("GPU %1").arg(pci)
-                                          : QStringLiteral("%1 · %2").arg(gpu, m_gpuName));
+                      : m_gpuMinor >= 0   ? QStringLiteral("%1 · %2").arg(gpu, m_gpuName)
+                                          : m_gpuName);
     QStringList tip;
     tip << tr("PCI %1").arg(pci);
     tip << tr("Driver: %1").arg(QString::fromStdString(m_gpuDevice.driver));
@@ -1003,6 +1010,52 @@ void MainWindow::updateDeviceLabel()
     if (!m_vbios.isEmpty())
         tip << tr("VBIOS %1").arg(m_vbios);
     m_device->setToolTip(tip.join(QLatin1Char('\n')));
+    if (m_gpuChoice)
+        m_gpuChoice->setToolTip(m_device->toolTip());
+}
+
+void MainWindow::buildGpuChoice()
+{
+    // Only with a choice, and not where --hwmon named the device.
+    if (m_gpus.size() < 2 || !m_options.hwmonDir.empty())
+        return;
+    m_gpuChoice = new QComboBox(this);
+    m_gpuChoice->setFont(m_device->font());
+    m_gpuChoice->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    auto *model = qobject_cast<QStandardItemModel *>(m_gpuChoice->model());
+    for (const GpuDevice &g : m_gpus) {
+        const QString pci = QString::fromStdString(g.pci);
+        // The shown GPU as in the label (with the procfs name for nvidia).
+        QString name = g.pci == m_gpuDevice.pci ? m_device->text()
+                       : g.name.empty()         ? tr("GPU %1").arg(pci)
+                                                : QString::fromStdString(g.name);
+        name += QStringLiteral(" (%1)").arg(QString::fromStdString(g.driver));
+        m_gpuChoice->addItem(name, pci);
+        if (!g.supported() && model) {
+            QStandardItem *item = model->item(m_gpuChoice->count() - 1);
+            item->setEnabled(false);
+            item->setToolTip(tr("gpuwatch cannot read the sensors of this driver yet"));
+        }
+        if (g.pci == m_gpuDevice.pci)
+            m_gpuChoice->setCurrentIndex(m_gpuChoice->count() - 1);
+    }
+    m_gpuChoice->setToolTip(m_device->toolTip());
+    m_device->hide();
+    connect(m_gpuChoice, &QComboBox::activated, this,
+            [this](int index) { switchGpu(m_gpuChoice->itemData(index).toString()); });
+}
+
+void MainWindow::switchGpu(const QString &pci)
+{
+    if (pci.toStdString() == m_gpuDevice.pci)
+        return;
+    // The cards and pages are built for one GPU: remember the choice and
+    // start anew, with the same arguments.
+    QSettings settings;
+    settings.setValue(QStringLiteral("gpu"), pci);
+    settings.sync();
+    if (QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1)))
+        close();
 }
 
 void MainWindow::changeEvent(QEvent *event)
