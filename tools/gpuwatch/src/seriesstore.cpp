@@ -66,8 +66,16 @@ void SeriesStore::add(int64_t t_ns, double value, int64_t interval_ns)
 
 void SeriesStore::addRange(int64_t t_ns, double min, double max, double mean, int64_t interval_ns)
 {
-    if (interval_ns <= 0)
+    if (interval_ns <= 0) {
         interval_ns = m_haveLast ? std::max<int64_t>(t_ns - m_lastNs, 0) : 0;
+    } else if (m_haveLast) {
+        // A timer that fired late: the bucket reaches back to the previous
+        // sample, so no sliver of a gap lies between them. A pause of more
+        // than two intervals stays a gap.
+        const int64_t since = t_ns - m_lastNs;
+        if (since > interval_ns && since <= 2 * interval_ns)
+            interval_ns = since;
+    }
 
     Bucket b;
     b.end_ns = t_ns;
@@ -165,6 +173,12 @@ SeriesStore::Stats SeriesStore::windowStats(int64_t now_ns, int64_t window_ns) c
 const Bucket *SeriesStore::bucketAt(int64_t now_ns, int64_t age_ns) const
 {
     const int64_t t = now_ns - age_ns;
+    // After the newest sample, until the next is due: the newest holds.
+    if (!m_tiers.empty() && !m_tiers[0].empty()) {
+        const Bucket &newest = m_tiers[0].back();
+        if (t > newest.end_ns && t - newest.end_ns <= newest.span_ns)
+            return &newest;
+    }
     for (int k = 0; k < tierCount(); ++k) {
         const auto &tier = m_tiers[size_t(k)];
         for (auto it = tier.rbegin(); it != tier.rend(); ++it) {

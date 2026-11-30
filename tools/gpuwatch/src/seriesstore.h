@@ -61,8 +61,9 @@ public:
     explicit SeriesStore(const Config &config);
 
     // Add a sample taken at t_ns (CLOCK_MONOTONIC). value may be NaN for
-    // "no data". interval_ns is the time since the previous sample; 0
-    // uses the distance to the previous sample's time.
+    // "no data". interval_ns is the time since the previous sample, the
+    // nominal one of a timer: where the previous sample lies up to twice
+    // that back, the distance to it; 0 uses that distance always.
     void add(int64_t t_ns, double value, int64_t interval_ns = 0);
     // A sample that summarizes several values of its interval, e.g. the
     // frame times of a quarter second: its bucket spans min..max with the
@@ -101,7 +102,8 @@ public:
     Stats windowStats(int64_t now_ns, int64_t window_ns) const;
 
     // The bucket that covers the time age_ns before now_ns, nullptr if
-    // none does.
+    // none does; after the newest sample, for one of its intervals, the
+    // newest.
     const Bucket *bucketAt(int64_t now_ns, int64_t age_ns) const;
 
     size_t bucketCount() const;

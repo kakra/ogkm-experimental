@@ -277,6 +277,30 @@ private slots:
         auto none = s.windowStats(1000 * tick, tick);
         QVERIFY(std::isnan(none.avg));
     }
+    void lateTimerLeavesNoGaps()
+    {
+        // A 250 ms timer that fires 10 ms late each time: every moment
+        // between the samples has its bucket; a pause of a second does not.
+        SeriesStore s;
+        const int64_t ms = 1'000'000;
+        int64_t t = 1000 * ms;
+        for (int i = 0; i < 10; ++i) {
+            s.add(t, double(i), 250 * ms);
+            t += 260 * ms;
+        }
+        const int64_t last = t - 260 * ms;
+        for (int64_t age = 0; age < 2000 * ms; age += 5 * ms) {
+            const Bucket *b = s.bucketAt(last, age);
+            QVERIFY2(b, qPrintable(QStringLiteral("age %1 ms").arg(age / ms)));
+        }
+        s.add(last + 1250 * ms, 10.0, 250 * ms);
+        QVERIFY(!s.bucketAt(last + 1250 * ms, 600 * ms));     // the pause
+        // Right after the newest sample, until the next is due: the newest.
+        const Bucket *now = s.bucketAt(last + 1250 * ms + 100 * ms, 0);
+        QVERIFY(now);
+        QCOMPARE(now->last, 10.0);
+        QVERIFY(!s.bucketAt(last + 1250 * ms + 400 * ms, 0));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestSeriesStore)
