@@ -174,6 +174,8 @@ private:
     // Clocks in GHz, GPU and CPU on one axis; the CPU's share of busy time.
     SeriesStore *m_gpuClockGhz = nullptr, *m_cpuClockGhz = nullptr;
     SeriesStore *m_cpuBusyStore = nullptr;
+    // The value slot of the RAM on the Memory card: 1 beside the VRAM, else 0.
+    int m_ramSlot = 1;
     SystemCpu m_overviewCpu;
     // The CPU page: temperature and clock, power, fans and throttling.
     void buildCpuPage();

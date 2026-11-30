@@ -1124,8 +1124,6 @@ void MainWindow::buildDetails()
             // Two tables: how the memory is used, and how it holds up.
             const QString usage = tr("Usage"), health = tr("Pressure & health");
             series = {
-                {tr("VRAM used"), m_vramStore, tr("GiB"), 2, false, 1.0, usage},
-                {tr("VRAM total"), m_vramTotalStore, tr("GiB"), 1, false, 1.0, usage},
                 {tr("RAM used"), m_ramStore, tr("GiB"), 1, false, 1.0, usage},
                 {tr("RAM total"), m_ramTotalStore, tr("GiB"), 1, false, 1.0, usage},
                 {tr("Available"), m_availStore, tr("GiB"), 1, false, 1.0, usage},
@@ -1141,6 +1139,11 @@ void MainWindow::buildDetails()
                 {tr("THP fallbacks"), m_thpStore, tr("/s"), 1, false, 1.0, health},
                 {tr("Fragmentation"), m_fragStore, tr("%"), 0, false, 1.0, health},
             };
+        }
+        if (memory && m_vramStore) {
+            const QString usage = tr("Usage");
+            series.insert(series.begin(), {{tr("VRAM used"), m_vramStore, tr("GiB"), 2, false, 1.0, usage},
+                                           {tr("VRAM total"), m_vramTotalStore, tr("GiB"), 1, false, 1.0, usage}});
         }
         auto *detail = new DetailView(a.card, std::move(series), this);
         detail->card()->chart()->setShowAverage(m_showAverage);
@@ -1282,7 +1285,13 @@ void MainWindow::buildDetails()
         DetailView *page = find(r.page), *source = find(r.source);
         if (!page || !source)
             continue;
-        page->addReference(r.label, source->card(), r.only, source->series().front());
+        // Without the GPU's sensor the first series is the CPU's or the RAM.
+        QString label = r.label;
+        if (label == tr("GPU clock") && !m_gpuClockGhz)
+            label = tr("CPU clock");
+        else if (label == tr("Video memory") && !m_vramStore)
+            label = tr("RAM");
+        page->addReference(label, source->card(), r.only, source->series().front());
     }
 
     // The Fans page: the temperatures the fans answer to, in groups with a
@@ -1873,22 +1882,25 @@ constexpr double kFragmentedAbove = 90;
 QWidget *MainWindow::buildMemoryPage(DetailView *detail)
 {
     // References, one quantity each, from hidden source cards.
-    auto ref = [&](const QString &label, SeriesStore *store, const QString &unit, Category color, int series) {
+    // The table row of the same store gives the reference its statistics.
+    auto ref = [&](const QString &label, SeriesStore *store, const QString &unit, Category color) {
+        const auto &rows = detail->series();
+        auto row = std::find_if(rows.begin(), rows.end(), [store](const DetailView::Series &s) { return s.store == store; });
         auto *card = new SensorCard(label, QString(), color, this);
         card->hide();
         card->chart()->addSeries({store, color, ChartSeries::Kind::Gauge, false});
         card->chart()->setRange(0, 0, unit, true);
         m_memoryRefCards.push_back(card);
-        detail->addReference(label, card, {0}, detail->series()[size_t(series)]);
+        detail->addReference(label, card, {0}, *row);
     };
-    ref(tr("Page cache"), m_cacheStore, tr("GiB"), Category::Clock, 5);
-    ref(tr("Dirty"), m_dirtyStore, tr("MiB"), Category::Power, 6);
-    ref(tr("Free"), m_freeStore, tr("GiB"), Category::Utilization, 7);
-    ref(tr("Swap"), m_swapStore, tr("GiB"), Category::ClockAlt, 8);
-    ref(tr("Refaults"), m_refaultStore, tr("/s"), Category::Power, 9);
-    ref(tr("Pressure"), m_memPsiStore, tr("%"), Category::Pressure, 10);
-    ref(tr("Major faults"), m_majorStore, tr("/s"), Category::Pressure, 12);
-    ref(tr("Fragmentation"), m_fragStore, tr("%"), Category::Memory, 15);
+    ref(tr("Page cache"), m_cacheStore, tr("GiB"), Category::Clock);
+    ref(tr("Dirty"), m_dirtyStore, tr("MiB"), Category::Power);
+    ref(tr("Free"), m_freeStore, tr("GiB"), Category::Utilization);
+    ref(tr("Swap"), m_swapStore, tr("GiB"), Category::ClockAlt);
+    ref(tr("Refaults"), m_refaultStore, tr("/s"), Category::Power);
+    ref(tr("Pressure"), m_memPsiStore, tr("%"), Category::Pressure);
+    ref(tr("Major faults"), m_majorStore, tr("/s"), Category::Pressure);
+    ref(tr("Fragmentation"), m_fragStore, tr("%"), Category::Memory);
 
     // Health above the chart: what holds allocations up.
     auto *page = new QWidget(this);
@@ -1971,13 +1983,16 @@ void MainWindow::sampleMemory(int64_t now)
         return on ? QStringLiteral("<span style=\"color:%1\">%2</span>").arg(yellow, text) : text;
     };
     if (m_memoryCard) {
-        m_memoryCard->setSecondValue(number(m_mem.used(), 1), tr("GiB"));
+        if (m_ramSlot == 0)
+            m_memoryCard->setValue(number(m_mem.used(), 1), tr("GiB"));
+        else
+            m_memoryCard->setSecondValue(number(m_mem.used(), 1), tr("GiB"));
         QString note = tr("of %1").arg(number(m_mem.total, 0));
         note += QStringLiteral(" · ")
                 + mark(tr("cache %1").arg(number(m_mem.cache(), 0)), refaultsS >= kRefaultsPerSecond);
         if (m_mem.swapTotal > 0)
             note += QStringLiteral(" · ") + mark(tr("swap %1").arg(number(m_mem.swapUsed(), 1)), swapGrows);
-        m_memoryCard->setValueNote(1, note);
+        m_memoryCard->setValueNote(m_ramSlot, note);
     }
     if (m_memoryTiles.empty() || m_pages->currentWidget() == nullptr)
         return;
@@ -2335,7 +2350,7 @@ int MainWindow::findSensor(const char *type, const char *attr, const char *label
 
 void MainWindow::buildCards()
 {
-    const QString hwmon = QStringLiteral("hwmon");
+    const QString gpuSource = QStringLiteral("hwmon");
     for (SeriesStore **store : {&m_cpuTempStore, &m_cpuCoreTempStore, &m_cpuClockStore, &m_cpuClockMaxStore,
                                 &m_cpuPowerStore, &m_cpuPackageThrottleStore, &m_cpuCoreThrottleStore})
         *store = newStore();
@@ -2347,92 +2362,137 @@ void MainWindow::buildCards()
         return store;
     };
 
-    if (int in = findSensor("power", "input"); in >= 0) {
-        auto *card = addCard(tr("Power"), m_cpuSensors.hasPowerZone() ? tr("GPU: hwmon · CPU: RAPL") : hwmon,
+    // Each card has the GPU as its first series and the CPU second; without
+    // the GPU's sensor the CPU alone is the first.
+    const int power = findSensor("power", "input");
+    if (power >= 0 || m_cpuSensors.hasPowerZone()) {
+        const bool gpu = power >= 0;
+        const bool cpu = m_cpuSensors.hasPowerZone();
+        auto *card = addCard(tr("Power"), !gpu ? tr("CPU: RAPL") : cpu ? tr("GPU: %1 · CPU: RAPL").arg(gpuSource) : gpuSource,
                              Category::Power);
-        setAverageSource(card, {bind(card, in, Category::Power)}, tr("W"), 0, false);
-        int cap = findSensor("power", "cap");
-        card->chart()->setRange(0, 400, tr("W"));
+        const int cap = findSensor("power", "cap");
+        if (gpu) {
+            setAverageSource(card, {bind(card, power, Category::Power)}, tr("W"), 0, false);
+            card->chart()->setRange(0, 400, tr("W"));
+        } else {
+            // Alone, the CPU takes the card's colour, as its value does.
+            card->chart()->addSeries({m_cpuPowerStore, Category::Power, ChartSeries::Kind::Gauge, false});
+            setAverageSource(card, {m_cpuPowerStore}, tr("W"), 0, false);
+            card->chart()->setRange(0, 0, tr("W"), true);
+        }
         // The CPU package beside it, from RAPL; where the counter is root
         // only, the key's tooltip says why the value is missing.
-        const bool cpu = m_cpuSensors.hasPowerZone();
-        if (cpu) {
+        QString tip = tr("CPU package power (RAPL)");
+        if (!m_cpuSensors.hasPower())
+            tip += QLatin1Char('\n') + wrapText(raplHint());
+        if (gpu && cpu) {
             card->chart()->addSeries({m_cpuPowerStore, Category::Clock, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_cpuPowerStore;
-            QString tip = tr("CPU package power (RAPL)");
-            if (!m_cpuSensors.hasPower())
-                tip += QLatin1Char('\n') + wrapText(raplHint());
             card->setSeriesKeys(tr("GPU"), tr("GPU board power"), tr("CPU"), Category::Clock, tip);
+        } else if (!gpu) {
+            card->setToolTip(tip);
         }
         // hwmon reports power in µW with 1 mW steps here: one decimal.
-        m_valueUpdaters.push_back([this, card, in, cap, cpu]() {
-            const double v = smooth("power", m_values[size_t(in)], m_sampleNs);
-            const double c = cap >= 0 ? m_values[size_t(cap)] : NAN;
-            if (!std::isnan(c))
-                card->chart()->setRange(0, std::ceil(c * 1.08 / 50) * 50, tr("W"));
-            card->setValue(number(v, 1), tr("W"));
-            card->setValueNote(0, std::isnan(c) ? QString() : tr("%1 W cap").arg(number(c)));
+        const int cpuSlot = gpu ? 1 : 0;
+        m_valueUpdaters.push_back([this, card, power, cap, cpu, cpuSlot]() {
+            if (power >= 0) {
+                const double v = smooth("power", m_values[size_t(power)], m_sampleNs);
+                const double c = cap >= 0 ? m_values[size_t(cap)] : NAN;
+                if (!std::isnan(c))
+                    card->chart()->setRange(0, std::ceil(c * 1.08 / 50) * 50, tr("W"));
+                card->setValue(number(v, 1), tr("W"));
+                card->setValueNote(0, std::isnan(c) ? QString() : tr("%1 W cap").arg(number(c)));
+            }
             if (cpu) {
-                card->setSecondValue(number(smooth("cpupower", m_cpuSample.power, m_sampleNs), 1), tr("W"));
+                const QString value = number(smooth("cpupower", m_cpuSample.power, m_sampleNs), 1);
+                if (cpuSlot == 0)
+                    card->setValue(value, tr("W"));
+                else
+                    card->setSecondValue(value, tr("W"));
                 const double pl1 = m_cpuSensors.longTermLimit();
                 if (!m_cpuSensors.hasPower()) {
                     // Disabled, in the colour of the hint in the settings.
                     const QColor warn = Theme::fromPalette(palette()).color(Category::Pressure);
-                    card->setValueNote(1, QStringLiteral("<span style=\"color:%1\">%2</span>")
-                                              .arg(warn.name(), tr("disabled")));
+                    card->setValueNote(cpuSlot, QStringLiteral("<span style=\"color:%1\">%2</span>")
+                                                    .arg(warn.name(), tr("disabled")));
                 } else {
-                    card->setValueNote(1, std::isnan(pl1) ? QString() : tr("PL1 %1 W").arg(number(pl1)));
+                    card->setValueNote(cpuSlot, std::isnan(pl1) ? QString() : tr("PL1 %1 W").arg(number(pl1)));
                 }
             }
         });
     }
 
-    if (int gpu = findSensor("freq", "input", "gpu"); gpu >= 0) {
+    const int gpuClock = findSensor("freq", "input", "gpu");
+    if (gpuClock >= 0 || m_cpuSensors.cpuCount() > 0) {
         // GPU core and CPU mean clock in GHz on one axis; the GPU memory
         // clock and the CPU's highest in the values' tooltips.
+        const bool gpu = gpuClock >= 0;
         const bool cpu = m_cpuSensors.cpuCount() > 0;
-        auto *card = addCard(tr("Clocks"), cpu ? tr("GPU: hwmon · CPU: cpufreq") : hwmon, Category::Clock);
-        m_gpuClockGhz = newStore();
-        m_cpuClockGhz = newStore();
-        card->chart()->addSeries({m_gpuClockGhz, Category::Clock, ChartSeries::Kind::Gauge, false});
-        setAverageSource(card, {m_gpuClockGhz}, tr("GHz"), 2, false);
+        auto *card = addCard(tr("Clocks"), !gpu ? tr("CPU: cpufreq") : cpu ? tr("GPU: %1 · CPU: cpufreq").arg(gpuSource) : gpuSource,
+                             Category::Clock);
+        m_cpuClockGhz = cpu ? newStore() : nullptr;
+        if (gpu) {
+            m_gpuClockGhz = newStore();
+            card->chart()->addSeries({m_gpuClockGhz, Category::Clock, ChartSeries::Kind::Gauge, false});
+            setAverageSource(card, {m_gpuClockGhz}, tr("GHz"), 2, false);
+        }
         const int mem = findSensor("freq", "input", "mem");
         if (cpu) {
-            card->chart()->addSeries({m_cpuClockGhz, Category::ClockAlt, ChartSeries::Kind::Gauge, false});
-            m_averages.back().second = m_cpuClockGhz;
-            card->setSeriesKeys(tr("GPU"), tr("GPU core clock"), tr("CPU"), Category::ClockAlt,
-                                tr("Mean clock of all CPUs (cpufreq)"));
+            card->chart()->addSeries({m_cpuClockGhz, gpu ? Category::ClockAlt : Category::Clock,
+                                      ChartSeries::Kind::Gauge, false});
+            if (gpu) {
+                m_averages.back().second = m_cpuClockGhz;
+                card->setSeriesKeys(tr("GPU"), tr("GPU core clock"), tr("CPU"), Category::ClockAlt,
+                                    tr("Mean clock of all CPUs (cpufreq)"));
+            } else {
+                setAverageSource(card, {m_cpuClockGhz}, tr("GHz"), 2, false);
+                card->setToolTip(tr("Mean clock of all CPUs (cpufreq)"));
+            }
         }
-        m_averages.back().extra = [this, mem](int value) {
-            if (value == 0)
+        m_averages.back().extra = [this, mem, gpu](int value) {
+            if (gpu && value == 0)
                 return mem >= 0 ? tr("Memory clock: %1 GHz").arg(number(m_values[size_t(mem)] / 1000, 2)) : QString();
             return tr("Highest CPU clock: %1 GHz").arg(number(m_cpuSample.clockMax / 1000, 2));
         };
         card->chart()->setRange(0, 0, tr("GHz"), true);
-        m_valueUpdaters.push_back([this, card, gpu, cpu]() {
-            const double ghz = m_values[size_t(gpu)] / 1000;
-            m_gpuClockGhz->add(m_sampleNs, ghz, kSampleMs * int64_t(1000000));
-            card->setValue(number(smooth("gpuclock", ghz, m_sampleNs), 2), tr("GHz"));
-            if (cpu)
-                card->setSecondValue(number(smooth("cpuclock-ghz", m_cpuSample.clockMean / 1000, m_sampleNs), 2),
-                                     tr("GHz"));
+        m_valueUpdaters.push_back([this, card, gpuClock, cpu]() {
+            if (gpuClock >= 0) {
+                const double ghz = m_values[size_t(gpuClock)] / 1000;
+                m_gpuClockGhz->add(m_sampleNs, ghz, kSampleMs * int64_t(1000000));
+                card->setValue(number(smooth("gpuclock", ghz, m_sampleNs), 2), tr("GHz"));
+            }
+            if (cpu) {
+                const QString value = number(smooth("cpuclock-ghz", m_cpuSample.clockMean / 1000, m_sampleNs), 2);
+                if (gpuClock >= 0)
+                    card->setSecondValue(value, tr("GHz"));
+                else
+                    card->setValue(value, tr("GHz"));
+            }
         });
     }
 
-    if (int gpu = findSensor("temp", "input", "gpu"); gpu >= 0) {
-        auto *card = addCard(tr("Temperature"),
-                             m_cpuSensors.hasTemperature() ? tr("GPU: hwmon · CPU: coretemp") : hwmon,
-                             Category::Temperature);
-        setAverageSource(card, {bind(card, gpu, Category::Temperature)}, tr("°C"), 0, false);
-        // The CPU package second, the GPU memory (if any) then third.
+    const int gpuTemp = findSensor("temp", "input", "gpu");
+    if (gpuTemp >= 0 || m_cpuSensors.hasTemperature()) {
+        const bool gpu = gpuTemp >= 0;
         const bool cpu = m_cpuSensors.hasTemperature();
-        if (cpu) {
+        auto *card = addCard(tr("Temperature"),
+                             !gpu ? tr("CPU: coretemp") : cpu ? tr("GPU: %1 · CPU: coretemp").arg(gpuSource) : gpuSource,
+                             Category::Temperature);
+        if (gpu) {
+            setAverageSource(card, {bind(card, gpuTemp, Category::Temperature)}, tr("°C"), 0, false);
+        } else {
+            card->chart()->addSeries({m_cpuTempStore, Category::Temperature, ChartSeries::Kind::Gauge, false});
+            setAverageSource(card, {m_cpuTempStore}, tr("°C"), 0, false);
+            card->setToolTip(tr("CPU package temperature (coretemp)"));
+        }
+        // The CPU package second, the GPU memory (if any) then third.
+        if (gpu && cpu) {
             card->chart()->addSeries({m_cpuTempStore, Category::Clock, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_cpuTempStore;
             card->setSeriesKeys(tr("GPU"), tr("GPU temperature"), tr("CPU"), Category::Clock,
                                 tr("CPU package temperature (coretemp)"));
         }
-        const int mem = findSensor("temp", "input", "mem");
+        const int mem = gpu ? findSensor("temp", "input", "mem") : -1;
         if (mem >= 0) {
             SeriesStore *store = bind(card, mem, Category::FanAlt);
             if (cpu) {
@@ -2444,12 +2504,17 @@ void MainWindow::buildCards()
             }
         }
         card->chart()->setRange(20, 100, tr("°C"));
-        m_valueUpdaters.push_back([this, card, gpu, mem, cpu]() {
+        m_valueUpdaters.push_back([this, card, gpuTemp, mem, cpu]() {
+            const double cpuTemp = cpu ? smooth("cputemp", m_cpuSample.packageTemp, m_sampleNs) : NAN;
+            if (gpuTemp < 0) {
+                card->setValue(number(cpuTemp, 1), tr("°C"));
+                return;
+            }
             // Millidegrees with steps of 1/32 °C here: one decimal.
-            card->setValue(number(smooth("gputemp", m_values[size_t(gpu)], m_sampleNs), 1), tr("°C"));
+            card->setValue(number(smooth("gputemp", m_values[size_t(gpuTemp)], m_sampleNs), 1), tr("°C"));
             const double memory = mem >= 0 ? smooth("memtemp", m_values[size_t(mem)], m_sampleNs) : NAN;
             if (cpu) {
-                card->setSecondValue(number(smooth("cputemp", m_cpuSample.packageTemp, m_sampleNs), 1), tr("°C"));
+                card->setSecondValue(number(cpuTemp, 1), tr("°C"));
                 if (mem >= 0)
                     card->setThirdValue(number(memory, 1), tr("°C"));
             } else if (mem >= 0) {
@@ -2458,50 +2523,76 @@ void MainWindow::buildCards()
         });
     }
 
-    if (int gpu = findSensor("busy", "input", "gpu"); gpu >= 0) {
-        // The CPU's busy share second, the GPU's memory controller third.
-        auto *card = addCard(tr("Utilization"), tr("GPU: hwmon · CPU: /proc/stat"), Category::Utilization);
-        setAverageSource(card, {bind(card, gpu, Category::Utilization)}, tr("%"), 0, false);
+    {
+        // The CPU's busy share second, the GPU's memory controller third;
+        // /proc/stat is always there, so the card is too.
+        const int gpuBusy = findSensor("busy", "input", "gpu");
+        const bool gpu = gpuBusy >= 0;
+        auto *card = addCard(tr("Utilization"), gpu ? tr("GPU: %1 · CPU: /proc/stat").arg(gpuSource) : tr("CPU: /proc/stat"),
+                             Category::Utilization);
         m_cpuBusyStore = newStore();
-        card->chart()->addSeries({m_cpuBusyStore, Category::Clock, ChartSeries::Kind::Gauge, false});
-        m_averages.back().second = m_cpuBusyStore;
-        card->setSeriesKeys(tr("GPU"), tr("GPU busy"), tr("CPU"), Category::Clock,
-                            tr("CPU busy, all cores (/proc/stat)"));
-        const int mem = findSensor("busy", "input", "mem");
+        if (gpu) {
+            setAverageSource(card, {bind(card, gpuBusy, Category::Utilization)}, tr("%"), 0, false);
+            card->chart()->addSeries({m_cpuBusyStore, Category::Clock, ChartSeries::Kind::Gauge, false});
+            m_averages.back().second = m_cpuBusyStore;
+            card->setSeriesKeys(tr("GPU"), tr("GPU busy"), tr("CPU"), Category::Clock,
+                                tr("CPU busy, all cores (/proc/stat)"));
+        } else {
+            card->chart()->addSeries({m_cpuBusyStore, Category::Utilization, ChartSeries::Kind::Gauge, false});
+            setAverageSource(card, {m_cpuBusyStore}, tr("%"), 0, false);
+            card->setToolTip(tr("CPU busy, all cores (/proc/stat)"));
+        }
+        const int mem = gpu ? findSensor("busy", "input", "mem") : -1;
         if (mem >= 0) {
             bind(card, mem, Category::UtilizationAlt);
             card->setThirdKey(tr("Mem ctrl"), Category::UtilizationAlt, tr("Memory controller busy, not VRAM usage"));
         }
         card->chart()->setRange(0, 100, tr("%"));
-        m_valueUpdaters.push_back([this, card, gpu, mem]() {
-            card->setValue(number(smooth("gpubusy", m_values[size_t(gpu)], m_sampleNs), 1), tr("%"));
+        m_valueUpdaters.push_back([this, card, gpuBusy, mem]() {
             const double busy = m_overviewCpu.sample();
             const double share = m_overviewCpu.cores() > 0 ? 100.0 * busy / m_overviewCpu.cores() : NAN;
             m_cpuBusyStore->add(m_sampleNs, share, kSampleMs * int64_t(1000000));
-            card->setSecondValue(number(smooth("cpubusy", share, m_sampleNs), 1), tr("%"));
+            const QString cpuValue = number(smooth("cpubusy", share, m_sampleNs), 1);
+            if (gpuBusy < 0) {
+                card->setValue(cpuValue, tr("%"));
+                return;
+            }
+            card->setValue(number(smooth("gpubusy", m_values[size_t(gpuBusy)], m_sampleNs), 1), tr("%"));
+            card->setSecondValue(cpuValue, tr("%"));
             if (mem >= 0)
                 card->setThirdValue(number(smooth("membusy", m_values[size_t(mem)], m_sampleNs), 1), tr("%"));
         });
     }
 
     // Memory: video memory used and RAM used (MemTotal - MemAvailable) on
-    // one axis in GiB; the page cache and swap in the RAM's note.
+    // one axis in GiB; the page cache and swap in the RAM's note. Without
+    // video memory (no GPU, or one that shares the RAM) the RAM alone.
     for (SeriesStore **store : {&m_ramStore, &m_ramTotalStore, &m_availStore, &m_vramTotalStore, &m_memPsiFullStore,
                                 &m_cacheStore, &m_dirtyStore, &m_freeStore, &m_swapStore,
                                 &m_refaultStore, &m_memPsiStore, &m_majorStore, &m_fragStore, &m_compactStore,
                                 &m_thpStore})
         *store = newStore();
     m_memoryPressure.setPath("/proc/pressure/memory");
-    if (int used = findSensor("vram", "input", "used"); used >= 0) {
-        auto *card = m_memoryCard = addCard(tr("Memory"), tr("GPU: hwmon · RAM: meminfo"), Category::Memory);
-        m_vramStore = bind(card, used, Category::Memory);
-        setAverageSource(card, {m_vramStore}, tr("GiB"), 1, false);
-        card->chart()->addSeries({m_ramStore, Category::Clock, ChartSeries::Kind::Gauge, false});
-        m_averages.back().second = m_ramStore;
-        card->setSeriesKeys(tr("VRAM"), tr("Video memory used"), tr("RAM"), Category::Clock,
-                            tr("Memory used: MemTotal - MemAvailable, without the caches the kernel can drop. "
-                               "Below: the page cache (yellow while evicted pages come back fast, the cache is "
-                               "too small) and swap in use (yellow while it grows)."));
+    {
+        const int used = findSensor("vram", "input", "used");
+        const bool gpu = used >= 0;
+        m_ramSlot = gpu ? 1 : 0;
+        auto *card = m_memoryCard = addCard(tr("Memory"), gpu ? tr("GPU: %1 · RAM: meminfo").arg(gpuSource) : tr("RAM: meminfo"),
+                                            Category::Memory);
+        const QString ramTip = tr("Memory used: MemTotal - MemAvailable, without the caches the kernel can drop. "
+                                  "Below: the page cache (yellow while evicted pages come back fast, the cache is "
+                                  "too small) and swap in use (yellow while it grows).");
+        if (gpu) {
+            m_vramStore = bind(card, used, Category::Memory);
+            setAverageSource(card, {m_vramStore}, tr("GiB"), 1, false);
+            card->chart()->addSeries({m_ramStore, Category::Clock, ChartSeries::Kind::Gauge, false});
+            m_averages.back().second = m_ramStore;
+            card->setSeriesKeys(tr("VRAM"), tr("Video memory used"), tr("RAM"), Category::Clock, ramTip);
+        } else {
+            card->chart()->addSeries({m_ramStore, Category::Memory, ChartSeries::Kind::Gauge, false});
+            setAverageSource(card, {m_ramStore}, tr("GiB"), 1, false);
+            card->setToolTip(ramTip);
+        }
         card->chart()->setRange(0, 0, tr("GiB"), true);
         const int total = findSensor("vram", "input", "total");
         m_valueUpdaters.push_back([this, card, used, total]() {
@@ -2510,6 +2601,8 @@ void MainWindow::buildCards()
             const double top = std::max(std::isnan(t) ? 0.0 : t, std::isnan(m_mem.total) ? 0.0 : m_mem.total);
             if (top > 0)
                 card->chart()->setRange(0, top, tr("GiB"));
+            if (used < 0)
+                return;
             card->setValue(number(smooth("vram", m_values[size_t(used)], m_sampleNs), 1), tr("GiB"));
             card->setValueNote(0, std::isnan(t) ? QString() : tr("of %1").arg(number(t, 0)));
         });
@@ -2607,9 +2700,10 @@ void MainWindow::sample()
         m_hwmon.read(m_values);
         for (const auto &b : m_bindings)
             b.store->add(now, m_values[b.sensor], kSampleMs * int64_t(1000000));
-        for (const auto &update : m_valueUpdaters)
-            update();
     }
+    // Also without the GPU: the cards then show the CPU and the RAM.
+    for (const auto &update : m_valueUpdaters)
+        update();
 
     for (auto &src : m_counters) {
         CounterSnapshot cur;
