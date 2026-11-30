@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include "mainwindow.h"
 
-#include <QCoreApplication>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
 #include <QPainter>
 #include <QPainterPath>
-#include <QProcess>
 #include <QSettings>
+#include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTimer>
 
@@ -72,14 +71,30 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
                        (d.pci.empty() ? tr("No PCI address of the GPU") : tr("Not an NVIDIA GPU")).toStdString());
     }
 
-    // The links and the applications there are before the view shows them.
+    // The links and the applications there are before the views show them.
     m_recorder->sampleSlow(monotonicNs(), 1'000'000'000);
 
-    m_view = new GpuView(*this, *shown, this);
-    setCentralWidget(m_view);
+    // The shown GPU's view first, then one for each other GPU.
+    m_stack = new QStackedWidget(this);
+    m_view = new GpuView(*this, *shown, m_stack);
+    m_views.push_back(m_view);
+    m_stack->addWidget(m_view);
+    for (const auto &c : m_recorder->gpus()) {
+        if (c.get() == shown)
+            continue;
+        auto *view = new GpuView(*this, *c, m_stack);
+        view->setActive(false);
+        m_views.push_back(view);
+        m_stack->addWidget(view);
+    }
+    m_stack->setCurrentWidget(m_view);
+    setCentralWidget(m_stack);
     if (m_clientDecorations) {
-        m_frame = new WindowFrame(this, m_view->dragAreas());
-        m_view->windowStateChanged();
+        m_frame = new WindowFrame(this, {});
+        for (GpuView *view : m_views) {
+            m_frame->addDragAreas(view->dragAreas());
+            view->windowStateChanged();
+        }
     }
     startNvml();
 
@@ -165,31 +180,45 @@ void MainWindow::nvmlOpened(const QString &pci, bool ok, const QString &error, i
         return;
     channel->setNvml(ok ? GpuChannel::NvmlStatus::Ok : GpuChannel::NvmlStatus::Unavailable,
                      (ok ? report.join(QLatin1Char('\n')) : error).toStdString(), fans);
-    m_view->nvmlOpened(*channel, name);
+    for (GpuView *view : m_views)
+        view->nvmlOpened(*channel, name);
 }
 
 void MainWindow::nvmlSampled(const NvmlSample &sample)
 {
     if (GpuChannel *channel = m_recorder->addNvml(sample, kSampleMs * int64_t(1000000)))
-        m_view->nvmlSampled(*channel, sample);
+        for (GpuView *view : m_views)
+            view->nvmlSampled(*channel, sample);
 }
 
 void MainWindow::sample()
 {
     const int64_t now = monotonicNs();
     m_recorder->sample(now, kSampleMs * int64_t(1000000));
-    m_view->sample(now);
+    for (GpuView *view : m_views)
+        view->sample(now);
 }
 
 void MainWindow::switchGpu(const QString &pci)
 {
-    // The view is built for one GPU: remember the choice and start anew,
-    // with the same arguments.
-    QSettings settings;
-    settings.setValue(QStringLiteral("gpu"), pci);
-    settings.sync();
-    if (QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1)))
-        close();
+    auto it = std::find_if(m_views.begin(), m_views.end(),
+                           [&](GpuView *v) { return v->channel().device().pci == pci.toStdString(); });
+    if (it == m_views.end() || *it == m_view)
+        return;
+    GpuView *previous = m_view;
+    m_view = *it;
+    m_view->takeOver(*previous);
+    m_view->setActive(true);
+    m_stack->setCurrentWidget(m_view);
+    previous->setActive(false);
+    // The one shown at the next start.
+    QSettings().setValue(QStringLiteral("gpu"), pci);
+}
+
+void MainWindow::followScheme(int scheme)
+{
+    for (GpuView *view : m_views)
+        view->followScheme(scheme);
 }
 
 bool MainWindow::isFramed() const
@@ -221,8 +250,9 @@ void MainWindow::setFullScreen(bool on)
 void MainWindow::changeEvent(QEvent *event)
 {
     // Also when the window manager changes the state.
-    if (event->type() == QEvent::WindowStateChange && m_view) {
-        m_view->windowStateChanged();
+    if (event->type() == QEvent::WindowStateChange) {
+        for (GpuView *view : m_views)
+            view->windowStateChanged();
         update();
     }
     QMainWindow::changeEvent(event);

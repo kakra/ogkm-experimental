@@ -21,10 +21,12 @@ class QTimer;
 class Recorder;
 class WindowFrame;
 
-// gpuwatch's window: the frame around the view of the shown GPU. It owns
-// what all views share: the Recorder with a channel for every GPU it can
-// read, NVML, the sampling, and the window itself (its own title bar,
-// fullscreen, keeping it above).
+// gpuwatch's window: the frame around a view for each GPU, of which it
+// shows one. It owns what all views share: the Recorder with a channel
+// for every GPU it can read, NVML, the sampling, and the window itself
+// (its own title bar, fullscreen, keeping it above). Every view takes
+// every sample, so switching the GPU shows the other's view at once with
+// its history.
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -57,8 +59,10 @@ public:
     void addDragAreas(const std::vector<QWidget *> &areas);
     void toggleMaximized();
     void setFullScreen(bool on);
-    // Shows the GPU at the PCI address.
+    // Shows the view of the GPU at the PCI address.
     void switchGpu(const QString &pci);
+    // A view chose the colour scheme; all follow (see GpuView).
+    void followScheme(int scheme);
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -81,7 +85,9 @@ private:
     std::vector<GpuDevice> m_gpus;
     QString m_noGpu;
     NvmlWorker *m_nvml = nullptr;
-    GpuView *m_view = nullptr;
+    QStackedWidget *m_stack = nullptr;
+    std::vector<GpuView *> m_views;
+    GpuView *m_view = nullptr;      // the shown one
     WindowFrame *m_frame = nullptr;
     KeepAbove *m_keepAbove = nullptr;
     QTimer *m_sampleTimer = nullptr;

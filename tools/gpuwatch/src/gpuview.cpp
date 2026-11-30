@@ -5,6 +5,7 @@
 #include "gpuchannel.h"
 
 #include <QActionGroup>
+#include <QSignalBlocker>
 #include <QDateTime>
 #include <QUrl>
 #include <QFileInfo>
@@ -22,7 +23,6 @@
 #include <QStyleHints>
 #include <QApplication>
 #include <QComboBox>
-#include <QProcess>
 #include <QStandardItemModel>
 #include <QMenu>
 #include <QMouseEvent>
@@ -854,6 +854,8 @@ void GpuView::updatePauseIcon()
 
 void GpuView::setColorScheme(ColorScheme scheme)
 {
+    // Every view first, so none takes the palette for one of its own.
+    m_window.followScheme(int(scheme));
     m_scheme = scheme;
     const Qt::ColorScheme requested = scheme == ColorScheme::Light  ? Qt::ColorScheme::Light
                                       : scheme == ColorScheme::Dark ? Qt::ColorScheme::Dark
@@ -2604,7 +2606,7 @@ void GpuView::sample(int64_t now)
 
 void GpuView::redraw()
 {
-    if (m_paused)
+    if (m_paused || !m_active)
         return;
     const int64_t now = monotonicNs();
     for (auto *card : m_cards)
@@ -2629,6 +2631,83 @@ void GpuView::redraw()
     }
     if (m_verdictStrip && m_pages->currentIndex() == bottleneckPage())
         m_verdictStrip->update();
+}
+
+int GpuView::redrawRate() const
+{
+    for (QAction *a : m_rateActions->actions()) {
+        if (a->isChecked())
+            return a->data().toInt();
+    }
+    return 4;
+}
+
+void GpuView::setActive(bool active)
+{
+    m_active = active;
+    if (!active)
+        return;
+    // The choice shows this view's GPU again.
+    if (m_gpuChoice) {
+        const int index = m_gpuChoice->findData(QString::fromStdString(m_gpuDevice.pci));
+        if (index >= 0)
+            m_gpuChoice->setCurrentIndex(index);
+    }
+    showPage(m_pages->currentIndex());
+    redraw();
+    updateStatus();
+    // The columns for the width it has once shown: hidden, it got no
+    // resize events, and its scroll area's viewport has an old size.
+    if (m_detailsBuilt)
+        QTimer::singleShot(0, this, [this]() { relayoutGrid(); });
+}
+
+void GpuView::takeOver(const GpuView &from)
+{
+    if (const int hz = from.redrawRate(); hz != redrawRate())
+        setRedrawRate(hz);
+    m_smoothButton->setChecked(from.m_smoothButton->isChecked());
+    m_averageButton->setChecked(from.m_averageButton->isChecked());
+    m_pause->setChecked(from.m_pause->isChecked());
+    {
+        // The window is kept above already.
+        const QSignalBlocker block(m_pin);
+        m_pin->setChecked(from.m_pin->isChecked());
+    }
+    updatePinButton();
+    followScheme(int(from.m_scheme));
+    const int page = pageNamed(from.pageName(from.m_pages->currentIndex()));
+    if (page >= 0 && page != m_pages->currentIndex())
+        showPage(page);
+}
+
+void GpuView::followScheme(int scheme)
+{
+    m_scheme = ColorScheme(scheme);
+    if (m_themeButton)
+        updateThemeButton();
+}
+
+QString GpuView::pageName(int page) const
+{
+    if (page == 0)
+        return tr("Overview");
+    if (page == m_settingsPage)
+        return tr("Settings");
+    if (m_detailsBuilt && page == bottleneckPage())
+        return tr("Bottleneck");
+    if (page > 0 && size_t(page - 1) < m_details.size())
+        return m_details[size_t(page - 1)]->card()->title();
+    return QString();
+}
+
+int GpuView::pageNamed(const QString &name) const
+{
+    for (int page = 0; page < m_pages->count(); ++page) {
+        if (!name.isEmpty() && pageName(page) == name)
+            return page;
+    }
+    return -1;
 }
 
 void GpuView::setRedrawRate(int hz)

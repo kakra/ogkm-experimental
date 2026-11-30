@@ -86,6 +86,12 @@ public:
     std::vector<QWidget *> dragAreas() const;
     // gpuwatch-sensors.conf: the names and visibility of the system's fans.
     static QString sensorsConfigFile();
+    // Only the shown view redraws; the others keep taking samples.
+    void setActive(bool active);
+    // Shown in place of from: its redraw rate, header toggles and page.
+    void takeOver(const GpuView &from);
+    // Another view chose the colour scheme (0 automatic, 1 light, 2 dark).
+    void followScheme(int scheme);
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -457,6 +463,12 @@ private:
     std::vector<AverageSource> m_averages;
     bool m_showAverage = true;
     bool m_paused = false;
+    bool m_active = true;
+    int redrawRate() const;
+    // The name of a page as in the sidebar, and the page of a name (-1 if
+    // there is none).
+    QString pageName(int page) const;
+    int pageNamed(const QString &name) const;
     std::map<std::string, Ema> m_ema;
     int64_t m_sampleNs = 0;     // time of the hwmon sample being shown
     int64_t m_lastCpuNs = 0;
