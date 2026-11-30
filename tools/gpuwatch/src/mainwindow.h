@@ -20,6 +20,7 @@
 #include "cpusensors.h"
 #include "ema.h"
 #include "gpudevices.h"
+#include "gpuquantity.h"
 #include "gpusensors.h"
 #include "hwmon.h"
 #include "memstats.h"
@@ -35,6 +36,7 @@
 class DetailView;
 class FrameClient;
 class FrameClients;
+class GpuChannel;
 class KpiTile;
 class QComboBox;
 class StateStrip;
@@ -82,11 +84,6 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
-    struct HwmonBinding
-    {
-        size_t sensor;
-        SeriesStore *store;
-    };
     struct CounterSource
     {
         std::string path;
@@ -112,7 +109,11 @@ private:
 
     SeriesStore *newStore();
     SensorCard *addCard(const QString &title, const QString &source, Category color);
-    int findSensor(const char *type, const char *attr, const char *label = nullptr) const;
+    // The shown GPU's sensors (null without), whether it has a quantity,
+    // and its latest value (NaN if not).
+    const GpuSensors *gpuSensors() const;
+    bool hasGpu(GpuQuantity quantity) const;
+    double gpuValue(GpuQuantity quantity) const;
     void buildCards();
     void sample();
     void redraw();
@@ -324,15 +325,14 @@ private:
     QStringList m_clientItems;
 
     Options m_options;
-    // The GPUs of the system, the one shown and its sensors (none if it
-    // has no source gpuwatch can read; m_gpuProblem says why).
+    // The GPUs of the system, the one shown and its channel, without
+    // sensors if it has no source gpuwatch can read (m_gpuProblem says
+    // why); no channel without a GPU.
     std::vector<GpuDevice> m_gpus;
     GpuDevice m_gpuDevice;
-    std::unique_ptr<GpuSensors> m_gpu;
+    std::unique_ptr<GpuChannel> m_channel;
     QString m_gpuProblem, m_gpuPowerProblem;
     std::vector<std::unique_ptr<SeriesStore>> m_stores;
-    std::vector<HwmonBinding> m_bindings;
-    std::vector<double> m_values;
     std::vector<CounterSource> m_counters;
     std::vector<SensorCard *> m_cards;
     std::vector<std::function<void()>> m_valueUpdaters;
