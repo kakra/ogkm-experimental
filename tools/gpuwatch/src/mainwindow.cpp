@@ -28,6 +28,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QShortcut>
 #include <QStackedWidget>
 #include <QStatusBar>
@@ -491,10 +492,14 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     layout->setContentsMargins(20, 12, 20, 20);
     layout->addLayout(m_grid, 1);
 
-    auto *scroll = new QScrollArea(this);
+    auto *scroll = m_overviewScroll = new QScrollArea(this);
     scroll->setWidget(content);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
+    // The columns follow the width (see gridColumns()), so the overview
+    // never needs to scroll sideways.
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->installEventFilter(this);
 
     // Sidebar on the left; the header with the controls above the pages.
     m_pages = new QStackedWidget(this);
@@ -608,6 +613,7 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
         for (size_t i = 0; i < m_systemFans->fans().size(); ++i)
             m_systemFanStores.push_back(newStore());
         m_systemFanShown.assign(m_systemFans->fans().size(), false);
+        m_systemFanColors.assign(m_systemFans->fans().size(), Category::Bus);
     }
     buildCards();
     buildLeds();
@@ -999,6 +1005,51 @@ void MainWindow::resizeEvent(QResizeEvent *event)
     m_sidebar->setCollapsed(width() < 1000);
 }
 
+int MainWindow::gridColumns() const
+{
+    // As many columns as the widest card's minimum fits beside
+    // each other, with the spacing and margins, and room for the vertical
+    // scroll bar whether it shows or not, so the switch doesn't toggle it.
+    int card = 0;
+    for (const SensorCard *c : m_cards)
+        card = std::max(card, c->minimumSizeHint().width());
+    const QMargins margins = m_overviewScroll->widget()->layout()->contentsMargins();
+    const int bar = m_overviewScroll->verticalScrollBar()->isVisible() ? 0 : m_overviewScroll->verticalScrollBar()->sizeHint().width();
+    const int room = m_overviewScroll->viewport()->width() - bar - margins.left() - margins.right();
+    for (int columns = 3; columns > 1; --columns) {
+        if (room >= columns * card + (columns - 1) * m_grid->horizontalSpacing())
+            return columns;
+    }
+    return 1;
+}
+
+void MainWindow::relayoutGrid()
+{
+    // The categories, GPU and CPU side by side in each, in a fixed order;
+    // Frames last, as it shows only while an application presents.
+    std::vector<SensorCard *> order;
+    const QString titles[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"), tr("Video memory"),
+                              tr("Memory"), tr("Driver events"), tr("PCIe"), tr("Fans"), tr("Frames")};
+    for (const QString &title : titles) {
+        for (SensorCard *card : m_cards) {
+            if (card->title() == title)
+                order.push_back(card);
+        }
+    }
+    for (SensorCard *card : m_cards) {
+        if (std::find(order.begin(), order.end(), card) == order.end())
+            order.push_back(card);
+        m_grid->removeWidget(card);
+    }
+    m_gridColumns = gridColumns();
+    const size_t columns = size_t(m_gridColumns);
+    for (size_t n = 0; n < order.size(); ++n)
+        m_grid->addWidget(order[n], int(n / columns), int(n % columns));
+    for (int c = 0; c < 3; ++c)
+        m_grid->setColumnStretch(c, c < m_gridColumns ? 1 : 0);
+    m_overviewScroll->widget()->updateGeometry();
+}
+
 void MainWindow::showPage(int page)
 {
     m_pages->setCurrentIndex(page);
@@ -1276,6 +1327,9 @@ void MainWindow::buildDetails()
         m_sidebar->addBottomEntry(tr("Settings"), gear);
     }
     buildSidebarStatus(pageOf);
+    relayoutGrid();
+    // Once the dynamic lines (the system's fans) had time to show.
+    QTimer::singleShot(5000, this, [this]() { checkHeadValues(); });
 
     for (size_t i = 0; i < m_details.size(); ++i) {
         if (m_details[i]->card()->title().compare(m_options.page, Qt::CaseInsensitive) == 0)
@@ -1287,6 +1341,11 @@ void MainWindow::buildDetails()
 
 bool MainWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    // Three columns of cards on a wide overview, so a Full HD screen shows
+    // all of them, the Frames card included, without scrolling.
+    if (watched == m_overviewScroll && event->type() == QEvent::Resize && m_detailsBuilt
+        && gridColumns() != m_gridColumns)
+        QTimer::singleShot(0, this, [this]() { relayoutGrid(); });
     if (watched == m_status && event->type() == QEvent::Resize)
         updateStatusLayout();
     return QMainWindow::eventFilter(watched, event);
@@ -1467,9 +1526,14 @@ void MainWindow::addFansCard()
                                     [](const SystemFans::Fan &f) { return !f.hidden; });
     if (m_nvmlFans == 0 && !system)
         return;
-    const QString source = m_nvmlFans && system ? tr("NVML · hwmon")
+    QStringList chips;
+    for (const auto &f : m_systemFans->fans()) {
+        if (!f.hidden && !chips.contains(QString::fromStdString(f.chip)))
+            chips << QString::fromStdString(f.chip);
+    }
+    const QString source = m_nvmlFans && system ? tr("GPU: NVML · System: %1").arg(chips.join(QStringLiteral(", ")))
                            : m_nvmlFans         ? QStringLiteral("NVML")
-                                                : QStringLiteral("hwmon");
+                                                : chips.join(QStringLiteral(", "));
     // The card's colour is that of the first fan, whose value it shows.
     const Category colors[] = {Category::Temperature, Category::FanAlt};
     m_fanCard = addCard(tr("Fans"), source, colors[0]);
@@ -1507,6 +1571,7 @@ void MainWindow::showSystemFan(size_t fan)
     const size_t n = size_t(std::count(m_systemFanShown.begin(), m_systemFanShown.end(), true)) - 1;
     // Without GPU fans the first takes the card's colour.
     const Category color = !m_nvmlFans && n == 0 ? Category::Temperature : colors[n % 5];
+    m_systemFanColors[fan] = color;
     m_fanCard->chart()->addSeries({m_systemFanStores[fan], color, ChartSeries::Kind::Gauge, m_nvmlFans > 0});
 }
 
@@ -1530,10 +1595,43 @@ void MainWindow::sampleSystemFans(int64_t now)
         lines << tr("%1: %2 rpm").arg(QString::fromStdString(f.name), number(m_systemFanRpm[i]));
     }
     m_fanStopActivity.add(now, stopped, interval);
-    if (m_fanCard) {
-        m_fanCard->setToolTip(lines.join(QLatin1Char('\n')));
-        if (m_nvmlFans == 0 && !m_systemFanRpm.empty())
-            m_fanCard->setValue(number(smooth("sysfan1", m_systemFanRpm.front(), now)), tr("rpm"));
+    if (!m_fanCard)
+        return;
+    m_fanCard->setToolTip(lines.join(QLatin1Char('\n')));
+    // A figure for every fan's line: after the GPU's fans the third large
+    // value, then small ones; smoothed as the other values.
+    std::vector<SensorCard::Extra> extras;
+    bool first = true;
+    for (size_t i = 0; i < m_systemFanStores.size(); ++i) {
+        const SystemFans::Fan &f = m_systemFans->fans()[i];
+        if (!f.visible())
+            continue;
+        const QString name = QString::fromStdString(f.name);
+        const QString key = QStringLiteral("sysfan-") + QString::fromStdString(f.chip + f.channel);
+        const QString value = number(smooth(key.toLatin1().constData(), m_systemFanRpm[i], now), 1);
+        if (first && m_nvmlFans == 0) {
+            m_fanCard->setValue(value, tr("rpm"));
+        } else if (first && m_nvmlFans >= 2) {
+            if (!m_systemFanThird) {
+                m_fanCard->setThirdKey(name, m_systemFanColors[i], tr("A fan of the system (hwmon)"));
+                m_systemFanThird = true;
+            }
+            m_fanCard->setThirdValue(value, tr("rpm"));
+        } else {
+            extras.push_back({name, m_systemFanColors[i], value, tr("rpm")});
+        }
+        first = false;
+    }
+    m_fanCard->setExtraValues(extras);
+}
+
+void MainWindow::checkHeadValues() const
+{
+    for (const SensorCard *card : m_cards) {
+        const int lines = int(card->chart()->series().size());
+        if (card->isVisibleTo(card->parentWidget()) && lines > card->valueCount())
+            qWarning("gpuwatch: card %s has %d lines but %d figures", qPrintable(card->title()), lines,
+                     card->valueCount());
     }
 }
 
@@ -1604,6 +1702,8 @@ void MainWindow::sampleCpu(int64_t now)
     m_cpuCoreTempStore->add(now, s.maxCoreTemp, interval);
     m_cpuClockStore->add(now, s.clockMean, interval);
     m_cpuClockMaxStore->add(now, s.clockMax, interval);
+    if (m_cpuClockGhz)
+        m_cpuClockGhz->add(now, s.clockMean / 1000, interval);
     m_cpuPowerStore->add(now, s.power, interval);
     m_cpuPackageThrottleStore->add(now, s.packageThrottle, interval);
     m_cpuCoreThrottleStore->add(now, s.coreThrottle, interval);
@@ -1633,9 +1733,9 @@ void MainWindow::nvmlSampled(const NvmlSample &s)
         // Fans are read once a second.
         for (size_t i = 0; i < m_fanStores.size(); ++i)
             m_fanStores[i]->add(s.t_ns, s.fanPercent[i], 4 * interval);
-        m_fanCard->setValue(number(smooth("fan1", s.fanPercent.front(), s.t_ns)), tr("%"));
+        m_fanCard->setValue(number(smooth("fan1", s.fanPercent.front(), s.t_ns), 1), tr("%"));
         if (s.fanPercent.size() > 1)
-            m_fanCard->setSecondValue(number(smooth("fan2", s.fanPercent[1], s.t_ns)), tr("%"));
+            m_fanCard->setSecondValue(number(smooth("fan2", s.fanPercent[1], s.t_ns), 1), tr("%"));
     }
     const int64_t tick = kSampleMs * int64_t(1000000);
     for (auto &r : m_reasonLeds) {
@@ -1921,7 +2021,8 @@ void MainWindow::buildCards()
     };
 
     if (int in = findSensor("power", "input"); in >= 0) {
-        auto *card = addCard(tr("Power"), hwmon, Category::Power);
+        auto *card = addCard(tr("Power"), m_cpuSensors.hasPowerZone() ? tr("GPU: hwmon · CPU: RAPL") : hwmon,
+                             Category::Power);
         setAverageSource(card, {bind(card, in, Category::Power)}, tr("W"), 0, false);
         int cap = findSensor("power", "cap");
         card->chart()->setRange(0, 400, tr("W"));
@@ -1944,31 +2045,50 @@ void MainWindow::buildCards()
                 card->chart()->setRange(0, std::ceil(c * 1.08 / 50) * 50, tr("W"));
             card->setValue(number(v, 1), tr("W"));
             card->setValueNote(0, std::isnan(c) ? QString() : tr("%1 W cap").arg(number(c)));
-            if (cpu)
+            if (cpu) {
                 card->setSecondValue(number(smooth("cpupower", m_cpuSample.power, m_sampleNs), 1), tr("W"));
+                const double pl1 = m_cpuSensors.longTermLimit();
+                card->setValueNote(1, std::isnan(pl1) ? QString() : tr("PL1 %1 W").arg(number(pl1)));
+            }
         });
     }
 
     if (int gpu = findSensor("freq", "input", "gpu"); gpu >= 0) {
-        auto *card = addCard(tr("Clocks"), hwmon, Category::Clock);
-        setAverageSource(card, {bind(card, gpu, Category::Clock)}, tr("MHz"), 0, false);
+        // GPU core and CPU mean clock in GHz on one axis; the GPU memory
+        // clock and the CPU's highest in the values' tooltips.
+        const bool cpu = m_cpuSensors.cpuCount() > 0;
+        auto *card = addCard(tr("Clocks"), cpu ? tr("GPU: hwmon · CPU: cpufreq") : hwmon, Category::Clock);
+        m_gpuClockGhz = newStore();
+        m_cpuClockGhz = newStore();
+        card->chart()->addSeries({m_gpuClockGhz, Category::Clock, ChartSeries::Kind::Gauge, false});
+        setAverageSource(card, {m_gpuClockGhz}, tr("GHz"), 2, false);
         const int mem = findSensor("freq", "input", "mem");
-        if (mem >= 0) {
-            m_averages.back().second = bind(card, mem, Category::ClockAlt);
-            card->setSeriesKeys(tr("GPU"), tr("GPU clock"), tr("Memory"),
-                                Category::ClockAlt, tr("Memory clock"));
+        if (cpu) {
+            card->chart()->addSeries({m_cpuClockGhz, Category::ClockAlt, ChartSeries::Kind::Gauge, false});
+            m_averages.back().second = m_cpuClockGhz;
+            card->setSeriesKeys(tr("GPU"), tr("GPU core clock"), tr("CPU"), Category::ClockAlt,
+                                tr("Mean clock of all CPUs (cpufreq)"));
         }
-        card->chart()->setRange(0, 0, tr("MHz"));
-        m_valueUpdaters.push_back([this, card, gpu, mem]() {
-            card->setValue(number(smooth("gpuclock", m_values[size_t(gpu)], m_sampleNs)), tr("MHz"));
-            if (mem >= 0)
-                card->setSecondValue(number(smooth("memclock", m_values[size_t(mem)], m_sampleNs)),
-                                     tr("MHz"));
+        m_averages.back().extra = [this, mem](int value) {
+            if (value == 0)
+                return mem >= 0 ? tr("Memory clock: %1 GHz").arg(number(m_values[size_t(mem)] / 1000, 2)) : QString();
+            return tr("Highest CPU clock: %1 GHz").arg(number(m_cpuSample.clockMax / 1000, 2));
+        };
+        card->chart()->setRange(0, 0, tr("GHz"), true);
+        m_valueUpdaters.push_back([this, card, gpu, cpu]() {
+            const double ghz = m_values[size_t(gpu)] / 1000;
+            m_gpuClockGhz->add(m_sampleNs, ghz, kSampleMs * int64_t(1000000));
+            card->setValue(number(smooth("gpuclock", ghz, m_sampleNs), 2), tr("GHz"));
+            if (cpu)
+                card->setSecondValue(number(smooth("cpuclock-ghz", m_cpuSample.clockMean / 1000, m_sampleNs), 2),
+                                     tr("GHz"));
         });
     }
 
     if (int gpu = findSensor("temp", "input", "gpu"); gpu >= 0) {
-        auto *card = addCard(tr("Temperature"), hwmon, Category::Temperature);
+        auto *card = addCard(tr("Temperature"),
+                             m_cpuSensors.hasTemperature() ? tr("GPU: hwmon · CPU: coretemp") : hwmon,
+                             Category::Temperature);
         setAverageSource(card, {bind(card, gpu, Category::Temperature)}, tr("°C"), 0, false);
         // The CPU package second, the GPU memory (if any) then third.
         const bool cpu = m_cpuSensors.hasTemperature();
@@ -2005,21 +2125,28 @@ void MainWindow::buildCards()
     }
 
     if (int gpu = findSensor("busy", "input", "gpu"); gpu >= 0) {
-        auto *card = addCard(tr("Utilization"), hwmon, Category::Utilization);
+        // The CPU's busy share second, the GPU's memory controller third.
+        auto *card = addCard(tr("Utilization"), tr("GPU: hwmon · CPU: /proc/stat"), Category::Utilization);
         setAverageSource(card, {bind(card, gpu, Category::Utilization)}, tr("%"), 0, false);
+        m_cpuBusyStore = newStore();
+        card->chart()->addSeries({m_cpuBusyStore, Category::Clock, ChartSeries::Kind::Gauge, false});
+        m_averages.back().second = m_cpuBusyStore;
+        card->setSeriesKeys(tr("GPU"), tr("GPU busy"), tr("CPU"), Category::Clock,
+                            tr("CPU busy, all cores (/proc/stat)"));
         const int mem = findSensor("busy", "input", "mem");
         if (mem >= 0) {
-            m_averages.back().second = bind(card, mem, Category::UtilizationAlt);
-            card->setSeriesKeys(tr("GPU"), tr("GPU busy"), tr("Mem ctrl"),
-                                Category::UtilizationAlt,
-                                tr("Memory controller busy, not VRAM usage"));
+            bind(card, mem, Category::UtilizationAlt);
+            card->setThirdKey(tr("Mem ctrl"), Category::UtilizationAlt, tr("Memory controller busy, not VRAM usage"));
         }
         card->chart()->setRange(0, 100, tr("%"));
         m_valueUpdaters.push_back([this, card, gpu, mem]() {
-            card->setValue(number(smooth("gpubusy", m_values[size_t(gpu)], m_sampleNs)), tr("%"));
+            card->setValue(number(smooth("gpubusy", m_values[size_t(gpu)], m_sampleNs), 1), tr("%"));
+            const double busy = m_overviewCpu.sample();
+            const double share = m_overviewCpu.cores() > 0 ? 100.0 * busy / m_overviewCpu.cores() : NAN;
+            m_cpuBusyStore->add(m_sampleNs, share, kSampleMs * int64_t(1000000));
+            card->setSecondValue(number(smooth("cpubusy", share, m_sampleNs), 1), tr("%"));
             if (mem >= 0)
-                card->setSecondValue(number(smooth("membusy", m_values[size_t(mem)], m_sampleNs)),
-                                     tr("%"));
+                card->setThirdValue(number(smooth("membusy", m_values[size_t(mem)], m_sampleNs), 1), tr("%"));
         });
     }
 
@@ -2062,13 +2189,22 @@ void MainWindow::buildCards()
         for (const auto &src : m_counters)
             stores.push_back(src.store);
         setAverageSource(events, stores, tr("/s"), 1, true);
+        if (m_counters.size() > 1)
+            events->setSeriesKeys(m_counters[0].name, tr("Events of the last 10 s"), m_counters[1].name,
+                                  Category::FixHits, tr("Events of the last 10 s"));
     }
 }
 
 void MainWindow::setAverageSource(SensorCard *card, std::vector<const SeriesStore *> stores,
                                   QString unit, int decimals, bool counter)
 {
-    m_averages.push_back({card, std::move(stores), std::move(unit), decimals, counter});
+    AverageSource a;
+    a.card = card;
+    a.stores = std::move(stores);
+    a.unit = std::move(unit);
+    a.decimals = decimals;
+    a.counter = counter;
+    m_averages.push_back(std::move(a));
 }
 
 double MainWindow::smooth(const char *key, double value, int64_t t_ns)
@@ -2091,12 +2227,19 @@ void MainWindow::updateAverages(int64_t now)
         } else {
             v = a.stores.front()->recentMean(now, kAverageWindow) * a.scale;
         }
-        a.card->setAverage(std::isnan(v) ? QString()
-                                         : tr("avg 10 s: %1 %2").arg(number(v, a.decimals), a.unit));
+        auto withExtra = [&](QString text, int value) {
+            const QString more = a.extra ? a.extra(value) : QString();
+            if (!more.isEmpty())
+                text += (text.isEmpty() ? QString() : QStringLiteral("\n")) + more;
+            return text;
+        };
+        a.card->setAverage(withExtra(std::isnan(v) ? QString()
+                                                   : tr("avg 10 s: %1 %2").arg(number(v, a.decimals), a.unit),
+                                     0));
         if (a.second) {
             const double s = a.second->recentMean(now, kAverageWindow) * a.scale;
-            a.card->setSecondAverage(std::isnan(s) ? QString()
-                                                   : tr("avg 10 s: %1 %2").arg(number(s, a.decimals), a.unit));
+            a.card->setSecondAverage(withExtra(
+                std::isnan(s) ? QString() : tr("avg 10 s: %1 %2").arg(number(s, a.decimals), a.unit), 1));
         }
     }
 }
@@ -2142,15 +2285,19 @@ void MainWindow::sample()
     if (const int page = m_pages->currentIndex(); page > 0 && size_t(page - 1) < m_details.size())
         m_details[size_t(page - 1)]->refreshLive(now);
     if (!m_counters.empty()) {
-        // Events of the last 10 s, from tier 0 of the first source.
-        double recent = 0;
-        for (const auto &src : m_counters) {
-            const auto &t0 = src.store->tier(0);
+        // Events of the last 10 s, per source: a figure per bar series.
+        SensorCard *card = m_counters.front().card;
+        for (size_t i = 0; i < m_counters.size() && i < 2; ++i) {
+            double recent = 0;
+            const auto &t0 = m_counters[i].store->tier(0);
             for (auto it = t0.rbegin(); it != t0.rend() && now - it->end_ns < 10'000'000'000LL; ++it)
                 recent += it->sum;
+            if (i == 0)
+                card->setValue(QStringLiteral("+%1").arg(recent), QString());
+            else
+                card->setSecondValue(QStringLiteral("+%1").arg(recent), QString());
+            card->setValueNote(int(i), tr("last 10 s"));
         }
-        m_counters.front().card->setValue(QStringLiteral("+%1").arg(recent), QString());
-        m_counters.front().card->setValueNote(0, tr("last 10 s"));
     }
 }
 
@@ -2481,7 +2628,7 @@ void MainWindow::sampleFrames(int64_t now)
     const bool live = c && c->presenting(now);
     const Bucket *fps = live && !c->fps.tier(0).empty() ? &c->fps.tier(0).back() : nullptr;
     const Bucket *ft = live && !c->frameTime.tier(0).empty() ? &c->frameTime.tier(0).back() : nullptr;
-    m_framesCard->setValue(number(fps && fps->n ? smooth("fps", fps->last, now) : NAN), tr("fps"));
+    m_framesCard->setValue(number(fps && fps->n ? smooth("fps", fps->last, now) : NAN, 1), tr("fps"));
     const double frameTime = ft && ft->n ? smooth("frametime", ft->last, now) : NAN;
     m_framesCard->setSecondValue(number(frameTime, 1), tr("ms"));
     auto average = [](const SeriesStore *store, int64_t at, int decimals, const QString &unit) {
@@ -2549,7 +2696,7 @@ void MainWindow::updateKpis(const FrameClient *c, int64_t now)
     QString clocks;
     if (const SeriesStore *clock = gpuClockStore(); clock && !clock->tier(0).empty()
         && clock->tier(0).back().n)
-        clocks = tr("at %1 MHz").arg(number(clock->tier(0).back().last));
+        clocks = tr("at %1 MHz").arg(number(clock->tier(0).back().last * 1000));
     if (m_pstate >= 0)
         clocks += (clocks.isEmpty() ? QString() : QStringLiteral(" · "))
                   + QStringLiteral("P%1").arg(m_pstate);

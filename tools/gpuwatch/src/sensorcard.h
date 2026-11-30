@@ -43,12 +43,28 @@ public:
                        Category secondColor, const QString &secondToolTip);
     void setSecondValue(const QString &value, const QString &unit);
     // A third value with its key, left of the second, for the third series
-    // of the chart; not on the mirrors.
+    // of the chart, also on the mirrors.
     void setThirdKey(const QString &key, Category color, const QString &toolTip);
     void setThirdValue(const QString &value, const QString &unit);
     void setSecondAverage(const QString &text);
     // A small line under value 0, 1 or 2 (rich text), e.g. a limit.
     void setValueNote(int value, const QString &text);
+    // Values beyond the three large ones, small in a line under them,
+    // each with its key: every line of the chart gets a figure.
+    struct Extra
+    {
+        QString key;
+        Category color = Category::Clock;
+        QString value, unit;
+        bool operator==(const Extra &o) const
+        {
+            return key == o.key && color == o.color && value == o.value && unit == o.unit;
+        }
+    };
+    void setExtraValues(const std::vector<Extra> &extras);
+    // The figures shown: the large values and the extras, for checking
+    // them against the chart's lines.
+    int valueCount() const;
     // Room for values as wide as this text, so they don't shift.
     void reserveValueWidth(const QString &widest);
     bool hasTwoValues() const { return m_two; }
@@ -92,8 +108,10 @@ private:
     sensorcard::ValueBlock *m_first = nullptr;
     sensorcard::ValueBlock *m_second = nullptr;
     sensorcard::ValueBlock *m_third = nullptr;
-    QString m_thirdKey;
+    QString m_thirdKey, m_thirdTip, m_thirdValue, m_thirdUnit;
     Category m_thirdColor = Category::Memory;
+    std::vector<Extra> m_extras;
+    QLabel *m_extraLabel = nullptr;
     ChartWidget *m_chart = nullptr;
 };
 

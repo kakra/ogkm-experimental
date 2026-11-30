@@ -281,6 +281,12 @@ SensorCard::SensorCard(const QString &title, const QString &source, Category cat
     layout->setContentsMargins(14, 12, 14, 10);
     layout->setSpacing(8);
     layout->addLayout(header);
+    m_extraLabel = new QLabel(this);
+    m_extraLabel->setTextFormat(Qt::RichText);
+    m_extraLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    m_extraLabel->setWordWrap(true);
+    m_extraLabel->hide();
+    layout->addWidget(m_extraLabel);
     layout->addWidget(m_chart, 1);
 
     setValue(QStringLiteral("–"), QString());
@@ -396,6 +402,33 @@ void SensorCard::addMirror(SensorCard *mirror)
         mirror->setSecondValue(m_values[1], m_units[1]);
         mirror->setSecondAverage(m_averages[1]);
     }
+    if (!m_thirdKey.isEmpty()) {
+        mirror->setThirdKey(m_thirdKey, m_thirdColor, m_thirdTip);
+        mirror->setThirdValue(m_thirdValue, m_thirdUnit);
+    }
+    mirror->setExtraValues(m_extras);
+}
+
+void SensorCard::setExtraValues(const std::vector<Extra> &extras)
+{
+    for (auto *m : m_mirrors)
+        m->setExtraValues(extras);
+    if (extras == m_extras)
+        return;
+    m_extras = extras;
+    const Theme theme = Theme::fromPalette(palette());
+    QStringList parts;
+    for (const Extra &e : m_extras)
+        parts << QStringLiteral("<span style=\"color:%1\">&#9679;</span>&nbsp;%2&nbsp;<b>%3</b>&nbsp;%4")
+                     .arg(theme.color(e.color).name(), e.key.toHtmlEscaped(), e.value.toHtmlEscaped(),
+                          e.unit.toHtmlEscaped());
+    m_extraLabel->setText(parts.join(QStringLiteral("&nbsp;&nbsp;&nbsp;")));
+    m_extraLabel->setVisible(!m_extras.empty());
+}
+
+int SensorCard::valueCount() const
+{
+    return 1 + (m_two ? 1 : 0) + (m_thirdKey.isEmpty() ? 0 : 1) + int(m_extras.size());
 }
 
 void SensorCard::setValue(const QString &value, const QString &unit)
@@ -491,6 +524,9 @@ void SensorCard::setThirdKey(const QString &key, Category color, const QString &
 {
     m_thirdKey = key;
     m_thirdColor = color;
+    m_thirdTip = toolTip;
+    for (auto *m : m_mirrors)
+        m->setThirdKey(key, color, toolTip);
     const Theme theme = Theme::fromPalette(palette());
     m_third->key->set(key, theme.color(color), true);
     m_third->setValueColor(theme.color(color));
@@ -504,6 +540,10 @@ void SensorCard::setThirdKey(const QString &key, Category color, const QString &
 
 void SensorCard::setThirdValue(const QString &value, const QString &unit)
 {
+    m_thirdValue = value;
+    m_thirdUnit = unit;
+    for (auto *m : m_mirrors)
+        m->setThirdValue(value, unit);
     m_third->setValue(value, unit);
 }
 

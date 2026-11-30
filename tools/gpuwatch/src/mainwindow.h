@@ -130,6 +130,16 @@ private:
     void sampleSystemFans(int64_t now);
     void showSystemFan(size_t fan);
     void sampleCpu(int64_t now);
+    // The overview's cards in their order, in two columns, three on a wide
+    // window.
+    void relayoutGrid();
+    int gridColumns() const;
+    class QScrollArea *m_overviewScroll = nullptr;
+    int m_gridColumns = 2;
+    // Clocks in GHz, GPU and CPU on one axis; the CPU's share of busy time.
+    SeriesStore *m_gpuClockGhz = nullptr, *m_cpuClockGhz = nullptr;
+    SeriesStore *m_cpuBusyStore = nullptr;
+    SystemCpu m_overviewCpu;
     // The CPU page: temperature and clock, power, fans and throttling.
     void buildCpuPage();
     SensorCard *m_cpuPageCard = nullptr, *m_cpuPowerCard = nullptr, *m_cpuCoreCard = nullptr;
@@ -337,6 +347,10 @@ private:
     std::vector<SeriesStore *> m_systemFanStores;
     std::vector<bool> m_systemFanShown;
     std::vector<double> m_systemFanRpm;
+    std::vector<Category> m_systemFanColors;    // of their lines, once shown
+    bool m_systemFanThird = false;              // the third large value is a system fan's
+    // Every line of a chart has a figure: warns about cards that don't.
+    void checkHeadValues() const;
     int m_fanTick = 0;
     // The CPU: package and hottest core temperature, mean and highest
     // clock, package power, and the share of time throttled (0..1).
@@ -348,13 +362,16 @@ private:
     SeriesStore *m_cpuPackageThrottleStore = nullptr, *m_cpuCoreThrottleStore = nullptr;
     struct AverageSource
     {
-        SensorCard *card;
+        SensorCard *card = nullptr;
         std::vector<const SeriesStore *> stores;
         QString unit;
-        int decimals;
-        bool counter;
+        int decimals = 0;
+        bool counter = false;
         const SeriesStore *second = nullptr;    // shown as second value
         double scale = 1.0;     // stored value * scale = shown value
+        // More for the values' tooltips (0: first, 1: second), e.g. the
+        // series the chart has no key for.
+        std::function<QString(int)> extra;
     };
     std::vector<AverageSource> m_averages;
     bool m_showAverage = true;
