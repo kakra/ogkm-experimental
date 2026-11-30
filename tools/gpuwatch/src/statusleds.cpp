@@ -339,6 +339,26 @@ StatusSources::StatusSources(QWidget *parent)
 {
     // May be squeezed until updateStatusLayout() switches to LEDs alone.
     setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    setMouseTracking(true);
+}
+
+void StatusSources::mouseMoveEvent(QMouseEvent *event)
+{
+    const int i = sourceAt(event->position().x());
+    const bool link = i >= 0 && !m_sources[size_t(i)].settings.isEmpty() && clicked;
+    if (link)
+        setCursor(Qt::PointingHandCursor);
+    else
+        unsetCursor();
+    QWidget::mouseMoveEvent(event);
+}
+
+void StatusSources::mouseReleaseEvent(QMouseEvent *event)
+{
+    const int i = event->button() == Qt::LeftButton ? sourceAt(event->position().x()) : -1;
+    if (i >= 0 && !m_sources[size_t(i)].settings.isEmpty() && clicked)
+        clicked(m_sources[size_t(i)].settings);
+    QWidget::mouseReleaseEvent(event);
 }
 
 void StatusSources::setSources(const std::vector<Source> &sources)
@@ -346,7 +366,7 @@ void StatusSources::setSources(const std::vector<Source> &sources)
     bool same = sources.size() == m_sources.size();
     for (size_t i = 0; same && i < sources.size(); ++i)
         same = sources[i].name == m_sources[i].name && sources[i].state == m_sources[i].state
-               && sources[i].toolTip == m_sources[i].toolTip;
+               && sources[i].toolTip == m_sources[i].toolTip && sources[i].settings == m_sources[i].settings;
     if (same)
         return;
     const bool resize = sources.size() != m_sources.size();
@@ -411,12 +431,15 @@ bool StatusSources::event(QEvent *event)
             QToolTip::hideText();
         } else {
             const Source &s = m_sources[size_t(i)];
-            const QString state = s.state == State::Ok        ? tr("available")
-                                  : s.state == State::Missing ? tr("not available")
-                                                              : tr("failing");
+            const QString state = s.state == State::Ok         ? tr("available")
+                                  : s.state == State::Missing  ? tr("not available")
+                                  : s.state == State::Disabled ? tr("disabled")
+                                                               : tr("failing");
             QString text = QStringLiteral("%1: %2").arg(s.name, state);
             if (!s.toolTip.isEmpty())
                 text += QLatin1Char('\n') + s.toolTip;
+            if (!s.settings.isEmpty() && clicked)
+                text += QLatin1Char('\n') + tr("Click for the settings.");
             QToolTip::showText(help->globalPos(), text, this);
         }
         return true;
@@ -445,6 +468,7 @@ void StatusSources::paintEvent(QPaintEvent *)
             dot.setAlphaF(0.45);
             break;
         case State::Failing:
+        case State::Disabled:
             dot = theme.color(Category::Pressure);
             break;
         }

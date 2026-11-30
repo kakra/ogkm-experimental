@@ -88,6 +88,9 @@ Unreleased.
   at once, keeping comments in the files; a setting that applies later
   says so; until the page is left, each change can be reverted. The files
   apply live when edited outside gpuwatch.
+- A red "disabled" state for sources that are there but closed to
+  gpuwatch: the RAPL LED in the status bar (a click opens its settings),
+  the Power card and the Settings page say why.
 - Tests for the stores, parsers, frame data, GPU timing, thread CPU time,
   pressure, the bottleneck rules, the CPU sensors and the system's fans.
 

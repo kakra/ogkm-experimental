@@ -96,13 +96,17 @@ void paintPill(QPainter &p, const QWidget *widget, const QRectF &rect, double ra
 class StatusSources : public QWidget
 {
 public:
-    enum class State { Ok, Missing, Failing };
+    // Disabled: there, but closed to gpuwatch (e.g. root only).
+    enum class State { Ok, Missing, Failing, Disabled };
     struct Source
     {
         QString name;
         State state = State::Missing;
         QString toolTip;
+        QString settings;       // the settings section a click shows, if any
     };
+    // A click on a source with a settings section.
+    std::function<void(const QString &section)> clicked;
 
     explicit StatusSources(QWidget *parent = nullptr);
     void setSources(const std::vector<Source> &sources);
@@ -117,6 +121,8 @@ public:
 protected:
     void paintEvent(QPaintEvent *event) override;
     bool event(QEvent *event) override;
+    void mouseMoveEvent(QMouseEvent *event) override;
+    void mouseReleaseEvent(QMouseEvent *event) override;
 
 private:
     double width(bool names) const;

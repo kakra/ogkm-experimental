@@ -554,6 +554,7 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     // Status bar with the margins of the content; fixed widths so the 1 Hz
     // text updates don't relayout the window.
     m_sources = new StatusSources(this);
+    m_sources->clicked = [this](const QString &section) { showSettings(section); };
     m_self = new QLabel(this);
     m_self->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     m_self->setToolTip(tr("CPU use of gpuwatch itself"));
@@ -2354,7 +2355,7 @@ void MainWindow::buildCards()
             m_averages.back().second = m_cpuPowerStore;
             QString tip = tr("CPU package power (RAPL)");
             if (!m_cpuSensors.hasPower())
-                tip += QLatin1Char('\n') + tr("Missing: %1").arg(QString::fromStdString(m_cpuSensors.powerProblem()));
+                tip += QLatin1Char('\n') + wrapText(raplHint());
             card->setSeriesKeys(tr("GPU"), tr("GPU board power"), tr("CPU"), Category::Clock, tip);
         }
         // hwmon reports power in µW with 1 mW steps here: one decimal.
@@ -2368,7 +2369,14 @@ void MainWindow::buildCards()
             if (cpu) {
                 card->setSecondValue(number(smooth("cpupower", m_cpuSample.power, m_sampleNs), 1), tr("W"));
                 const double pl1 = m_cpuSensors.longTermLimit();
-                card->setValueNote(1, std::isnan(pl1) ? QString() : tr("PL1 %1 W").arg(number(pl1)));
+                if (!m_cpuSensors.hasPower()) {
+                    // Disabled, in the colour of the hint in the settings.
+                    const QColor warn = Theme::fromPalette(palette()).color(Category::Pressure);
+                    card->setValueNote(1, QStringLiteral("<span style=\"color:%1\">%2</span>")
+                                              .arg(warn.name(), tr("disabled")));
+                } else {
+                    card->setValueNote(1, std::isnan(pl1) ? QString() : tr("PL1 %1 W").arg(number(pl1)));
+                }
             }
         });
     }
@@ -2689,13 +2697,13 @@ void MainWindow::updateStatus()
     using State = StatusSources::State;
     std::vector<StatusSources::Source> sources;
     sources.push_back({QStringLiteral("hwmon"), m_hwmon.isOpen() ? State::Ok : State::Missing,
-                       m_hwmon.isOpen() ? QString::fromStdString(m_hwmon.dir()) : QString()});
+                       m_hwmon.isOpen() ? QString::fromStdString(m_hwmon.dir()) : QString(), QString()});
     // A counter file was readable at the start, or it has no LED at all.
     for (const auto &src : m_counters)
         sources.push_back({src.name, src.ok ? State::Ok : State::Failing,
-                           QString::fromStdString(src.path)});
+                           QString::fromStdString(src.path), QString()});
     sources.push_back({QStringLiteral("NVML"),
-                       m_nvmlState == NvmlState::Ok ? State::Ok : State::Missing, m_nvmlInfo});
+                       m_nvmlState == NvmlState::Ok ? State::Ok : State::Missing, m_nvmlInfo, QString()});
     m_frames->scan(monotonicNs());
     updateClients();
     {
@@ -2718,8 +2726,12 @@ void MainWindow::updateStatus()
                            !names.isEmpty() ? State::Ok
                            : other.empty()  ? State::Missing
                                             : State::Failing,
-                           tip});
+                           tip, QString()});
     }
+    // The CPU's power where its counter is there but closed: disabled,
+    // with what to do; a click shows it in the settings.
+    if (m_cpuSensors.hasPowerZone() && !m_cpuSensors.hasPower())
+        sources.push_back({tr("RAPL"), State::Disabled, wrapText(raplHint()), QStringLiteral("power")});
     m_sources->setSources(sources);
     updateLayerStatus();
 

@@ -61,8 +61,11 @@ listed in the [changelog](CHANGELOG.md).
   at 95 °C or throttled a fifth of the last minute), FAN, POWER (the
   GPU's hardware slowdown or power brake), PCIe (the link below its
   maximum under load), VRAM (refused allocations) and XID (no source
-  yet). On the right the data sources and gpuwatch's own CPU use. Badges
-  in the header show the performance state and the PCIe link.
+  yet). On the right the data sources and gpuwatch's own CPU use; a
+  source that is there but closed to gpuwatch (the CPU power's RAPL
+  counter readable by root only) has a red LED, says why in its tooltip
+  and opens the Settings page there on a click. Badges in the header
+  show the performance state and the PCIe link.
 - **Values.** Cards with two series show both values with a small key
   (line swatch and name), the sources per device under the title and
   limits or totals in a small line under a value (power cap, PL1, "of 31 ·
@@ -451,8 +454,9 @@ The CPU package power comes from the RAPL energy counter
 (`/sys/class/powercap/intel-rapl:0/energy_uj`). Since CVE-2020-8694
 ("PLATYPUS") the kernel makes it readable by root only: its fine steps let
 a process infer what other code works on, up to keys inside SGX enclaves.
-Without access gpuwatch leaves the CPU power out and says why in the
-tooltip of the Power card's CPU key and on the Settings page.
+Without access gpuwatch shows the CPU power as disabled: on the Power card,
+with a red RAPL LED in the status bar and on the Settings page, each
+saying why and what to do.
 
 To let a group read it, build with the optional udev rule, which changes
 the group of `energy_uj` and gives it read access when the zone appears:
