@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "mainwindow.h"
 
+#include "intelgpu.h"
+
 #include <QActionGroup>
 #include <QDateTime>
 #include <QUrl>
@@ -307,15 +309,7 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     }
     resize(1280, 860);
 
-    std::string hwmonDir = m_options.hwmonDir;
-    if (hwmonDir.empty()) {
-        auto dirs = HwmonDevice::find("/sys/class/hwmon", "nvidia");
-        if (!dirs.empty())
-            hwmonDir = dirs.front();
-    }
-    std::string error;
-    if (!hwmonDir.empty())
-        m_hwmon.open(hwmonDir, error);
+    openGpu();
 
     // Header: device, redraw rate, pause
     m_device = new QLabel(this);
@@ -324,9 +318,9 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     m_device->setFont(bold);
     // The name from procfs works without NVML; NVML's comes later if
     // procfs has none.
-    if (m_hwmon.isOpen()) {
+    if (m_gpuDevice.driver == "nvidia" && !m_gpuDevice.pci.empty()) {
         GpuInfo info;
-        if (readGpuInfo(m_options.procDir, m_hwmon.device(), info)) {
+        if (readGpuInfo(m_options.procDir, m_gpuDevice.pci, info)) {
             m_gpuName = QString::fromStdString(shortModelName(info.model));
             m_gpuMinor = info.minor;
             m_vbios = QString::fromStdString(info.vbios);
@@ -937,18 +931,73 @@ void MainWindow::updateThemeButton()
     m_themeButton->setToolTip(tr("Colour scheme: %1").arg(state[s]));
 }
 
+void MainWindow::openGpu()
+{
+    m_gpus = findGpus();
+    // --hwmon names the device; its GPU is the one of the PCI device.
+    if (!m_options.hwmonDir.empty()) {
+        const std::string pciDir = QFileInfo(QString::fromStdString(m_options.hwmonDir + "/device"))
+                                       .canonicalFilePath().toStdString();
+        auto it = std::find_if(m_gpus.begin(), m_gpus.end(), [&](const GpuDevice &g) { return g.pciDir == pciDir; });
+        if (it != m_gpus.end()) {
+            m_gpuDevice = *it;
+        } else {
+            m_gpuDevice.pciDir = pciDir;
+            m_gpuDevice.pci = QFileInfo(QString::fromStdString(pciDir)).fileName().toStdString();
+            m_gpuDevice.driver = "nvidia";
+        }
+        m_gpuDevice.hwmon = m_options.hwmonDir;
+    } else {
+        // The one chosen last time, else the first gpuwatch can read.
+        const std::string wanted = QSettings().value(QStringLiteral("gpu")).toString().toStdString();
+        auto it = std::find_if(m_gpus.begin(), m_gpus.end(),
+                               [&](const GpuDevice &g) { return g.supported() && g.pci == wanted; });
+        if (it == m_gpus.end())
+            it = std::find_if(m_gpus.begin(), m_gpus.end(), [](const GpuDevice &g) { return g.supported(); });
+        if (it == m_gpus.end()) {
+            m_gpuProblem = m_gpus.empty() ? tr("no GPU found") : tr("no GPU with a driver gpuwatch can read");
+            return;
+        }
+        m_gpuDevice = *it;
+    }
+
+    std::string error;
+    if (m_gpuDevice.driver == "i915" || m_gpuDevice.driver == "xe") {
+        auto intel = std::make_unique<IntelGpu>();
+        if (intel->open(m_gpuDevice.card, m_gpuDevice.driver, "/sys", m_gpuDevice.integrated, error)) {
+            m_gpuPowerProblem = QString::fromStdString(intel->powerProblem());
+            m_gpu = std::move(intel);
+        }
+    } else if (!m_gpuDevice.hwmon.empty()) {
+        auto hwmon = std::make_unique<HwmonGpu>();
+        if (hwmon->open(m_gpuDevice.hwmon, error))
+            m_gpu = std::move(hwmon);
+    } else {
+        error = "no hwmon device of the ogkm series";
+    }
+    if (!m_gpu)
+        m_gpuProblem = QString::fromStdString(error);
+}
+
 void MainWindow::updateDeviceLabel()
 {
-    if (!m_hwmon.isOpen()) {
-        m_device->setText(tr("No nvidia hwmon device"));
+    if (m_gpuDevice.pci.empty()) {
+        m_device->setText(tr("No GPU"));
         return;
     }
-    const QString pci = QString::fromStdString(m_hwmon.device());
+    const QString pci = QString::fromStdString(m_gpuDevice.pci);
+    if (m_gpuName.isEmpty() && !m_gpuDevice.name.empty())
+        m_gpuName = QString::fromStdString(m_gpuDevice.name);
     const QString gpu = m_gpuMinor >= 0 ? tr("GPU %1").arg(m_gpuMinor) : tr("GPU");
     m_device->setText(m_gpuName.isEmpty() ? tr("GPU %1").arg(pci)
                                           : QStringLiteral("%1 · %2").arg(gpu, m_gpuName));
     QStringList tip;
     tip << tr("PCI %1").arg(pci);
+    tip << tr("Driver: %1").arg(QString::fromStdString(m_gpuDevice.driver));
+    if (!m_gpu)
+        tip << tr("No sensors: %1").arg(m_gpuProblem);
+    if (!m_gpuPowerProblem.isEmpty())
+        tip << tr("No GPU power: %1").arg(m_gpuPowerProblem);
     if (!m_driverVersion.isEmpty())
         tip << tr("Driver %1").arg(m_driverVersion);
     if (!m_vbios.isEmpty())
@@ -1476,13 +1525,13 @@ void MainWindow::updateMinimumWidth()
 
 void MainWindow::startNvml()
 {
-    if (m_hwmon.device().empty()) {
+    if (m_gpuDevice.driver != "nvidia" || m_gpuDevice.pci.empty()) {
         m_nvmlState = NvmlState::Unavailable;
-        m_nvmlInfo = tr("No PCI address of the GPU");
+        m_nvmlInfo = m_gpuDevice.pci.empty() ? tr("No PCI address of the GPU") : tr("Not an NVIDIA GPU");
         buildDetails();
         return;
     }
-    m_nvml = NvmlWorker::start(m_hwmon.device(), this);
+    m_nvml = NvmlWorker::start(m_gpuDevice.pci, this);
     connect(m_nvml, &NvmlWorker::opened, this,
             [this](bool ok, const QString &error, int fans, const QStringList &report,
                    const QString &name) {
@@ -1571,8 +1620,7 @@ void MainWindow::buildLeds()
     m_linkStore = newStore();
     m_leds->setToolTipProvider([this](int item) { return ledToolTip(item); });
 
-    if (m_hwmon.isOpen())
-        m_pciDir = m_hwmon.dir() + "/device";
+    m_pciDir = m_gpuDevice.pciDir;
 }
 
 void MainWindow::addNvmlCards(int fans)
@@ -2339,7 +2387,8 @@ SensorCard *MainWindow::addCard(const QString &title, const QString &source, Cat
 
 int MainWindow::findSensor(const char *type, const char *attr, const char *label) const
 {
-    const auto &sensors = m_hwmon.sensors();
+    static const std::vector<HwmonSensor> none;
+    const auto &sensors = m_gpu ? m_gpu->sensors() : none;
     for (size_t i = 0; i < sensors.size(); ++i) {
         const auto &s = sensors[i];
         if (s.type == type && s.attr == attr && (!label || s.label == label))
@@ -2350,7 +2399,9 @@ int MainWindow::findSensor(const char *type, const char *attr, const char *label
 
 void MainWindow::buildCards()
 {
-    const QString gpuSource = QStringLiteral("hwmon");
+    const QString gpuSource = m_gpu ? QString::fromStdString(m_gpu->source()) : QStringLiteral("hwmon");
+    // What the Intel GPU's values are: RC6 residency and RAPL, not hwmon.
+    const bool intel = m_gpuDevice.driver == "i915" || m_gpuDevice.driver == "xe";
     for (SeriesStore **store : {&m_cpuTempStore, &m_cpuCoreTempStore, &m_cpuClockStore, &m_cpuClockMaxStore,
                                 &m_cpuPowerStore, &m_cpuPackageThrottleStore, &m_cpuCoreThrottleStore})
         *store = newStore();
@@ -2373,7 +2424,10 @@ void MainWindow::buildCards()
         const int cap = findSensor("power", "cap");
         if (gpu) {
             setAverageSource(card, {bind(card, power, Category::Power)}, tr("W"), 0, false);
-            card->chart()->setRange(0, 400, tr("W"));
+            if (cap >= 0)
+                card->chart()->setRange(0, 400, tr("W"));
+            else
+                card->chart()->setRange(0, 0, tr("W"), true);
         } else {
             // Alone, the CPU takes the card's colour, as its value does.
             card->chart()->addSeries({m_cpuPowerStore, Category::Power, ChartSeries::Kind::Gauge, false});
@@ -2388,7 +2442,8 @@ void MainWindow::buildCards()
         if (gpu && cpu) {
             card->chart()->addSeries({m_cpuPowerStore, Category::Clock, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_cpuPowerStore;
-            card->setSeriesKeys(tr("GPU"), tr("GPU board power"), tr("CPU"), Category::Clock, tip);
+            card->setSeriesKeys(tr("GPU"), intel ? tr("GPU power (RAPL uncore)") : tr("GPU board power"), tr("CPU"),
+                                Category::Clock, tip);
         } else if (!gpu) {
             card->setToolTip(tip);
         }
@@ -2535,7 +2590,10 @@ void MainWindow::buildCards()
             setAverageSource(card, {bind(card, gpuBusy, Category::Utilization)}, tr("%"), 0, false);
             card->chart()->addSeries({m_cpuBusyStore, Category::Clock, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_cpuBusyStore;
-            card->setSeriesKeys(tr("GPU"), tr("GPU busy"), tr("CPU"), Category::Clock,
+            card->setSeriesKeys(tr("GPU"),
+                                intel ? tr("GPU awake: the share of time out of RC6, not the engines' busy time")
+                                      : tr("GPU busy"),
+                                tr("CPU"), Category::Clock,
                                 tr("CPU busy, all cores (/proc/stat)"));
         } else {
             card->chart()->addSeries({m_cpuBusyStore, Category::Utilization, ChartSeries::Kind::Gauge, false});
@@ -2696,8 +2754,8 @@ void MainWindow::sample()
     sampleSystemFans(now);
     sampleMemory(now);
 
-    if (m_hwmon.isOpen()) {
-        m_hwmon.read(m_values);
+    if (m_gpu) {
+        m_gpu->read(m_values);
         for (const auto &b : m_bindings)
             b.store->add(now, m_values[b.sensor], kSampleMs * int64_t(1000000));
     }
@@ -2796,8 +2854,9 @@ void MainWindow::updateStatus()
 {
     using State = StatusSources::State;
     std::vector<StatusSources::Source> sources;
-    sources.push_back({QStringLiteral("hwmon"), m_hwmon.isOpen() ? State::Ok : State::Missing,
-                       m_hwmon.isOpen() ? QString::fromStdString(m_hwmon.dir()) : QString(), QString()});
+    sources.push_back({m_gpu ? QString::fromStdString(m_gpu->source()) : QStringLiteral("hwmon"),
+                       m_gpu ? State::Ok : State::Missing,
+                       m_gpu ? QString::fromStdString(m_gpu->dir()) : m_gpuProblem, QString()});
     // A counter file was readable at the start, or it has no LED at all.
     for (const auto &src : m_counters)
         sources.push_back({src.name, src.ok ? State::Ok : State::Failing,

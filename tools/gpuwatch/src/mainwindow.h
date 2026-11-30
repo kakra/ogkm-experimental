@@ -19,6 +19,8 @@
 #include "bottleneck.h"
 #include "cpusensors.h"
 #include "ema.h"
+#include "gpudevices.h"
+#include "gpusensors.h"
 #include "hwmon.h"
 #include "memstats.h"
 #include "nvml.h"
@@ -118,6 +120,7 @@ private:
     void setRedrawRate(int hz);
     void startNvml();
     void updateFullScreenButton();
+    void openGpu();
     void updateDeviceLabel();
     enum class ColorScheme { Auto, Light, Dark };
     void setColorScheme(ColorScheme scheme);
@@ -319,7 +322,12 @@ private:
     QStringList m_clientItems;
 
     Options m_options;
-    HwmonDevice m_hwmon;
+    // The GPUs of the system, the one shown and its sensors (none if it
+    // has no source gpuwatch can read; m_gpuProblem says why).
+    std::vector<GpuDevice> m_gpus;
+    GpuDevice m_gpuDevice;
+    std::unique_ptr<GpuSensors> m_gpu;
+    QString m_gpuProblem, m_gpuPowerProblem;
     std::vector<std::unique_ptr<SeriesStore>> m_stores;
     std::vector<HwmonBinding> m_bindings;
     std::vector<double> m_values;
