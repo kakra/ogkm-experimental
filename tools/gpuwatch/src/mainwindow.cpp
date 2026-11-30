@@ -8,6 +8,7 @@
 #include <QDir>
 #include <QClipboard>
 #include <QFile>
+#include <QFileSystemWatcher>
 #include <QStandardPaths>
 #include <QFileDialog>
 #include <QDesktopServices>
@@ -380,7 +381,7 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     m_rateButton->setMenu(rateMenu);
     header->addWidget(m_rateButton);
 
-    auto *smooth = new QToolButton(this);
+    auto *smooth = m_smoothButton = new QToolButton(this);
     smooth->setText(tr("Smooth"));
     smooth->setCheckable(true);
     smooth->setToolTip(tr("Wider antialiased lines and bands; costs several times the drawing time"));
@@ -392,7 +393,7 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     header->addSpacing(8);
     header->addWidget(smooth);
 
-    auto *average = new QToolButton(this);
+    auto *average = m_averageButton = new QToolButton(this);
     average->setText(tr("Avg"));
     average->setCheckable(true);
     average->setChecked(true);
@@ -627,10 +628,9 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
 
     {
         // Names and visibility of the system's fans, if configured.
-        const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-                               + QStringLiteral("/ogkm/gpuwatch-sensors.conf");
-        QFile file(config);
+        QFile file(sensorsConfigPath());
         const QByteArray text = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        m_sensorsConfig = text;
         m_systemFans = std::make_unique<SystemFans>("/sys/class/hwmon", text.toStdString());
         for (size_t i = 0; i < m_systemFans->fans().size(); ++i)
             m_systemFanStores.push_back(newStore());
@@ -670,6 +670,7 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
         setColorScheme(ColorScheme::Dark);
 
     m_frames = std::make_unique<FrameClients>();
+    watchConfig();
 
     m_statusTimer = new QTimer(this);
     connect(m_statusTimer, &QTimer::timeout, this, &MainWindow::updateStatus);
@@ -1711,6 +1712,79 @@ void MainWindow::sampleSystemFans(int64_t now)
         first = false;
     }
     m_fanCard->setExtraValues(extras);
+}
+
+QString MainWindow::sensorsConfigPath() const
+{
+    return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+           + QStringLiteral("/ogkm/gpuwatch-sensors.conf");
+}
+
+void MainWindow::watchConfig()
+{
+    m_configWatcher = new QFileSystemWatcher(this);
+    m_configTimer = new QTimer(this);
+    m_configTimer->setSingleShot(true);
+    m_configTimer->setInterval(300);
+    connect(m_configTimer, &QTimer::timeout, this, &MainWindow::reloadConfig);
+    auto changed = [this]() { m_configTimer->start(); };
+    connect(m_configWatcher, &QFileSystemWatcher::fileChanged, this, changed);
+    connect(m_configWatcher, &QFileSystemWatcher::directoryChanged, this, changed);
+    const QString settings = QSettings().fileName();
+    for (const QString &dir : {QFileInfo(settings).absolutePath(), QFileInfo(sensorsConfigPath()).absolutePath()}) {
+        if (QFileInfo::exists(dir) && !m_configWatcher->directories().contains(dir))
+            m_configWatcher->addPath(dir);
+    }
+    for (const QString &file : {settings, sensorsConfigPath()}) {
+        if (QFileInfo::exists(file))
+            m_configWatcher->addPath(file);
+    }
+}
+
+void MainWindow::reloadConfig()
+{
+    // A file replaced by renaming drops out of the watcher: again.
+    for (const QString &file : {QSettings().fileName(), sensorsConfigPath()}) {
+        if (QFileInfo::exists(file) && !m_configWatcher->files().contains(file))
+            m_configWatcher->addPath(file);
+    }
+    // gpuwatch.conf: what the header's buttons set.
+    QSettings settings;
+    settings.sync();
+    const int hz = settings.value(QStringLiteral("redrawRate"), 4).toInt();
+    if (m_redrawTimer->interval() != 1000 / std::max(hz, 1))
+        setRedrawRate(hz);
+    const bool smooth = settings.value(QStringLiteral("smooth"), false).toBool();
+    if (m_smoothButton->isChecked() != smooth)
+        m_smoothButton->setChecked(smooth);
+    const bool average = settings.value(QStringLiteral("average"), true).toBool();
+    if (m_averageButton->isChecked() != average)
+        m_averageButton->setChecked(average);
+    if (m_keepAbove->isAvailable()) {
+        const bool above = settings.value(QStringLiteral("keepAbove"), false).toBool();
+        if (m_pin->isChecked() != above)
+            m_pin->setChecked(above);
+    }
+    const QString scheme = settings.value(QStringLiteral("colorScheme")).toString();
+    const ColorScheme wanted = scheme == QLatin1String("light")  ? ColorScheme::Light
+                               : scheme == QLatin1String("dark") ? ColorScheme::Dark
+                                                                 : ColorScheme::Auto;
+    if (wanted != m_scheme)
+        setColorScheme(wanted);
+    // gpuwatch-sensors.conf: names and visibility of the system's fans. A
+    // fan newly shown gets its line; one newly hidden keeps it until the
+    // next start, its figure goes.
+    QFile file(sensorsConfigPath());
+    const QByteArray text = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    if (text != m_sensorsConfig) {
+        m_sensorsConfig = text;
+        m_systemFans->applyConfig(text.toStdString());
+        m_systemFanThird = false;
+        for (size_t i = 0; i < m_systemFans->fans().size(); ++i) {
+            if (m_systemFans->fans()[i].visible())
+                showSystemFan(i);
+        }
+    }
 }
 
 void MainWindow::checkHeadValues() const

@@ -98,16 +98,26 @@ SystemFans::SystemFans(const std::string &root, const std::string &config, const
             fan.channel = "fan" + std::to_string(n);
             fan.input = dir + "/" + fan.channel + "_input";
             const std::string label = readLine(dir + "/" + fan.channel + "_label");
-            fan.name = label.empty() ? chip + " " + fan.channel : label;
-            if (auto it = names.find("fan." + chip + "." + fan.channel); it != names.end()) {
-                if (it->second == "-") {
-                    fan.hidden = true;
-                } else {
-                    fan.name = it->second;
-                    fan.configured = true;
-                }
-            }
+            fan.label = label;
             m_fans.push_back(std::move(fan));
+        }
+    }
+    applyConfig(config);
+}
+
+void SystemFans::applyConfig(const std::string &config)
+{
+    const auto names = parseConfig(config);
+    for (Fan &fan : m_fans) {
+        fan.name = fan.label.empty() ? fan.chip + " " + fan.channel : fan.label;
+        fan.hidden = fan.configured = false;
+        if (auto it = names.find("fan." + fan.chip + "." + fan.channel); it != names.end()) {
+            if (it->second == "-") {
+                fan.hidden = true;
+            } else {
+                fan.name = it->second;
+                fan.configured = true;
+            }
         }
     }
 }

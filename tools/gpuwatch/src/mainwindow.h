@@ -383,6 +383,17 @@ private:
     SensorCard *m_tempsRefCard = nullptr;
     // Every line of a chart has a figure: warns about cards that don't.
     void checkHeadValues() const;
+    // The settings files, edited outside gpuwatch, apply live: watched
+    // with their directory (editors save by renaming), read again 300 ms
+    // after the last change; only what differs is applied, so gpuwatch's
+    // own writes end there.
+    void watchConfig();
+    void reloadConfig();
+    QString sensorsConfigPath() const;
+    class QFileSystemWatcher *m_configWatcher = nullptr;
+    QTimer *m_configTimer = nullptr;
+    QToolButton *m_smoothButton = nullptr, *m_averageButton = nullptr;
+    QByteArray m_sensorsConfig;
     int m_fanTick = 0;
     // The CPU: package and hottest core temperature, mean and highest
     // clock, package power, and the share of time throttled (0..1).

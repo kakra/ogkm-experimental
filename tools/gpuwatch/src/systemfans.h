@@ -28,6 +28,7 @@ public:
         std::string channel;    // "fan2"
         std::string name;       // shown: configured name, label or "chip channel"
         std::string input;      // path of fanN_input
+        std::string label;      // of the driver, if any
         bool configured = false;    // named in the configuration: always shown
         bool hidden = false;        // configured as "-"
         bool seen = false;          // turned during the session
@@ -43,6 +44,9 @@ public:
                         const std::vector<std::string> &skip = {"nvidia"});
 
     const std::vector<Fan> &fans() const { return m_fans; }
+    // A changed configuration: names, fans shown from the start and hidden
+    // ones anew; a fan seen turning stays seen.
+    void applyConfig(const std::string &config);
     // Reads all fans, in rpm (NaN if unreadable); a fan seen turning
     // for the first time makes the result true.
     bool read(std::vector<double> &rpm);

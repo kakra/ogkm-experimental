@@ -77,6 +77,15 @@ private slots:
         QVERIFY(f[2].visible());
         QVERIFY(!f[4].visible());
         QCOMPARE(rpm[2], 0.0);
+
+        // A changed configuration, applied live: names, hidden, shown.
+        fans.applyConfig("fan.nct6798.fan2 = CPU\nfan.nct6798.fan1 = Rear\n");
+        QCOMPARE(f[2].name, std::string("CPU"));
+        QVERIFY(f[1].visible());            // configured: shown from now on
+        QCOMPARE(f[3].name, std::string("nct6798 fan3"));
+        QVERIFY(!f[3].visible());           // no longer configured, never turned
+        QVERIFY(!f[4].hidden);
+        QVERIFY(f[4].visible());            // turned before while hidden
     }
     void showsPlausibleBoardTemperatures()
     {
