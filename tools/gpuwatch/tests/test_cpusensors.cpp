@@ -77,6 +77,9 @@ private slots:
         sys.write("/devices/system/cpu/online", "0-2\n");
         sys.write("/devices/cpu_core/cpus", "0-1\n");
         sys.write("/devices/cpu_atom/cpus", "2\n");
+        sys.write("/devices/system/cpu/cpu0/topology/core_id", "0\n");
+        sys.write("/devices/system/cpu/cpu1/topology/core_id", "0\n");
+        sys.write("/devices/system/cpu/cpu2/topology/core_id", "8\n");
         sys.write("/class/powercap/intel-rapl:0/name", "package-0\n");
         sys.write("/class/powercap/intel-rapl:0/max_energy_range_uj", "1000000000\n");
         sys.write("/class/powercap/intel-rapl:0/energy_uj", "999000000\n");
@@ -97,6 +100,8 @@ private slots:
         QVERIFY(cpu.hybrid());
         QCOMPARE(cpu.coreType(0), CpuSensors::CoreType::Performance);
         QCOMPARE(cpu.coreType(2), CpuSensors::CoreType::Efficient);
+        QCOMPARE(cpu.performanceCores(), 1);    // two threads of one core
+        QCOMPARE(cpu.efficientCores(), 1);
 
         auto s = cpu.sample(kSecond);
         QCOMPARE(s.packageTemp, 83.0);
@@ -129,6 +134,17 @@ private slots:
         s = cpu.sample(3 * kSecond);
         QVERIFY(s.powerLimited);
         QCOMPARE(s.powerLimit, 125.0);
+    }
+
+    void cleansTheModelName()
+    {
+        QCOMPARE(CpuSensors::modelName("processor\t: 0\nmodel name\t: 12th Gen Intel(R) Core(TM) i7-12700K\n"),
+                 std::string("Intel Core i7-12700K"));
+        QCOMPARE(CpuSensors::modelName("model name\t: Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz\n"),
+                 std::string("Intel Core i7-8700"));
+        QCOMPARE(CpuSensors::modelName("model name\t: AMD Ryzen 9 7950X 16-Core Processor\n"),
+                 std::string("AMD Ryzen 9 7950X 16-Core"));
+        QVERIFY(CpuSensors::modelName("flags: x\n").empty());
     }
 
     void tellsWhyThePowerIsMissing()

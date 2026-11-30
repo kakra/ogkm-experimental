@@ -125,20 +125,25 @@ public:
         m_text = text;
         update();
     }
+    void setTextAlignment(Qt::Alignment alignment)
+    {
+        m_alignment = alignment;
+        update();
+    }
 
 protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
         p.setPen(palette().color(QPalette::WindowText));
-        p.drawText(rect(), Qt::AlignLeft | Qt::AlignVCenter,
-                   fontMetrics().elidedText(m_text, Qt::ElideRight, width()));
+        p.drawText(rect(), m_alignment | Qt::AlignVCenter, fontMetrics().elidedText(m_text, Qt::ElideRight, width()));
     }
     QSize sizeHint() const override { return {0, fontMetrics().height()}; }
     QSize minimumSizeHint() const override { return sizeHint(); }
 
 private:
     QString m_text;
+    Qt::Alignment m_alignment = Qt::AlignLeft;
 };
 
 // A note in a card of its own, e.g. the Frames page without an
@@ -337,7 +342,24 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     m_badges = new HeaderBadges(this);
     m_pstateBadge = m_badges->addBadge(tr("Perf"));
     m_linkBadge = m_badges->addBadge(tr("PCIe"));
-    header->addWidget(m_badges, 1);
+    // At their full width; the CPU's name beside them gives way first.
+    m_badges->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    header->addWidget(m_badges);
+    // The CPU, centred in the room that is left: a plain label that lets
+    // the mouse through, so the header still moves the window.
+    {
+        auto *cpu = new ElidedLabel(this);
+        cpu->setTextAlignment(Qt::AlignHCenter);
+        cpu->setAttribute(Qt::WA_TransparentForMouseEvents);
+        QFile info(QStringLiteral("/proc/cpuinfo"));
+        QString name = info.open(QIODevice::ReadOnly)
+                           ? QString::fromStdString(CpuSensors::modelName(info.read(1 << 16).toStdString()))
+                           : QString();
+        if (!name.isEmpty() && m_cpuSensors.hybrid())
+            name += QStringLiteral(" · %1P+%2E").arg(m_cpuSensors.performanceCores()).arg(m_cpuSensors.efficientCores());
+        cpu->setFullText(name);
+        header->addWidget(cpu, 1);
+    }
 
     // One button for the redraw rate, with the rates in its menu.
     m_rateButton = new QToolButton(this);

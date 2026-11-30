@@ -141,6 +141,25 @@ CpuSensors::CpuSensors(std::string sys)
         m_core = parseCpuList(list);
     if (readLine(m_sys + "/devices/cpu_atom/cpus", list))
         m_atom = parseCpuList(list);
+    // Physical cores: a core's threads share its core_id.
+    auto cores = [&](const std::vector<int> &ids) {
+        std::vector<std::string> seen;
+        for (int id : ids) {
+            std::string core, package;
+            const std::string topo = cpus + "/cpu" + std::to_string(id) + "/topology/";
+            if (!readLine(topo + "core_id", core))
+                continue;
+            readLine(topo + "physical_package_id", package);
+            const std::string key = package + ":" + core;
+            if (std::find(seen.begin(), seen.end(), key) == seen.end())
+                seen.push_back(key);
+        }
+        return int(seen.size());
+    };
+    if (!m_atom.empty()) {
+        m_pCores = cores(m_core);
+        m_eCores = cores(m_atom);
+    }
 
     // RAPL: the package zone of intel-rapl (also used for AMD's RAPL).
     const std::string powercap = m_sys + "/class/powercap";
@@ -276,4 +295,37 @@ CpuSensors::Sample CpuSensors::sample(int64_t now_ns)
         }
     }
     return s;
+}
+
+std::string CpuSensors::modelName(const std::string &cpuinfo)
+{
+    const size_t key = cpuinfo.find("model name");
+    if (key == std::string::npos)
+        return {};
+    const size_t colon = cpuinfo.find(':', key);
+    const size_t end = cpuinfo.find('\n', key);
+    if (colon == std::string::npos || colon > end)
+        return {};
+    std::string name = cpuinfo.substr(colon + 1, end == std::string::npos ? std::string::npos : end - colon - 1);
+    auto erase = [&](const std::string &what) {
+        for (size_t at; (at = name.find(what)) != std::string::npos;)
+            name.erase(at, what.size());
+    };
+    for (const char *mark : {"(R)", "(TM)", "(tm)", " CPU", " Processor"})
+        erase(mark);
+    // "@ 3.60GHz" and a leading "12th Gen ".
+    if (const size_t at = name.find(" @"); at != std::string::npos)
+        name.erase(at);
+    if (const size_t gen = name.find(" Gen "); gen != std::string::npos && gen < 8)
+        name.erase(0, gen + 5);
+    // Single spaces, none at the ends.
+    std::string out;
+    for (char c : name) {
+        if (c == ' ' && (out.empty() || out.back() == ' '))
+            continue;
+        out += c;
+    }
+    while (!out.empty() && out.back() == ' ')
+        out.pop_back();
+    return out;
 }

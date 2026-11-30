@@ -59,6 +59,13 @@ public:
     // elsewhere.
     CoreType coreType(int cpu) const;
     bool hybrid() const { return !m_atom.empty(); }
+    // Physical cores of each kind on a hybrid CPU (threads of a core
+    // counted once).
+    int performanceCores() const { return m_pCores; }
+    int efficientCores() const { return m_eCores; }
+    // "Intel Core i7-12700K" from the "model name" of /proc/cpuinfo,
+    // without trademarks, generation and clock; empty if there is none.
+    static std::string modelName(const std::string &cpuinfo);
 
 private:
     struct Cpu
@@ -82,4 +89,5 @@ private:
     double m_pl1 = NAN, m_pl2 = NAN;
     int64_t m_lastNs = 0;
     std::vector<int> m_atom, m_core;
+    int m_pCores = 0, m_eCores = 0;
 };
