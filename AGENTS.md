@@ -87,6 +87,12 @@ always use the `ogkm/` prefix for branches.
   acceptance of the disclaimer in `README.md`; no other step before that.
 - Background on the driver: `docs/driver-internals.md`; general settings:
   `docs/tuning.md`. Update both when a new finding generalizes.
+- An agent may run inside a container (distrobox) that shares the home
+  with the host but not its libraries. Build and install what the user
+  runs on the host there (`distrobox-host-exec`); a binary, desktop file
+  or Vulkan layer installed from the box into the shared home does not
+  work on the host. Test runs of gpuwatch get their own
+  `XDG_CONFIG_HOME`, so they do not write the user's settings.
 
 ## Evidence and analysis
 
