@@ -636,16 +636,9 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
         QFile file(sensorsConfigPath());
         const QByteArray text = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
         m_sensorsConfig = text;
-        m_systemFans = std::make_unique<SystemFans>("/sys/class/hwmon", text.toStdString());
-        for (size_t i = 0; i < m_systemFans->fans().size(); ++i)
-            m_systemFanStores.push_back(newStore());
-        m_systemFanShown.assign(m_systemFans->fans().size(), false);
-        m_systemFanColors.assign(m_systemFans->fans().size(), Category::Bus);
-        // The board's temperatures: which show is decided by a first read.
-        m_systemTemps = std::make_unique<SystemTemps>("/sys/class/hwmon", text.toStdString());
-        m_systemTemps->read(m_systemTempValues);
-        for (size_t i = 0; i < m_systemTemps->sensors().size(); ++i)
-            m_systemTempStores.push_back(newStore());
+        m_fanChannel = std::make_unique<FanChannel>("/sys/class/hwmon", text.toStdString());
+        m_systemFanShown.assign(m_fanChannel->fans().fans().size(), false);
+        m_systemFanColors.assign(m_fanChannel->fans().fans().size(), Category::Bus);
     }
     buildCards();
     buildLeds();
@@ -1426,10 +1419,10 @@ void MainWindow::buildDetails()
         static const Category colors[] = {Category::Bus, Category::FixHits, Category::UtilizationAlt,
                                           Category::Memory, Category::FanAlt, Category::ClockAlt};
         size_t n = 0;
-        for (size_t i = 0; i < m_systemTemps->sensors().size(); ++i) {
-            const auto &sensor = m_systemTemps->sensors()[i];
+        for (size_t i = 0; i < m_fanChannel->temps().sensors().size(); ++i) {
+            const auto &sensor = m_fanChannel->temps().sensors()[i];
             if (sensor.visible)
-                add(int(sensor.group), m_systemTempStores[i], colors[n++ % 6], QString::fromStdString(sensor.name));
+                add(int(sensor.group), m_fanChannel->tempStore(i), colors[n++ % 6], QString::fromStdString(sensor.name));
         }
         const QString labels[] = {tr("Chips"), tr("Board"), tr("Drives")};
         for (int g = 0; g < 3; ++g) {
@@ -1690,7 +1683,7 @@ void MainWindow::buildLeds()
         m_cpuThermLed = m_leds->addLed(tr("CPU thermal"), tr("CPU THERM"), Category::Temperature, 2);
     if (m_cpuChannel.sensors().hasPower() && !std::isnan(m_cpuChannel.sensors().longTermLimit()))
         m_cpuPowerLed = m_leds->addLed(tr("CPU power limit"), tr("CPU PWR"), Category::Power, 2);
-    if (!m_systemFans->fans().empty())
+    if (!m_fanChannel->fans().fans().empty())
         m_fanStopLed = m_leds->addLed(tr("Fan stopped"), tr("FAN"), Category::Pressure, 2);
     m_leds->setToolTipProvider([this](int item) { return ledToolTip(item); });
 }
@@ -1719,13 +1712,13 @@ void MainWindow::addNvmlCards()
 
 void MainWindow::addFansCard()
 {
-    const bool system = std::any_of(m_systemFans->fans().begin(), m_systemFans->fans().end(),
+    const bool system = std::any_of(m_fanChannel->fans().fans().begin(), m_fanChannel->fans().fans().end(),
                                     [](const SystemFans::Fan &f) { return !f.hidden; });
     const int gpuFans = m_channel->nvmlFans();
     if (gpuFans == 0 && !system)
         return;
     QStringList chips;
-    for (const auto &f : m_systemFans->fans()) {
+    for (const auto &f : m_fanChannel->fans().fans()) {
         if (!f.hidden && !chips.contains(QString::fromStdString(f.chip)))
             chips << QString::fromStdString(f.chip);
     }
@@ -1749,10 +1742,10 @@ void MainWindow::addFansCard()
         m_fanCard->chart()->setRightRange(0, 0, tr("rpm"), true);
     } else {
         m_fanCard->chart()->setRange(0, 0, tr("rpm"), true);
-        setAverageSource(m_fanCard, {m_systemFanStores.front()}, tr("rpm"), 0, false);
+        setAverageSource(m_fanCard, {m_fanChannel->fanStore(0)}, tr("rpm"), 0, false);
     }
-    for (size_t i = 0; i < m_systemFans->fans().size(); ++i) {
-        if (m_systemFans->fans()[i].visible())
+    for (size_t i = 0; i < m_fanChannel->fans().fans().size(); ++i) {
+        if (m_fanChannel->fans().fans()[i].visible())
             showSystemFan(i);
     }
 }
@@ -1768,34 +1761,20 @@ void MainWindow::showSystemFan(size_t fan)
     // Without GPU fans the first takes the card's colour.
     const Category color = !m_channel->nvmlFans() && n == 0 ? Category::Temperature : colors[n % 5];
     m_systemFanColors[fan] = color;
-    m_fanCard->chart()->addSeries({m_systemFanStores[fan], color, ChartSeries::Kind::Gauge, m_channel->nvmlFans() > 0});
+    m_fanCard->chart()->addSeries({m_fanChannel->fanStore(fan), color, ChartSeries::Kind::Gauge, m_channel->nvmlFans() > 0});
 }
 
 void MainWindow::sampleSystemFans(int64_t now)
 {
-    // Once a second: the Super I/O drivers refresh about that often.
-    if (m_systemFanStores.empty() || m_fanTick++ % 4 != 0)
+    if (!m_fanChannel->sample(now, kSampleMs * int64_t(1000000), m_cpuChannel.last().packageTemp))
         return;
-    m_systemFans->read(m_systemFanRpm);
-    const int64_t interval = 4 * kSampleMs * int64_t(1000000);
     QStringList lines;
-    bool stopped = false;
-    for (size_t i = 0; i < m_systemFanStores.size(); ++i) {
-        if (m_systemFans->fans()[i].visible() && m_systemFanRpm[i] == 0 && m_cpuChannel.last().packageTemp >= 70)
-            stopped = true;
-        m_systemFanStores[i]->add(now, m_systemFanRpm[i], interval);
-        const SystemFans::Fan &f = m_systemFans->fans()[i];
+    for (size_t i = 0; i < m_fanChannel->fans().fans().size(); ++i) {
+        const SystemFans::Fan &f = m_fanChannel->fans().fans()[i];
         if (!f.visible())
             continue;
         showSystemFan(i);
-        lines << tr("%1: %2 rpm").arg(QString::fromStdString(f.name), number(m_systemFanRpm[i]));
-    }
-    m_fanStopActivity.add(now, stopped, interval);
-    // The board's temperatures, for the Fans page.
-    if (m_systemTemps) {
-        m_systemTemps->read(m_systemTempValues);
-        for (size_t i = 0; i < m_systemTempStores.size(); ++i)
-            m_systemTempStores[i]->add(now, m_systemTempValues[i], interval);
+        lines << tr("%1: %2 rpm").arg(QString::fromStdString(f.name), number(m_fanChannel->rpm()[i]));
     }
     updateSensorSettingValues();
     if (!m_fanCard)
@@ -1805,13 +1784,13 @@ void MainWindow::sampleSystemFans(int64_t now)
     // value, then small ones; smoothed as the other values.
     std::vector<SensorCard::Extra> extras;
     bool first = true;
-    for (size_t i = 0; i < m_systemFanStores.size(); ++i) {
-        const SystemFans::Fan &f = m_systemFans->fans()[i];
+    for (size_t i = 0; i < m_fanChannel->fans().fans().size(); ++i) {
+        const SystemFans::Fan &f = m_fanChannel->fans().fans()[i];
         if (!f.visible())
             continue;
         const QString name = QString::fromStdString(f.name);
         const QString key = QStringLiteral("sysfan-") + QString::fromStdString(f.chip + f.channel);
-        const QString value = number(smooth(key.toLatin1().constData(), m_systemFanRpm[i], now), 1);
+        const QString value = number(smooth(key.toLatin1().constData(), m_fanChannel->rpm()[i], now), 1);
         if (first && m_channel->nvmlFans() == 0) {
             m_fanCard->setValue(value, tr("rpm"));
         } else if (first && m_channel->nvmlFans() >= 2) {
@@ -1894,10 +1873,10 @@ void MainWindow::reloadConfig()
     const QByteArray text = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     if (text != m_sensorsConfig) {
         m_sensorsConfig = text;
-        m_systemFans->applyConfig(text.toStdString());
+        m_fanChannel->applyConfig(text.toStdString());
         m_systemFanThird = false;
-        for (size_t i = 0; i < m_systemFans->fans().size(); ++i) {
-            if (m_systemFans->fans()[i].visible())
+        for (size_t i = 0; i < m_fanChannel->fans().fans().size(); ++i) {
+            if (m_fanChannel->fans().fans()[i].visible())
                 showSystemFan(i);
         }
         rebuildSensorSettings();
@@ -2255,7 +2234,7 @@ const Activity *MainWindow::ledActivity(int led) const
     if (led >= 0 && led == m_cpuPowerLed)
         return &m_cpuChannel.powerLimited();
     if (led >= 0 && led == m_fanStopLed)
-        return &m_fanStopActivity;
+        return &m_fanChannel->stopped();
     return nullptr;
 }
 
@@ -2286,7 +2265,7 @@ void MainWindow::updateAlarms(int64_t now)
     const double cpuThrottled = m_cpuChannel.thermal().activeShare(now);
     const bool hot = temp >= 90 || thermal || m_cpuChannel.last().packageTemp >= 95
                      || (!std::isnan(cpuThrottled) && cpuThrottled >= 0.2);
-    const bool stopped = m_fanStopActivity.level(now) == Activity::Level::On;
+    const bool stopped = m_fanChannel->stopped().level(now) == Activity::Level::On;
     const PciLink &link = m_channel->link();
     const bool downgraded = m_channel->hasLink() && load >= 50
                             && (link.gen < link.maxGen || link.width < link.maxWidth);
@@ -2324,7 +2303,7 @@ void MainWindow::refreshLeds(int64_t now)
     if (m_cpuPowerLed >= 0)
         m_leds->setLevel(m_cpuPowerLed, m_cpuChannel.powerLimited().level(now));
     if (m_fanStopLed >= 0)
-        m_leds->setLevel(m_fanStopLed, m_fanStopActivity.level(now));
+        m_leds->setLevel(m_fanStopLed, m_fanChannel->stopped().level(now));
 }
 
 QString MainWindow::ledToolTip(int item) const
@@ -2367,7 +2346,7 @@ QString MainWindow::ledToolTip(int item) const
                             .arg(wrapText(tr("A fan of the system that turned before stands while the CPU "
                                              "package is at 70 °C or more. A fan in its zero-rpm mode only "
                                              "stops while it is cool; check the fan and its cable."))),
-                        m_fanStopActivity);
+                        m_fanChannel->stopped());
     for (const auto &src : m_counters) {
         if (src.led != item)
             continue;

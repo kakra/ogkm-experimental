@@ -18,6 +18,7 @@
 #include "activity.h"
 #include "bottleneck.h"
 #include "cpuchannel.h"
+#include "fanchannel.h"
 #include "memorychannel.h"
 #include "ema.h"
 #include "gpudevices.h"
@@ -172,7 +173,6 @@ private:
     DetailView *m_cpuDetail = nullptr;
     int m_cpuThermLed = -1;         // the package or a core throttled
     int m_cpuPowerLed = -1;         // the package at its power limit
-    Activity m_fanStopActivity{5'000'000'000LL};  // a fan that turned stands while the CPU is warm
     int m_fanStopLed = -1;
     // The average text of a card: mean of its first store (gauges) or the
     // summed rates of all its stores (counters).
@@ -371,17 +371,12 @@ private:
     int m_pstate = -1;
     SensorCard *m_pcieCard = nullptr;
     SensorCard *m_fanCard = nullptr;
-    // The system's fans: a store each from the start, a series once shown.
-    std::unique_ptr<SystemFans> m_systemFans;
-    std::vector<SeriesStore *> m_systemFanStores;
+    // The system's fans and the board's temperatures: a store each from
+    // the start, a series once shown.
+    std::unique_ptr<FanChannel> m_fanChannel;
     std::vector<bool> m_systemFanShown;
-    std::vector<double> m_systemFanRpm;
     std::vector<Category> m_systemFanColors;    // of their lines, once shown
     bool m_systemFanThird = false;              // the third large value is a system fan's
-    // The board's temperatures (Super I/O), for the Fans page.
-    std::unique_ptr<SystemTemps> m_systemTemps;
-    std::vector<SeriesStore *> m_systemTempStores;
-    std::vector<double> m_systemTempValues;
     SensorCard *m_tempsRefCard = nullptr;
     // Every line of a chart has a figure: warns about cards that don't.
     void checkHeadValues() const;
@@ -470,7 +465,6 @@ private:
     bool m_sensorValuesShown = false;
     class QListWidget *m_blacklist = nullptr;
     std::set<int> m_blacklistStale;     // clients running when the list changed
-    int m_fanTick = 0;
     // The CPU: package and hottest core temperature, mean and highest
     // clock, package power, the share of time throttled (0..1), busy.
     CpuChannel m_cpuChannel;

@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: MIT
+#include <QTemporaryDir>
+#include <QTest>
+
+#include <cstdio>
+#include <string>
+
+#include <sys/stat.h>
+
+#include "fanchannel.h"
+#include "seriesstore.h"
+
+namespace {
+
+constexpr int64_t kInterval = 250'000'000LL;
+
+void write(const std::string &path, const std::string &text)
+{
+    FILE *f = fopen(path.c_str(), "w");
+    fputs(text.c_str(), f);
+    fclose(f);
+}
+
+} // namespace
+
+class TestFanChannel : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void readsOnceASecond()
+    {
+        QTemporaryDir dir;
+        const std::string root = dir.path().toStdString();
+        mkdir((root + "/hwmon3").c_str(), 0755);
+        write(root + "/hwmon3/name", "nct6798\n");
+        write(root + "/hwmon3/fan1_input", "1200\n");
+        write(root + "/hwmon3/temp1_input", "35000\n");
+
+        FanChannel fans(root, "fan.nct6798.fan1 = CPU\n");
+        QCOMPARE(fans.fans().fans().size(), size_t(1));
+        QCOMPARE(fans.temps().sensors().size(), size_t(1));
+        QVERIFY(fans.sample(kInterval, kInterval, 50));
+        QCOMPARE(fans.rpm(), std::vector<double>{1200});
+        QCOMPARE(fans.celsius(), std::vector<double>{35});
+        // The next three samples read nothing.
+        for (int i = 2; i <= 4; ++i)
+            QVERIFY(!fans.sample(i * kInterval, kInterval, 50));
+        QCOMPARE(fans.fanStore(0)->tier(0).size(), size_t(1));
+        QCOMPARE(fans.tempStore(0)->tier(0).back().last, 35.0);
+
+        // The fan seen turning stands while the CPU is warm.
+        write(root + "/hwmon3/fan1_input", "0\n");
+        QVERIFY(fans.sample(5 * kInterval, kInterval, 75));
+        QCOMPARE(fans.stopped().level(5 * kInterval), Activity::Level::On);
+        QCOMPARE(fans.fanStore(0)->tier(0).back().last, 0.0);
+    }
+
+    void withoutFansNothingIsRead()
+    {
+        QTemporaryDir dir;
+        FanChannel fans(dir.path().toStdString());
+        QVERIFY(!fans.sample(kInterval, kInterval, 90));
+        QVERIFY(fans.rpm().empty());
+    }
+};
+
+QTEST_GUILESS_MAIN(TestFanChannel)
+#include "test_fanchannel.moc"
