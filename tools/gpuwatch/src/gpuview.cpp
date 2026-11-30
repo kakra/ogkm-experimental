@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "gpuview.h"
+#include "mainwindow.h"
 
 #include "gpuchannel.h"
 
@@ -292,35 +293,21 @@ QString megabytesPerSec(double bytesPerSec)
 
 } // namespace
 
-GpuView::GpuView(const Options &options, QWidget *parent)
-    : QMainWindow(parent)
-    , m_options(options)
+GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
+    : QWidget(parent)
+    , m_window(window)
+    , m_options(window.options())
+    , m_gpus(window.gpus())
+    , m_recorder(&window.recorder())
+    , m_gpuDevice(channel.device())
+    , m_channel(&channel)
 {
-    setWindowTitle(tr("gpuwatch"));
-    // Our own title bar unless the window manager's frame is asked for.
-    {
-        QSettings settings;
-        m_clientDecorations = !m_options.serverDecorations
-                              && settings.value(QStringLiteral("decorations"), QStringLiteral("client"))
-                                     .toString() != QLatin1String("server");
-    }
-    if (m_clientDecorations) {
-        setWindowFlag(Qt::FramelessWindowHint);
-        // Transparent outside the rounded corners.
-        setAttribute(Qt::WA_TranslucentBackground);
-    }
-    resize(1280, 860);
-
-    {
-        // Names and visibility of the system's fans, if configured.
-        QFile file(sensorsConfigPath());
-        m_sensorsConfig = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
-        m_recorder = std::make_unique<Recorder>(m_sensorsConfig.toStdString());
-    }
-    openGpu();
-    // Without a GPU an empty channel, so the window has its stores.
-    if (!m_channel)
-        m_channel = &m_recorder->addGpu(m_gpuDevice);
+    m_clientDecorations = window.clientDecorations();
+    m_sensorsConfig = window.sensorsConfig();
+    m_keepAbove = window.keepAbove();
+    m_gpuPowerProblem = QString::fromStdString(m_channel->powerProblem());
+    if (!m_channel->sensors())
+        m_gpuProblem = m_gpuDevice.pci.empty() ? window.noGpuReason() : QString::fromStdString(m_channel->problem());
 
     // Header: device, redraw rate, pause
     m_device = new QLabel(this);
@@ -459,10 +446,7 @@ GpuView::GpuView(const Options &options, QWidget *parent)
     m_fullScreen = new QToolButton(this);
     m_fullScreen->setCheckable(true);
     m_fullScreen->setToolTip(tr("Toggle fullscreen (F11)"));
-    connect(m_fullScreen, &QToolButton::clicked, this, [this](bool on) {
-        setWindowState(on ? windowState() | Qt::WindowFullScreen
-                          : windowState() & ~Qt::WindowFullScreen);
-    });
+    connect(m_fullScreen, &QToolButton::clicked, this, [this](bool on) { m_window.setFullScreen(on); });
     header->addWidget(m_fullScreen);
     updateFullScreenButton();
 
@@ -470,7 +454,6 @@ GpuView::GpuView(const Options &options, QWidget *parent)
     // no protocol for it, so it asks KWin through a script.
     m_pin = new QToolButton(this);
     m_pin->setCheckable(true);
-    m_keepAbove = new KeepAbove(this);
     connect(m_pin, &QToolButton::toggled, this, [this](bool on) {
         m_keepAbove->set(on);
         QSettings().setValue(QStringLiteral("keepAbove"), on);
@@ -486,34 +469,22 @@ GpuView::GpuView(const Options &options, QWidget *parent)
         header->addSpacing(5);
         auto *minimize = new WindowButton(WindowButton::Kind::Minimize, this);
         minimize->setToolTip(tr("Minimise"));
-        connect(minimize, &QAbstractButton::clicked, this, &QWidget::showMinimized);
+        connect(minimize, &QAbstractButton::clicked, &m_window, &QWidget::showMinimized);
         m_maximize = new WindowButton(WindowButton::Kind::Maximize, this);
-        connect(m_maximize, &QAbstractButton::clicked, this, [this]() {
-            if (isFullScreen())
-                setWindowState(windowState() & ~Qt::WindowFullScreen);
-            else if (isMaximized())
-                showNormal();
-            else
-                showMaximized();
-        });
+        connect(m_maximize, &QAbstractButton::clicked, this, [this]() { m_window.toggleMaximized(); });
         // F11 and Esc do fullscreen; the header needs no button for it.
         m_fullScreen->hide();
         auto *close = new WindowButton(WindowButton::Kind::Close, this);
         close->setToolTip(tr("Close"));
-        connect(close, &QAbstractButton::clicked, this, &QWidget::close);
+        connect(close, &QAbstractButton::clicked, &m_window, &QWidget::close);
         header->addWidget(minimize);
         header->addWidget(m_maximize);
         header->addWidget(close);
     }
     auto *toggle = new QShortcut(QKeySequence(Qt::Key_F11), this);
-    connect(toggle, &QShortcut::activated, this, [this]() {
-        setWindowState(windowState() ^ Qt::WindowFullScreen);
-    });
+    connect(toggle, &QShortcut::activated, this, [this]() { m_window.setFullScreen(!m_window.isFullScreen()); });
     auto *leave = new QShortcut(QKeySequence(Qt::Key_Escape), this);
-    connect(leave, &QShortcut::activated, this, [this]() {
-        if (isFullScreen())
-            setWindowState(windowState() & ~Qt::WindowFullScreen);
-    });
+    connect(leave, &QShortcut::activated, this, [this]() { m_window.setFullScreen(false); });
 
     m_grid = new QGridLayout;
     m_grid->setSpacing(14);
@@ -542,22 +513,16 @@ GpuView::GpuView(const Options &options, QWidget *parent)
     m_header = new QWidget(this);
     header->setContentsMargins(20, m_clientDecorations ? 10 : 16, m_clientDecorations ? 12 : 20, 0);
     m_header->setLayout(header);
-    if (m_clientDecorations) {
-        m_frame = new WindowFrame(this, {m_header, m_device, m_badges});
-        updateFrame();
-    }
     auto *right = new QVBoxLayout;
     right->setContentsMargins(0, 0, 0, 0);
     right->setSpacing(0);
     right->addWidget(m_header);
     right->addWidget(m_pages, 1);
-    auto *central = new QWidget(this);
-    auto *columns = new QHBoxLayout(central);
+    auto *columns = new QHBoxLayout(this);
     columns->setContentsMargins(0, 0, 0, 0);
     columns->setSpacing(0);
     columns->addWidget(m_sidebar);
     columns->addLayout(right, 1);
-    setCentralWidget(central);
 
     // Status bar with the margins of the content; fixed widths so the 1 Hz
     // text updates don't relayout the window.
@@ -642,15 +607,12 @@ GpuView::GpuView(const Options &options, QWidget *parent)
     buildCards();
     buildLeds();
     updateMinimumWidth();
-    // Before startNvml(): without a GPU it builds the detail pages at once,
-    // and the Frames page reads the clients.
+    // Before the detail pages: the Frames page reads the clients.
     m_frames = std::make_unique<FrameClients>();
-    startNvml();
-
-    m_sampleTimer = new QTimer(this);
-    m_sampleTimer->setTimerType(Qt::PreciseTimer);
-    connect(m_sampleTimer, &QTimer::timeout, this, &GpuView::sample);
-    m_sampleTimer->start(kSampleMs);
+    // Without NVML (not an NVIDIA GPU) all pages at once, else once it is
+    // known which cards there are.
+    if (m_channel->nvmlStatus() == GpuChannel::NvmlStatus::Unavailable)
+        buildDetails();
 
     // The choices of the last run.
     QSettings settings;
@@ -674,16 +636,10 @@ GpuView::GpuView(const Options &options, QWidget *parent)
     m_statusTimer = new QTimer(this);
     connect(m_statusTimer, &QTimer::timeout, this, &GpuView::updateStatus);
     m_statusTimer->start(1000);
-
-    sample();
     updateStatus();
 }
 
-GpuView::~GpuView()
-{
-    if (m_nvml)
-        m_nvml->stop();
-}
+GpuView::~GpuView() = default;
 
 namespace {
 
@@ -933,48 +889,6 @@ void GpuView::updateThemeButton()
     m_themeButton->setToolTip(tr("Colour scheme: %1").arg(state[s]));
 }
 
-void GpuView::openGpu()
-{
-    m_gpus = findGpus();
-    // --hwmon names the device; its GPU is the one of the PCI device.
-    if (!m_options.hwmonDir.empty()) {
-        const std::string pciDir = QFileInfo(QString::fromStdString(m_options.hwmonDir + "/device"))
-                                       .canonicalFilePath().toStdString();
-        auto it = std::find_if(m_gpus.begin(), m_gpus.end(), [&](const GpuDevice &g) { return g.pciDir == pciDir; });
-        if (it != m_gpus.end()) {
-            m_gpuDevice = *it;
-        } else {
-            m_gpuDevice.pciDir = pciDir;
-            m_gpuDevice.pci = QFileInfo(QString::fromStdString(pciDir)).fileName().toStdString();
-            m_gpuDevice.driver = "nvidia";
-        }
-        m_gpuDevice.hwmon = m_options.hwmonDir;
-    } else {
-        // The one chosen last time, else the first gpuwatch can read.
-        const std::string wanted = QSettings().value(QStringLiteral("gpu")).toString().toStdString();
-        auto it = std::find_if(m_gpus.begin(), m_gpus.end(),
-                               [&](const GpuDevice &g) { return g.supported() && g.pci == wanted; });
-        if (it == m_gpus.end())
-            it = std::find_if(m_gpus.begin(), m_gpus.end(), [](const GpuDevice &g) { return g.supported(); });
-        if (it == m_gpus.end()) {
-            m_gpuProblem = m_gpus.empty() ? tr("no GPU found") : tr("no GPU with a driver gpuwatch can read");
-            return;
-        }
-        m_gpuDevice = *it;
-    }
-
-    if (m_options.hwmonDir.empty()) {
-        for (const GpuDevice &g : m_gpus) {
-            if (g.supported() && g.pci != m_gpuDevice.pci)
-                m_recorder->addGpu(g);
-        }
-    }
-    m_channel = &m_recorder->addGpu(m_gpuDevice);
-    m_gpuPowerProblem = QString::fromStdString(m_channel->powerProblem());
-    if (!m_channel->sensors())
-        m_gpuProblem = QString::fromStdString(m_channel->problem());
-}
-
 void GpuView::updateDeviceLabel()
 {
     if (m_gpuDevice.pci.empty()) {
@@ -1033,29 +947,11 @@ void GpuView::buildGpuChoice()
     m_gpuChoice->setToolTip(m_device->toolTip());
     m_device->hide();
     connect(m_gpuChoice, &QComboBox::activated, this,
-            [this](int index) { switchGpu(m_gpuChoice->itemData(index).toString()); });
-}
-
-void GpuView::switchGpu(const QString &pci)
-{
-    if (pci.toStdString() == m_gpuDevice.pci)
-        return;
-    // The cards and pages are built for one GPU: remember the choice and
-    // start anew, with the same arguments.
-    QSettings settings;
-    settings.setValue(QStringLiteral("gpu"), pci);
-    settings.sync();
-    if (QProcess::startDetached(QCoreApplication::applicationFilePath(), QCoreApplication::arguments().mid(1)))
-        close();
+            [this](int index) { m_window.switchGpu(m_gpuChoice->itemData(index).toString()); });
 }
 
 void GpuView::changeEvent(QEvent *event)
 {
-    // Also when the window manager changes the state.
-    if (event->type() == QEvent::WindowStateChange) {
-        updateFullScreenButton();
-        updateFrame();
-    }
     if ((event->type() == QEvent::ThemeChange || event->type() == QEvent::PaletteChange) && m_themeButton
         && m_scheme != ColorScheme::Auto) {
         // The desktop's colours changed and the platform theme set its
@@ -1075,47 +971,28 @@ void GpuView::changeEvent(QEvent *event)
         updatePinButton();
         retintSettings();
     }
-    QMainWindow::changeEvent(event);
+    QWidget::changeEvent(event);
 }
 
-void GpuView::updateFrame()
+void GpuView::windowStateChanged()
 {
+    updateFullScreenButton();
     if (!m_clientDecorations)
         return;
-    const bool restore = isMaximized() || isFullScreen();
-    m_maximize->setKind(restore ? WindowButton::Kind::Restore : WindowButton::Kind::Maximize);
-    m_maximize->setToolTip(isFullScreen() ? tr("Leave fullscreen")
-                           : isMaximized() ? tr("Restore")
-                                           : tr("Maximise (F11: fullscreen)"));
-    m_sidebar->setTopLeftRadius(m_frame->isFramed() ? WindowFrame::kRadius : 0);
-    update();
+    const bool full = m_window.isFullScreen(), maximized = m_window.isMaximized();
+    m_maximize->setKind(full || maximized ? WindowButton::Kind::Restore : WindowButton::Kind::Maximize);
+    m_maximize->setToolTip(full ? tr("Leave fullscreen") : maximized ? tr("Restore") : tr("Maximise (F11: fullscreen)"));
+    m_sidebar->setTopLeftRadius(m_window.isFramed() ? WindowFrame::kRadius : 0);
 }
 
-void GpuView::paintEvent(QPaintEvent *event)
+std::vector<QWidget *> GpuView::dragAreas() const
 {
-    if (!m_clientDecorations) {
-        QMainWindow::paintEvent(event);
-        return;
-    }
-    // The window background, with rounded top corners while framed.
-    QPainter p(this);
-    const QColor window = palette().color(QPalette::Window);
-    if (!m_frame->isFramed()) {
-        p.fillRect(rect(), window);
-        return;
-    }
-    const double r = WindowFrame::kRadius;
-    QPainterPath path;
-    path.setFillRule(Qt::WindingFill);
-    path.addRoundedRect(QRectF(rect()).adjusted(0, 0, 0, r), r, r);
-    path.addRect(QRectF(rect()).adjusted(0, r, 0, 0));
-    p.setRenderHint(QPainter::Antialiasing);
-    p.fillPath(path.simplified(), window);
+    return {m_header, m_device, m_badges};
 }
 
 void GpuView::updateFullScreenButton()
 {
-    const bool on = isFullScreen();
+    const bool on = m_window.isFullScreen();
     m_fullScreen->setChecked(on);
     const QIcon icon = tinted(QIcon::fromTheme(on ? QStringLiteral("view-restore")
                                                   : QStringLiteral("view-fullscreen")),
@@ -1126,7 +1003,7 @@ void GpuView::updateFullScreenButton()
 
 void GpuView::resizeEvent(QResizeEvent *event)
 {
-    QMainWindow::resizeEvent(event);
+    QWidget::resizeEvent(event);
     // Below this the sidebar shows its colour squares only.
     m_sidebar->setCollapsed(width() < 1000);
 }
@@ -1521,7 +1398,7 @@ bool GpuView::eventFilter(QObject *watched, QEvent *event)
         QTimer::singleShot(0, this, [this]() { relayoutGrid(); });
     if (watched == m_status && event->type() == QEvent::Resize)
         updateStatusLayout();
-    return QMainWindow::eventFilter(watched, event);
+    return QWidget::eventFilter(watched, event);
 }
 
 void GpuView::updateStatusLayout()
@@ -1567,46 +1444,22 @@ void GpuView::updateMinimumWidth()
         setMinimumWidth(width);
 }
 
-void GpuView::startNvml()
+void GpuView::nvmlOpened(GpuChannel &channel, const QString &name)
 {
-    // One worker for every NVIDIA GPU, the others are done.
-    std::vector<std::string> nvidia;
-    for (const auto &c : m_recorder->gpus()) {
-        const GpuDevice &d = c->device();
-        if (d.driver == "nvidia" && !d.pci.empty())
-            nvidia.push_back(d.pci);
-        else
-            c->setNvml(GpuChannel::NvmlStatus::Unavailable,
-                       (d.pci.empty() ? tr("No PCI address of the GPU") : tr("Not an NVIDIA GPU")).toStdString());
-    }
-    if (m_channel->nvmlStatus() == GpuChannel::NvmlStatus::Unavailable)
-        buildDetails();
-    if (nvidia.empty())
+    if (&channel != m_channel)
         return;
-    m_nvml = NvmlWorker::start(nvidia, this);
-    connect(m_nvml, &NvmlWorker::opened, this,
-            [this](const QString &pci, bool ok, const QString &error, int fans, const QStringList &report,
-                   const QString &name) {
-                GpuChannel *channel = m_recorder->gpu(pci.toStdString());
-                if (!channel)
-                    return;
-                channel->setNvml(ok ? GpuChannel::NvmlStatus::Ok : GpuChannel::NvmlStatus::Unavailable,
-                                 (ok ? report.join(QLatin1Char('\n')) : error).toStdString(), fans);
-                if (channel != m_channel)
-                    return;
-                if (m_gpuName.isEmpty() && !name.isEmpty()) {
-                    m_gpuName = QString::fromStdString(shortModelName(name.toStdString()));
-                    updateDeviceLabel();
-                }
-                for (const auto &r : m_reasonLeds)
-                    m_leds->setLedVisible(r.led, ok);
-                if (ok)
-                    addNvmlCards();
-                buildDetails();
-                updateMinimumWidth();
-                updateStatus();
-            });
-    connect(m_nvml, &NvmlWorker::sampled, this, &GpuView::nvmlSampled);
+    if (m_gpuName.isEmpty() && !name.isEmpty()) {
+        m_gpuName = QString::fromStdString(shortModelName(name.toStdString()));
+        updateDeviceLabel();
+    }
+    const bool ok = channel.nvmlStatus() == GpuChannel::NvmlStatus::Ok;
+    for (const auto &r : m_reasonLeds)
+        m_leds->setLedVisible(r.led, ok);
+    if (ok)
+        addNvmlCards();
+    buildDetails();
+    updateMinimumWidth();
+    updateStatus();
 }
 
 void GpuView::buildLeds()
@@ -1797,7 +1650,7 @@ void GpuView::sampleSystemFans(int64_t now)
     m_fanCard->setExtraValues(extras);
 }
 
-QString GpuView::sensorsConfigPath() const
+QString GpuView::sensorsConfigFile()
 {
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
            + QStringLiteral("/ogkm/gpuwatch-sensors.conf");
@@ -1814,11 +1667,11 @@ void GpuView::watchConfig()
     connect(m_configWatcher, &QFileSystemWatcher::fileChanged, this, changed);
     connect(m_configWatcher, &QFileSystemWatcher::directoryChanged, this, changed);
     const QString settings = QSettings().fileName();
-    for (const QString &dir : {QFileInfo(settings).absolutePath(), QFileInfo(sensorsConfigPath()).absolutePath()}) {
+    for (const QString &dir : {QFileInfo(settings).absolutePath(), QFileInfo(sensorsConfigFile()).absolutePath()}) {
         if (QFileInfo::exists(dir) && !m_configWatcher->directories().contains(dir))
             m_configWatcher->addPath(dir);
     }
-    for (const QString &file : {settings, sensorsConfigPath(), layerConfigPath()}) {
+    for (const QString &file : {settings, sensorsConfigFile(), layerConfigPath()}) {
         if (QFileInfo::exists(file))
             m_configWatcher->addPath(file);
     }
@@ -1827,7 +1680,7 @@ void GpuView::watchConfig()
 void GpuView::reloadConfig()
 {
     // A file replaced by renaming drops out of the watcher: again.
-    for (const QString &file : {QSettings().fileName(), sensorsConfigPath(), layerConfigPath()}) {
+    for (const QString &file : {QSettings().fileName(), sensorsConfigFile(), layerConfigPath()}) {
         if (QFileInfo::exists(file) && !m_configWatcher->files().contains(file))
             m_configWatcher->addPath(file);
     }
@@ -1859,7 +1712,7 @@ void GpuView::reloadConfig()
     // gpuwatch-sensors.conf: names and visibility of the system's fans. A
     // fan newly shown gets its line; one newly hidden keeps it until the
     // next start, its figure goes.
-    QFile file(sensorsConfigPath());
+    QFile file(sensorsConfigFile());
     const QByteArray text = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     if (text != m_sensorsConfig) {
         m_sensorsConfig = text;
@@ -2099,10 +1952,9 @@ void GpuView::sampleCpu(int64_t now)
     }
 }
 
-void GpuView::nvmlSampled(const NvmlSample &s)
+void GpuView::nvmlSampled(GpuChannel &channel, const NvmlSample &s)
 {
-    GpuChannel *channel = m_recorder->addNvml(s, kSampleMs * int64_t(1000000));
-    if (!channel || channel != m_channel)
+    if (&channel != m_channel)
         return;
     if (m_pcieCard) {
         m_pcieCard->setValue(megabytesPerSec(smooth("rx", s.rxBytesPerSec, s.t_ns)), tr("MB/s"));
@@ -2715,11 +2567,9 @@ void GpuView::updateAverages(int64_t now)
     }
 }
 
-void GpuView::sample()
+void GpuView::sample(int64_t now)
 {
-    const int64_t now = monotonicNs();
     m_sampleNs = now;
-    m_recorder->sample(now, kSampleMs * int64_t(1000000));
     sampleCpu(now);
     sampleSystemFans(now);
     sampleMemory(now);
@@ -2860,7 +2710,6 @@ void GpuView::updateStatus()
     m_sources->setSources(sources);
     updateLayerStatus();
 
-    m_recorder->sampleLinks(monotonicNs(), 1'000'000'000);
     if (!m_gpuDevice.pciDir.empty()) {
         const PciLink &link = m_channel->link();
         m_badges->setValue(m_linkBadge,

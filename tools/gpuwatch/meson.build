@@ -21,7 +21,7 @@ core_lib = static_library('gpuwatch-core',
 core_dep = declare_dependency(link_with : core_lib, dependencies : dl_dep,
   include_directories : include_directories('src', 'layer'))
 
-moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/gpuview.h', 'src/nvmlworker.h',
+moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/gpuview.h', 'src/mainwindow.h', 'src/nvmlworker.h',
                                       'src/sensorcard.h'),
                       dependencies : qt6_dep)
 
@@ -31,7 +31,7 @@ executable('gpuwatch',
   files('src/accentstyle.cpp', 'src/chartwidget.cpp', 'src/crosshair.cpp', 'src/detailview.cpp',
         'src/keepabove.cpp',
         'src/headerbadges.cpp', 'src/kpitiles.cpp', 'src/main.cpp',
-        'src/gpuview.cpp',
+        'src/gpuview.cpp', 'src/mainwindow.cpp',
         'src/nvmlworker.cpp', 'src/screenshot.cpp', 'src/sensorcard.cpp', 'src/settingspage.cpp',
         'src/sidebar.cpp',
         'src/statestrip.cpp', 'src/statusleds.cpp', 'src/theme.cpp', 'src/windowframe.cpp'),

@@ -58,6 +58,8 @@ public:
     static constexpr double kRadius = 10;
     // Whether the window shows its border and rounded corners now.
     bool isFramed() const;
+    // More areas that move the window, e.g. of a view added later.
+    void addDragAreas(const std::vector<QWidget *> &areas);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

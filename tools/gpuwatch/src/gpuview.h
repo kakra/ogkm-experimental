@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
-#include <QMainWindow>
+#include <QWidget>
 #include <QIcon>
 #include <QHash>
 #include <QPalette>
@@ -17,6 +17,7 @@
 
 #include "activity.h"
 #include "bottleneck.h"
+#include "mainwindow.h"
 #include "recorder.h"
 #include "ema.h"
 #include "gpudevices.h"
@@ -38,6 +39,7 @@ class FrameClient;
 class FrameClients;
 class GpuChannel;
 class KpiTile;
+class MainWindow;
 class QComboBox;
 class StateStrip;
 class HeaderBadges;
@@ -61,25 +63,32 @@ class WindowFrame;
 // 2 dark), in a colour.
 QIcon schemeIcon(int scheme, const QColor &color, qreal dpr);
 
-class GpuView : public QMainWindow
+// What gpuwatch shows of one GPU, with the CPU and the system beside
+// it: the header, the sidebar with the overview and the pages, and the
+// status bar. It shows what the window's Recorder records.
+class GpuView : public QWidget
 {
     Q_OBJECT
 
 public:
-    struct Options
-    {
-        std::string hwmonDir;   // empty: first hwmon device named "nvidia"
-        std::string procDir = "/proc/driver/nvidia";
-        QString page;           // sidebar name of the start page
-        bool serverDecorations = false;     // force the window manager's frame
-    };
-
-    explicit GpuView(const Options &options, QWidget *parent = nullptr);
+    GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent = nullptr);
     ~GpuView() override;
+
+    GpuChannel &channel() const { return *m_channel; }
+    // Takes in the Recorder's sample taken at now_ns.
+    void sample(int64_t now_ns);
+    // NVML opened for a GPU, or one of its samples; for this view's only.
+    void nvmlOpened(GpuChannel &channel, const QString &name);
+    void nvmlSampled(GpuChannel &channel, const NvmlSample &sample);
+    // The window was maximised, went fullscreen, or back.
+    void windowStateChanged();
+    // The header's areas that move the window.
+    std::vector<QWidget *> dragAreas() const;
+    // gpuwatch-sensors.conf: the names and visibility of the system's fans.
+    static QString sensorsConfigFile();
 
 protected:
     void changeEvent(QEvent *event) override;
-    void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -115,15 +124,11 @@ private:
     bool hasGpu(GpuQuantity quantity) const;
     double gpuValue(GpuQuantity quantity) const;
     void buildCards();
-    void sample();
     void redraw();
     void updateStatus();
     void setRedrawRate(int hz);
-    void startNvml();
     void updateFullScreenButton();
-    void openGpu();
     void buildGpuChoice();
-    void switchGpu(const QString &pci);
     void updateDeviceLabel();
     enum class ColorScheme { Auto, Light, Dark };
     void setColorScheme(ColorScheme scheme);
@@ -137,7 +142,6 @@ private:
     KeepAbove *m_keepAbove = nullptr;
     QIcon tinted(const QIcon &icon, bool checkable = false) const;
     void updateMinimumWidth();
-    void nvmlSampled(const NvmlSample &sample);
     void addNvmlCards();
     // The Fans card: the GPU's fans from NVML and the system's from hwmon,
     // once it is known whether NVML has any.
@@ -302,13 +306,14 @@ private:
     bool m_clientPicked = false;    // by the user, not just the newest
     QStringList m_clientItems;
 
-    Options m_options;
+    MainWindow &m_window;
+    const MainWindow::Options &m_options;
     // The GPUs of the system and a channel for each gpuwatch can read,
     // all recorded whether shown or not (with --hwmon only that one). The
     // shown GPU's channel is without sensors if it has no source gpuwatch
     // can read (m_gpuProblem says why), and empty without a GPU.
     std::vector<GpuDevice> m_gpus;
-    std::unique_ptr<Recorder> m_recorder;
+    Recorder *m_recorder;
     GpuDevice m_gpuDevice;
     GpuChannel *m_channel = nullptr;
     QString m_gpuProblem, m_gpuPowerProblem;
@@ -323,7 +328,6 @@ private:
     QStackedWidget *m_pages = nullptr;
     std::vector<DetailView *> m_details;     // page i + 1
     bool m_detailsBuilt = false;
-    QTimer *m_sampleTimer = nullptr;
     QTimer *m_redrawTimer = nullptr;
     QTimer *m_statusTimer = nullptr;
     QToolButton *m_rateButton = nullptr;
@@ -337,9 +341,7 @@ private:
     QToolButton *m_themeButton = nullptr;
     // Client-side decorations: the header is the title bar.
     bool m_clientDecorations = false;
-    WindowFrame *m_frame = nullptr;
     WindowButton *m_maximize = nullptr;
-    void updateFrame();
     // Saves the current page as PNG (asking where if ask), copies it to
     // the clipboard and says so in the status bar.
     void takeScreenshot(bool ask);
@@ -357,7 +359,6 @@ private:
     double m_selfShare = 0.0 / 0.0;
     void updateSelfText();
     QLabel *m_self = nullptr;
-    NvmlWorker *m_nvml = nullptr;
     StatusLeds *m_leds = nullptr;
     std::vector<ReasonLed> m_reasonLeds;
     HeaderBadges *m_badges = nullptr;
@@ -380,7 +381,6 @@ private:
     // own writes end there.
     void watchConfig();
     void reloadConfig();
-    QString sensorsConfigPath() const;
     class QFileSystemWatcher *m_configWatcher = nullptr;
     QTimer *m_configTimer = nullptr;
     QToolButton *m_smoothButton = nullptr, *m_averageButton = nullptr;

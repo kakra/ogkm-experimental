@@ -214,7 +214,7 @@ SettingsUndo::Values GpuView::settingsValues(bool files) const
     }
     v["app/decorations"] =
         settings.value(QStringLiteral("decorations")).toString() == QLatin1String("server") ? "server" : "client";
-    const ConfigLines sensors(readText(sensorsConfigPath()).toStdString());
+    const ConfigLines sensors(readText(sensorsConfigFile()).toStdString());
     for (const auto &[key, value] : sensors.entries()) {
         if ((startsWith(key, "fan.") || startsWith(key, "temp.")) && !v.count(kSensors + key))
             v[kSensors + key] = value;
@@ -256,13 +256,13 @@ void GpuView::writeSetting(const std::string &key, const std::string &value, boo
         return;
     }
     if (startsWith(key, kSensors)) {
-        ConfigLines config(readText(sensorsConfigPath()).toStdString());
+        ConfigLines config(readText(sensorsConfigFile()).toStdString());
         const std::string k = key.substr(kSensors.size());
         if (value.empty())
             config.remove(k);
         else
             config.set(k, value);
-        writeText(sensorsConfigPath(), QString::fromStdString(config.text()));
+        writeText(sensorsConfigFile(), QString::fromStdString(config.text()));
         // Applied as an edit from outside, which rebuilds the rows.
         m_configTimer->start();
         return;
@@ -643,7 +643,7 @@ QWidget *GpuView::buildSettingsPage()
             tr("Fans and temperatures of the board's chips and drives, as hwmon reports them. Their channels have "
                "no fixed meaning: name them after the headers they are on. Kept in %1; entries of sensors that are "
                "not present stay there until removed.")
-                .arg(QDir::toNativeSeparators(sensorsConfigPath())));
+                .arg(QDir::toNativeSeparators(sensorsConfigFile())));
     auto *sensors = new QWidget(block);
     m_sensorRows = new QVBoxLayout(sensors);
     m_sensorRows->setContentsMargins(0, 0, 0, 0);

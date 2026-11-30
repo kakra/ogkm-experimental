@@ -225,6 +225,14 @@ WindowFrame::WindowFrame(QMainWindow *window, std::vector<QWidget *> dragAreas)
     updateOverlay();
 }
 
+void WindowFrame::addDragAreas(const std::vector<QWidget *> &areas)
+{
+    for (QWidget *area : areas) {
+        m_dragAreas.push_back(area);
+        area->installEventFilter(this);
+    }
+}
+
 bool WindowFrame::isFramed() const
 {
     return !(m_window->windowState() & (Qt::WindowMaximized | Qt::WindowFullScreen));

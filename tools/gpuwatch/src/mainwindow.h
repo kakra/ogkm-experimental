@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <QByteArray>
+#include <QMainWindow>
+#include <QString>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "gpudevices.h"
+#include "nvml.h"
+
+class GpuChannel;
+class GpuView;
+class KeepAbove;
+class NvmlWorker;
+class QStackedWidget;
+class QTimer;
+class Recorder;
+class WindowFrame;
+
+// gpuwatch's window: the frame around the view of the shown GPU. It owns
+// what all views share: the Recorder with a channel for every GPU it can
+// read, NVML, the sampling, and the window itself (its own title bar,
+// fullscreen, keeping it above).
+class MainWindow : public QMainWindow
+{
+    Q_OBJECT
+
+public:
+    struct Options
+    {
+        std::string hwmonDir;   // empty: first hwmon device named "nvidia"
+        std::string procDir = "/proc/driver/nvidia";
+        QString page;           // sidebar name of the start page
+        bool serverDecorations = false;     // force the window manager's frame
+    };
+
+    explicit MainWindow(const Options &options, QWidget *parent = nullptr);
+    ~MainWindow() override;
+
+    // For the views.
+    const Options &options() const { return m_options; }
+    Recorder &recorder() { return *m_recorder; }
+    // The GPUs of the system, and why none is shown where there is none.
+    const std::vector<GpuDevice> &gpus() const { return m_gpus; }
+    const QString &noGpuReason() const { return m_noGpu; }
+    // gpuwatch-sensors.conf as read at the start.
+    const QByteArray &sensorsConfig() const { return m_sensorsConfig; }
+    // Whether the window draws its own title bar and frame.
+    bool clientDecorations() const { return m_clientDecorations; }
+    bool isFramed() const;
+    KeepAbove *keepAbove() const { return m_keepAbove; }
+    // The header's widgets that move the window.
+    void addDragAreas(const std::vector<QWidget *> &areas);
+    void toggleMaximized();
+    void setFullScreen(bool on);
+    // Shows the GPU at the PCI address.
+    void switchGpu(const QString &pci);
+
+protected:
+    void changeEvent(QEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
+
+private:
+    // The GPUs, a channel for each gpuwatch can read (with --hwmon only
+    // that one), and which one to show.
+    GpuChannel *openGpus();
+    void startNvml();
+    void nvmlOpened(const QString &pci, bool ok, const QString &error, int fans, const QStringList &report,
+                    const QString &name);
+    void nvmlSampled(const NvmlSample &sample);
+    void sample();
+
+    Options m_options;
+    bool m_clientDecorations = false;
+    QByteArray m_sensorsConfig;
+    std::unique_ptr<Recorder> m_recorder;
+    std::vector<GpuDevice> m_gpus;
+    QString m_noGpu;
+    NvmlWorker *m_nvml = nullptr;
+    GpuView *m_view = nullptr;
+    WindowFrame *m_frame = nullptr;
+    KeepAbove *m_keepAbove = nullptr;
+    QTimer *m_sampleTimer = nullptr;
+    QTimer *m_linkTimer = nullptr;
+};
