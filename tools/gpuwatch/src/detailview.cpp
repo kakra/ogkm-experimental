@@ -5,6 +5,7 @@
 #include <QButtonGroup>
 #include <QFont>
 #include <QPainter>
+#include <QSettings>
 #include <QStackedWidget>
 #include <QMouseEvent>
 #include <QTimer>
@@ -358,8 +359,10 @@ void DetailView::addReference(const QString &label, SensorCard *source, std::vec
         b->setVisible(m_refs.size() > 1);
 
     m_refPanel->show();
-    if (m_ref < 0)
-        showReference(0);
+    // The choice of the last run, else the first.
+    const QString chosen = QSettings().value(QStringLiteral("reference/") + m_card->title()).toString();
+    if (m_ref < 0 || label == chosen)
+        showReference(index, false);
 }
 
 void DetailView::addStateStrip(std::vector<StateStrip::Row> rows)
@@ -390,9 +393,11 @@ void DetailView::changeEvent(QEvent *event)
     QWidget::changeEvent(event);
 }
 
-void DetailView::showReference(int index)
+void DetailView::showReference(int index, bool remember)
 {
     m_ref = index;
+    if (remember)
+        QSettings().setValue(QStringLiteral("reference/") + m_card->title(), m_refs[size_t(index)].label);
     const Reference &r = m_refs[size_t(index)];
     m_refCharts->setCurrentIndex(index);
     m_chipGroup->button(index)->setChecked(true);

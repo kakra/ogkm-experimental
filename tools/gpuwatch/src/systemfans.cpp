@@ -41,15 +41,16 @@ std::vector<std::string> listDir(const std::string &dir)
     return names;
 }
 
-// fanN_input files of a directory, in channel order.
-std::vector<int> fanChannels(const std::string &dir)
+// <prefix>N_input files of a directory, in channel order.
+std::vector<int> channelsOf(const std::string &dir, const std::string &prefix)
 {
     std::vector<int> channels;
     for (const std::string &file : listDir(dir)) {
-        if (file.compare(0, 3, "fan") != 0 || file.size() < 10 || file.compare(file.size() - 6, 6, "_input") != 0)
+        if (file.compare(0, prefix.size(), prefix) != 0 || file.size() < prefix.size() + 7
+            || file.compare(file.size() - 6, 6, "_input") != 0)
             continue;
         char *end = nullptr;
-        const long n = std::strtol(file.c_str() + 3, &end, 10);
+        const long n = std::strtol(file.c_str() + prefix.size(), &end, 10);
         if (n > 0 && std::string(end) == "_input")
             channels.push_back(int(n));
     }
@@ -72,7 +73,7 @@ std::map<std::string, std::string> SystemFans::parseConfig(const std::string &te
         if (eq == std::string::npos)
             continue;
         const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
-        if (key.compare(0, 4, "fan.") == 0 && !value.empty())
+        if ((key.compare(0, 4, "fan.") == 0 || key.compare(0, 5, "temp.") == 0) && !value.empty())
             config[key] = value;
     }
     return config;
@@ -91,7 +92,7 @@ SystemFans::SystemFans(const std::string &root, const std::string &config, const
         const std::string chip = readLine(dir + "/name");
         if (chip.empty() || std::find(skip.begin(), skip.end(), chip) != skip.end())
             continue;
-        for (int n : fanChannels(dir)) {
+        for (int n : channelsOf(dir, "fan")) {
             Fan fan;
             fan.chip = chip;
             fan.channel = "fan" + std::to_string(n);
@@ -126,4 +127,56 @@ bool SystemFans::read(std::vector<double> &rpm)
         }
     }
     return appeared;
+}
+
+SystemTemps::SystemTemps(const std::string &root, const std::string &config, const std::vector<std::string> &skip)
+{
+    const auto names = SystemFans::parseConfig(config);
+    std::vector<std::string> devices = listDir(root);
+    std::sort(devices.begin(), devices.end(), [](const std::string &a, const std::string &b) {
+        return a.size() != b.size() ? a.size() < b.size() : a < b;
+    });
+    for (const std::string &dev : devices) {
+        const std::string dir = root + "/" + dev;
+        const std::string chip = readLine(dir + "/name");
+        if (chip.empty() || std::find(skip.begin(), skip.end(), chip) != skip.end())
+            continue;
+        for (int n : channelsOf(dir, "temp")) {
+            Sensor s;
+            s.chip = chip;
+            s.channel = "temp" + std::to_string(n);
+            s.input = dir + "/" + s.channel + "_input";
+            const std::string label = readLine(dir + "/" + s.channel + "_label");
+            const bool drive = chip == "nvme" || chip == "drivetemp";
+            s.name = label.empty() ? chip + " " + s.channel : drive ? chip + " " + label : label;
+            s.group = drive ? Group::Drives : label.compare(0, 4, "PECI") == 0 ? Group::Chips : Group::Board;
+            if (auto it = names.find("temp." + chip + "." + s.channel + ".group"); it != names.end())
+                s.group = it->second == "chips" ? Group::Chips : it->second == "drives" ? Group::Drives : Group::Board;
+            if (auto it = names.find("temp." + chip + "." + s.channel); it != names.end()) {
+                if (it->second == "-") {
+                    s.hidden = true;
+                } else {
+                    s.name = it->second;
+                    s.configured = true;
+                }
+            }
+            m_sensors.push_back(std::move(s));
+        }
+    }
+}
+
+void SystemTemps::read(std::vector<double> &celsius)
+{
+    celsius.assign(m_sensors.size(), NAN);
+    for (size_t i = 0; i < m_sensors.size(); ++i) {
+        const std::string text = readLine(m_sensors[i].input);
+        if (!text.empty())
+            celsius[i] = std::strtod(text.c_str(), nullptr) / 1000.0;
+        if (!m_decided) {
+            Sensor &s = m_sensors[i];
+            s.visible = !s.hidden
+                        && (s.configured || (celsius[i] >= kMinPlausible && celsius[i] <= kMaxPlausible));
+        }
+    }
+    m_decided = true;
 }

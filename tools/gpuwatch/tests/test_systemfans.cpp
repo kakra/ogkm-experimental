@@ -78,6 +78,47 @@ private slots:
         QVERIFY(!f[4].visible());
         QCOMPARE(rpm[2], 0.0);
     }
+    void showsPlausibleBoardTemperatures()
+    {
+        QTemporaryDir dir;
+        const std::string root = dir.path().toStdString();
+        for (const char *d : {"/hwmon1", "/hwmon2", "/hwmon3"})
+            mkdir((root + d).c_str(), 0755);
+        write(root + "/hwmon1/name", "coretemp\n");
+        write(root + "/hwmon1/temp1_input", "60000\n");
+        write(root + "/hwmon2/name", "nct6798\n");
+        write(root + "/hwmon2/temp1_input", "47000\n");
+        write(root + "/hwmon2/temp1_label", "SYSTIN\n");
+        write(root + "/hwmon2/temp3_input", "6000\n");
+        write(root + "/hwmon2/temp3_label", "AUXTIN0\n");
+        write(root + "/hwmon2/temp6_input", "-1000\n");
+        write(root + "/hwmon2/temp7_input", "83500\n");
+        write(root + "/hwmon2/temp7_label", "PECI Agent 0\n");
+        write(root + "/hwmon3/name", "nvme\n");
+        write(root + "/hwmon3/temp1_input", "40000\n");
+
+        SystemTemps temps(root, "temp.nct6798.temp7 = -\ntemp.nct6798.temp6.group = drives\n");
+        const auto &s = temps.sensors();
+        QCOMPARE(s.size(), size_t(5));      // coretemp left out
+        QCOMPARE(int(s[0].group), int(SystemTemps::Group::Board));
+        QCOMPARE(int(s[2].group), int(SystemTemps::Group::Drives));   // configured
+        QCOMPARE(int(s[3].group), int(SystemTemps::Group::Chips));    // PECI
+        QCOMPARE(int(s[4].group), int(SystemTemps::Group::Drives));
+        QCOMPARE(s[4].name, std::string("nvme temp1"));
+        std::vector<double> c;
+        temps.read(c);
+        QCOMPARE(c[0], 47.0);
+        QVERIFY(s[0].visible);              // SYSTIN
+        QVERIFY(!s[1].visible);             // AUXTIN0 at 6 °C: not connected
+        QVERIFY(!s[2].visible);             // -1 °C
+        QCOMPARE(s[2].name, std::string("nct6798 temp6"));
+        QVERIFY(!s[3].visible);             // hidden by the configuration
+        QVERIFY(s[4].visible);              // the drive at 40 °C
+        // Decided once: a later odd reading doesn't hide it.
+        write(root + "/hwmon2/temp1_input", "5000\n");
+        temps.read(c);
+        QVERIFY(s[0].visible);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestSystemFans)

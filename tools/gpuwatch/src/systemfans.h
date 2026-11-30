@@ -50,3 +50,37 @@ public:
 private:
     std::vector<Fan> m_fans;
 };
+
+// The temperatures of the same chips (the board's Super I/O, NVMe drives
+// optionally), for charts next to the fans. Super I/O chips have inputs
+// that nothing is connected to; they read nonsense such as -1 or 6 °C.
+// A sensor shows if its first reading lies between kMinPlausible and
+// kMaxPlausible °C, or if the configuration names it; "temp.<chip>.<channel>
+// = -" hides it, as for fans.
+class SystemTemps
+{
+public:
+    static constexpr double kMinPlausible = 10, kMaxPlausible = 120;
+    // Chips (the CPU's PECI reading beside GPU and CPU package), the board
+    // (the Super I/O's other inputs) and drives (NVMe, drivetemp); by
+    // name and label, "temp.<chip>.<channel>.group = board" overrides.
+    enum class Group { Chips, Board, Drives };
+    struct Sensor
+    {
+        std::string chip, channel, name, input;
+        bool configured = false, hidden = false;
+        bool visible = false;   // decided at the first read
+        Group group = Group::Board;
+    };
+    // Sensors of the hwmon devices below root, except those named in skip
+    // (the GPU and the CPU's cores have their own charts).
+    explicit SystemTemps(const std::string &root = "/sys/class/hwmon", const std::string &config = std::string(),
+                         const std::vector<std::string> &skip = {"nvidia", "coretemp"});
+    const std::vector<Sensor> &sensors() const { return m_sensors; }
+    // In °C, NaN if unreadable; the first call decides which show.
+    void read(std::vector<double> &celsius);
+
+private:
+    std::vector<Sensor> m_sensors;
+    bool m_decided = false;
+};

@@ -96,7 +96,8 @@ private:
     QStackedWidget *m_refCharts = nullptr;
     std::vector<Reference> m_refs;
     int m_ref = -1;
-    void showReference(int index);
+    // Shows reference index; remember keeps the choice for the next run.
+    void showReference(int index, bool remember = true);
 
     // The crosshair, set at most every 16 ms.
     void track(QWidget *on);

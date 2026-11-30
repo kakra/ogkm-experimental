@@ -614,6 +614,11 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
             m_systemFanStores.push_back(newStore());
         m_systemFanShown.assign(m_systemFans->fans().size(), false);
         m_systemFanColors.assign(m_systemFans->fans().size(), Category::Bus);
+        // The board's temperatures: which show is decided by a first read.
+        m_systemTemps = std::make_unique<SystemTemps>("/sys/class/hwmon", text.toStdString());
+        m_systemTemps->read(m_systemTempValues);
+        for (size_t i = 0; i < m_systemTemps->sensors().size(); ++i)
+            m_systemTempStores.push_back(newStore());
     }
     buildCards();
     buildLeds();
@@ -1231,7 +1236,6 @@ void MainWindow::buildDetails()
         {tr("Clocks"), tr("Power"), tr("Power"), {0}},
         {tr("Temperature"), tr("Fans"), tr("Fans"), {}},
         {tr("Temperature"), tr("Power"), tr("Power"), {0}},
-        {tr("Fans"), tr("Temperature"), tr("Temperature"), {0}},
         {tr("Utilization"), tr("GPU clock"), tr("Clocks"), {0}},
         {tr("Memory"), tr("Driver events"), tr("Driver events"), {}},
         {tr("PCIe"), tr("Video memory"), tr("Memory"), {0}},
@@ -1247,6 +1251,40 @@ void MainWindow::buildDetails()
         if (!page || !source)
             continue;
         page->addReference(r.label, source->card(), r.only, source->series().front());
+    }
+
+    // The Fans page: the temperatures the fans answer to, in groups with a
+    // chip each: Chips (GPU, CPU package, PECI), Board (the Super I/O's
+    // plausible inputs), Drives (where there are).
+    if (auto *fans = find(tr("Fans"))) {
+        m_tempsRefCard = new SensorCard(tr("Temperatures"), QString(), Category::Temperature, this);
+        m_tempsRefCard->hide();
+        m_tempsRefCard->chart()->setRange(20, 100, tr("°C"));
+        std::vector<int> groups[3];
+        std::vector<DetailView::Series> values[3];
+        auto add = [&](int group, const SeriesStore *store, Category color, const QString &name) {
+            groups[group].push_back(int(m_tempsRefCard->chart()->series().size()));
+            m_tempsRefCard->chart()->addSeries({store, color, ChartSeries::Kind::Gauge, false});
+            values[group].push_back({name, store, tr("°C"), 1});
+        };
+        if (auto *temp = find(tr("Temperature")))
+            add(0, temp->series().front().store, Category::Temperature, tr("GPU"));
+        if (m_cpuSensors.hasTemperature())
+            add(0, m_cpuTempStore, Category::Clock, tr("CPU package"));
+        static const Category colors[] = {Category::Bus, Category::FixHits, Category::UtilizationAlt,
+                                          Category::Memory, Category::FanAlt, Category::ClockAlt};
+        size_t n = 0;
+        for (size_t i = 0; i < m_systemTemps->sensors().size(); ++i) {
+            const auto &sensor = m_systemTemps->sensors()[i];
+            if (sensor.visible)
+                add(int(sensor.group), m_systemTempStores[i], colors[n++ % 6], QString::fromStdString(sensor.name));
+        }
+        const QString labels[] = {tr("Chips"), tr("Board"), tr("Drives")};
+        for (int g = 0; g < 3; ++g) {
+            // Its figure: the CPU package for Chips, else the group's first.
+            if (!groups[g].empty())
+                fans->addReference(labels[g], m_tempsRefCard, groups[g], values[g][g == 0 && values[g].size() > 1 ? 1 : 0]);
+        }
     }
 
     // State strips: clock event reasons, thermal ones only for Temperature,
@@ -1617,6 +1655,12 @@ void MainWindow::sampleSystemFans(int64_t now)
         lines << tr("%1: %2 rpm").arg(QString::fromStdString(f.name), number(m_systemFanRpm[i]));
     }
     m_fanStopActivity.add(now, stopped, interval);
+    // The board's temperatures, for the Fans page.
+    if (m_systemTemps) {
+        m_systemTemps->read(m_systemTempValues);
+        for (size_t i = 0; i < m_systemTempStores.size(); ++i)
+            m_systemTempStores[i]->add(now, m_systemTempValues[i], interval);
+    }
     if (!m_fanCard)
         return;
     m_fanCard->setToolTip(lines.join(QLatin1Char('\n')));
@@ -2528,6 +2572,8 @@ void MainWindow::redraw()
     }
     for (SensorCard *card : m_memoryRefCards)
         card->chart()->setNow(now);
+    if (m_tempsRefCard)
+        m_tempsRefCard->chart()->setNow(now);
     for (SensorCard *card : {m_gpuShareCard, m_waitCard}) {
         if (card)
             card->chart()->setNow(now);

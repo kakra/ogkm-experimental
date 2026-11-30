@@ -376,6 +376,11 @@ private:
     std::vector<double> m_systemFanRpm;
     std::vector<Category> m_systemFanColors;    // of their lines, once shown
     bool m_systemFanThird = false;              // the third large value is a system fan's
+    // The board's temperatures (Super I/O), for the Fans page.
+    std::unique_ptr<SystemTemps> m_systemTemps;
+    std::vector<SeriesStore *> m_systemTempStores;
+    std::vector<double> m_systemTempValues;
+    SensorCard *m_tempsRefCard = nullptr;
     // Every line of a chart has a figure: warns about cards that don't.
     void checkHeadValues() const;
     int m_fanTick = 0;
