@@ -79,7 +79,13 @@ Nvml::~Nvml()
     close();
 }
 
-bool Nvml::open(const std::string &pciAddress, std::string &error, const char *library)
+std::string Nvml::text(int result) const
+{
+    return std::string(m_api && m_api->errorString ? m_api->errorString(result) : "error ")
+           + " (" + std::to_string(result) + ")";
+}
+
+bool Nvml::load(std::string &error, const char *library)
 {
     close();
     m_lib = dlopen(library, RTLD_NOW | RTLD_LOCAL);
@@ -117,79 +123,83 @@ bool Nvml::open(const std::string &pciAddress, std::string &error, const char *l
         close();
         return false;
     }
-    auto text = [this](nvmlReturn_t r) {
-        return std::string(m_api->errorString ? m_api->errorString(r) : "error ")
-               + " (" + std::to_string(r) + ")";
-    };
     if (nvmlReturn_t r = m_api->init(); r != NVML_SUCCESS) {
         error = "nvmlInit: " + text(r);
         close();
         return false;
     }
     m_initialized = true;
-    nvmlDevice_t device = nullptr;
-    if (nvmlReturn_t r = m_api->handleByPciBusId(pciAddress.c_str(), &device);
-        r != NVML_SUCCESS || !device) {
-        error = "no NVML device at " + pciAddress + ": " + text(r);
-        close();
-        return false;
+    return true;
+}
+
+int Nvml::addDevice(const std::string &pciAddress, std::string &error)
+{
+    if (!m_initialized) {
+        error = "NVML is not loaded";
+        return -1;
     }
-    m_device = device;
+    nvmlDevice_t handle = nullptr;
+    if (nvmlReturn_t r = m_api->handleByPciBusId(pciAddress.c_str(), &handle);
+        r != NVML_SUCCESS || !handle) {
+        error = "no NVML device at " + pciAddress + ": " + text(r);
+        return -1;
+    }
+    Device d;
+    d.handle = handle;
+    d.pci = pciAddress;
     if (m_api->name) {
         char name[96] = {};     // NVML_DEVICE_NAME_V2_BUFFER_SIZE
-        if (m_api->name(m_device, name, sizeof(name)) == NVML_SUCCESS)
-            m_name = name;
+        if (m_api->name(handle, name, sizeof(name)) == NVML_SUCCESS)
+            d.name = name;
     }
 
     // Try each query once, so read() only calls what works.
     auto check = [&](const char *what, bool present, nvmlReturn_t r) {
-        m_report.push_back(std::string(what) + ": "
+        d.report.push_back(std::string(what) + ": "
                            + (!present ? std::string("missing") : r == NVML_SUCCESS ? "OK" : text(r)));
         return present && r == NVML_SUCCESS;
     };
     unsigned long long reasons = 0;
-    if (!check("clock event reasons", m_api->clocksEventReasons != nullptr,
-               m_api->clocksEventReasons ? m_api->clocksEventReasons(m_device, &reasons) : 0))
-        m_api->clocksEventReasons = nullptr;
+    d.reasons = check("clock event reasons", m_api->clocksEventReasons != nullptr,
+                      m_api->clocksEventReasons ? m_api->clocksEventReasons(handle, &reasons) : 0);
     int pstate = 0;
-    if (!check("performance state", m_api->performanceState != nullptr,
-               m_api->performanceState ? m_api->performanceState(m_device, &pstate) : 0))
-        m_api->performanceState = nullptr;
+    d.pstate = check("performance state", m_api->performanceState != nullptr,
+                     m_api->performanceState ? m_api->performanceState(handle, &pstate) : 0);
     unsigned int n = 0;
-    if (check("fan count", m_api->numFans != nullptr,
-              m_api->numFans ? m_api->numFans(m_device, &n) : 0)
+    if (check("fan count", m_api->numFans != nullptr, m_api->numFans ? m_api->numFans(handle, &n) : 0)
         && m_api->fanSpeed) {
         unsigned int speed = 0;
-        if (check("fan speed", true, m_api->fanSpeed(m_device, 0, &speed)))
-            m_fans = int(n);
+        if (check("fan speed", true, m_api->fanSpeed(handle, 0, &speed)))
+            d.fans = int(n);
     }
     unsigned int replay = 0;
-    if (!check("PCIe replay counter", m_api->pcieReplayCounter != nullptr,
-               m_api->pcieReplayCounter ? m_api->pcieReplayCounter(m_device, &replay) : 0))
-        m_api->pcieReplayCounter = nullptr;
+    d.replay = check("PCIe replay counter", m_api->pcieReplayCounter != nullptr,
+                     m_api->pcieReplayCounter ? m_api->pcieReplayCounter(handle, &replay) : 0);
     if (m_api->fieldValues) {
         nvmlFieldValue_t f[2] = {};
         f[0].fieldId = NVML_FI_DEV_PCIE_COUNT_TX_BYTES;
         f[1].fieldId = NVML_FI_DEV_PCIE_COUNT_RX_BYTES;
-        nvmlReturn_t r = m_api->fieldValues(m_device, 2, f);
+        nvmlReturn_t r = m_api->fieldValues(handle, 2, f);
         if (r == NVML_SUCCESS)
             r = f[0].nvmlReturn != NVML_SUCCESS ? f[0].nvmlReturn : f[1].nvmlReturn;
-        m_pcieCounters = check("PCIe byte counters", true, r)
+        d.pcieCounters = check("PCIe byte counters", true, r)
                          && f[0].valueType == NVML_VALUE_TYPE_UNSIGNED_INT
                          && f[1].valueType == NVML_VALUE_TYPE_UNSIGNED_INT;
     } else {
         check("PCIe byte counters", false, 0);
     }
-    if (!m_pcieCounters && m_api->pcieThroughput) {
+    if (!d.pcieCounters && m_api->pcieThroughput) {
         unsigned int kb = 0;
-        if (!check("PCIe throughput", true, m_api->pcieThroughput(m_device, NVML_PCIE_UTIL_TX_BYTES, &kb)))
-            m_api->pcieThroughput = nullptr;
+        d.pcieThroughput =
+            check("PCIe throughput", true, m_api->pcieThroughput(handle, NVML_PCIE_UTIL_TX_BYTES, &kb));
     }
-    return true;
+    m_devices.push_back(std::move(d));
+    return int(m_devices.size()) - 1;
 }
 
 void Nvml::close()
 {
+    m_devices.clear();
     if (m_initialized)
         m_api->shutdown();
     m_initialized = false;
@@ -198,35 +208,31 @@ void Nvml::close()
     if (m_lib)
         dlclose(m_lib);
     m_lib = nullptr;
-    m_device = nullptr;
-    m_fans = 0;
-    m_name.clear();
-    m_pcieCounters = false;
-    m_haveLastCounters = false;
-    m_report.clear();
 }
 
-NvmlSample Nvml::read(bool slow)
+NvmlSample Nvml::read(int device, bool slow)
 {
     NvmlSample s;
     s.t_ns = monotonicNs();
-    if (!isOpen())
+    if (device < 0 || device >= deviceCount())
         return s;
+    Device &d = m_devices[size_t(device)];
+    s.pci = d.pci;
 
-    if (m_api->clocksEventReasons) {
+    if (d.reasons) {
         unsigned long long reasons = 0;
-        if (m_api->clocksEventReasons(m_device, &reasons) == NVML_SUCCESS) {
+        if (m_api->clocksEventReasons(d.handle, &reasons) == NVML_SUCCESS) {
             s.haveReasons = true;
             s.reasons = reasons;
         }
     }
-    if (m_api->performanceState) {
+    if (d.pstate) {
         int p = NVML_PSTATE_UNKNOWN;
-        if (m_api->performanceState(m_device, &p) == NVML_SUCCESS && p >= 0 && p < 16)
+        if (m_api->performanceState(d.handle, &p) == NVML_SUCCESS && p >= 0 && p < 16)
             s.pstate = p;
     }
 
-    if (m_pcieCounters) {
+    if (d.pcieCounters) {
         // Cumulative 32-bit byte counters: cheap, and nothing between two
         // readings is lost. They wrap after 4 GiB, so the reader has to
         // come by more often than that at full link speed.
@@ -234,39 +240,39 @@ NvmlSample Nvml::read(bool slow)
         f[0].fieldId = NVML_FI_DEV_PCIE_COUNT_TX_BYTES;
         f[1].fieldId = NVML_FI_DEV_PCIE_COUNT_RX_BYTES;
         const int64_t now = monotonicNs();
-        if (m_api->fieldValues(m_device, 2, f) == NVML_SUCCESS && f[0].nvmlReturn == NVML_SUCCESS
+        if (m_api->fieldValues(d.handle, 2, f) == NVML_SUCCESS && f[0].nvmlReturn == NVML_SUCCESS
             && f[1].nvmlReturn == NVML_SUCCESS) {
-            if (m_haveLastCounters) {
-                const double dt = double(now - m_lastCounterNs) / 1e9;
-                s.txBytesPerSec = counterRate(m_lastTx, f[0].value.uiVal, dt);
-                s.rxBytesPerSec = counterRate(m_lastRx, f[1].value.uiVal, dt);
+            if (d.haveLastCounters) {
+                const double dt = double(now - d.lastCounterNs) / 1e9;
+                s.txBytesPerSec = counterRate(d.lastTx, f[0].value.uiVal, dt);
+                s.rxBytesPerSec = counterRate(d.lastRx, f[1].value.uiVal, dt);
             }
-            m_lastTx = f[0].value.uiVal;
-            m_lastRx = f[1].value.uiVal;
-            m_lastCounterNs = now;
-            m_haveLastCounters = true;
+            d.lastTx = f[0].value.uiVal;
+            d.lastRx = f[1].value.uiVal;
+            d.lastCounterNs = now;
+            d.haveLastCounters = true;
         } else {
-            m_haveLastCounters = false;
+            d.haveLastCounters = false;
         }
-    } else if (m_api->pcieThroughput && slow) {
+    } else if (d.pcieThroughput && slow) {
         // Sampled over about 20 ms per direction, in KB/s.
         unsigned int tx = 0, rx = 0;
-        if (m_api->pcieThroughput(m_device, NVML_PCIE_UTIL_TX_BYTES, &tx) == NVML_SUCCESS)
+        if (m_api->pcieThroughput(d.handle, NVML_PCIE_UTIL_TX_BYTES, &tx) == NVML_SUCCESS)
             s.txBytesPerSec = tx * 1024.0;
-        if (m_api->pcieThroughput(m_device, NVML_PCIE_UTIL_RX_BYTES, &rx) == NVML_SUCCESS)
+        if (m_api->pcieThroughput(d.handle, NVML_PCIE_UTIL_RX_BYTES, &rx) == NVML_SUCCESS)
             s.rxBytesPerSec = rx * 1024.0;
     }
 
     if (slow) {
-        for (int i = 0; i < m_fans; ++i) {
+        for (int i = 0; i < d.fans; ++i) {
             unsigned int speed = 0;
-            s.fanPercent.push_back(m_api->fanSpeed(m_device, unsigned(i), &speed) == NVML_SUCCESS
+            s.fanPercent.push_back(m_api->fanSpeed(d.handle, unsigned(i), &speed) == NVML_SUCCESS
                                        ? double(speed)
                                        : std::nan(""));
         }
-        if (m_api->pcieReplayCounter) {
+        if (d.replay) {
             unsigned int replay = 0;
-            if (m_api->pcieReplayCounter(m_device, &replay) == NVML_SUCCESS)
+            if (m_api->pcieReplayCounter(d.handle, &replay) == NVML_SUCCESS)
                 s.replayCounter = replay;
         }
     }

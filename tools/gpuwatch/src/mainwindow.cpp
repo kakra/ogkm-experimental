@@ -1572,9 +1572,9 @@ void MainWindow::startNvml()
         buildDetails();
         return;
     }
-    m_nvml = NvmlWorker::start(m_gpuDevice.pci, this);
+    m_nvml = NvmlWorker::start({m_gpuDevice.pci}, this);
     connect(m_nvml, &NvmlWorker::opened, this,
-            [this](bool ok, const QString &error, int fans, const QStringList &report,
+            [this](const QString &, bool ok, const QString &error, int fans, const QStringList &report,
                    const QString &name) {
                 if (m_gpuName.isEmpty() && !name.isEmpty()) {
                     m_gpuName = QString::fromStdString(shortModelName(name.toStdString()));

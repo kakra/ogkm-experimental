@@ -1,13 +1,25 @@
 # SPDX-License-Identifier: MIT
 qt6_test_dep = dependency('qt6', modules : ['Core', 'Test'], include_type : 'system')
 
-foreach name : ['activity', 'bottleneck', 'configlines', 'cpusensors', 'ema', 'frameclients', 'framering', 'gpuchannel', 'gpudevices', 'gpuinfo', 'gpuquantity', 'hwmon', 'intelgpu', 'labelmode', 'memstats', 'nvml', 'pcilink', 'pressure', 'proccounters', 'seriesstore', 'settingsundo', 'statusfit', 'systemfans', 'threadcpu', 'timeaxis']
+foreach name : ['activity', 'bottleneck', 'configlines', 'cpusensors', 'ema', 'frameclients', 'framering', 'gpuchannel', 'gpudevices', 'gpuinfo', 'gpuquantity', 'hwmon', 'intelgpu', 'labelmode', 'memstats', 'pcilink', 'pressure', 'proccounters', 'seriesstore', 'settingsundo', 'statusfit', 'systemfans', 'threadcpu', 'timeaxis']
   src = files('test_@0@.cpp'.format(name))
   test(name,
     executable('test_' + name,
       src, qt6.compile_moc(sources : src, dependencies : qt6_test_dep),
       dependencies : [qt6_test_dep, core_dep]))
 endforeach
+
+# NVML against a fake library with two GPUs, loaded with dlopen as the
+# real one.
+fake_nvml = shared_module('fakenvml', files('fakenvml.cpp'),
+  gnu_symbol_visibility : 'hidden')
+src = files('test_nvml.cpp')
+test('nvml',
+  executable('test_nvml',
+    src, qt6.compile_moc(sources : src, dependencies : qt6_test_dep),
+    cpp_args : ['-DFAKE_NVML="@0@"'.format(fake_nvml.full_path())],
+    dependencies : [qt6_test_dep, core_dep]),
+  depends : fake_nvml)
 
 # The layer's list of programs to leave out.
 src = files('test_layerblacklist.cpp')

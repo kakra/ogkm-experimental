@@ -4,17 +4,17 @@
 #include <QThread>
 #include <QTimer>
 
-NvmlWorker::NvmlWorker(const std::string &pciAddress)
-    : m_pciAddress(pciAddress)
+NvmlWorker::NvmlWorker(const std::vector<std::string> &pciAddresses)
+    : m_pciAddresses(pciAddresses)
 {
 }
 
 NvmlWorker::~NvmlWorker() = default;
 
-NvmlWorker *NvmlWorker::start(const std::string &pciAddress, QObject *owner)
+NvmlWorker *NvmlWorker::start(const std::vector<std::string> &pciAddresses, QObject *owner)
 {
     qRegisterMetaType<NvmlSample>();
-    auto *worker = new NvmlWorker(pciAddress);
+    auto *worker = new NvmlWorker(pciAddresses);
     auto *thread = new QThread(owner);
     thread->setObjectName(QStringLiteral("nvml"));
     worker->m_thread = thread;
@@ -37,14 +37,21 @@ void NvmlWorker::stop()
 
 void NvmlWorker::open()
 {
-    std::string error;
-    const bool ok = m_nvml.open(m_pciAddress, error);
-    QStringList report;
-    for (const auto &line : m_nvml.report())
-        report << QString::fromStdString(line);
-    emit opened(ok, QString::fromStdString(error), m_nvml.fanCount(), report,
-                QString::fromStdString(m_nvml.name()));
-    if (!ok)
+    std::string loadError;
+    const bool loaded = m_nvml.load(loadError);
+    for (const auto &pci : m_pciAddresses) {
+        std::string error = loadError;
+        const int device = loaded ? m_nvml.addDevice(pci, error) : -1;
+        QStringList report;
+        if (device >= 0) {
+            for (const auto &line : m_nvml.report(device))
+                report << QString::fromStdString(line);
+        }
+        emit opened(QString::fromStdString(pci), device >= 0, QString::fromStdString(error),
+                    device >= 0 ? m_nvml.fanCount(device) : 0, report,
+                    device >= 0 ? QString::fromStdString(m_nvml.name(device)) : QString());
+    }
+    if (m_nvml.deviceCount() == 0)
         return;
     m_timer = new QTimer(this);
     m_timer->setTimerType(Qt::PreciseTimer);
@@ -56,5 +63,6 @@ void NvmlWorker::open()
 void NvmlWorker::tick()
 {
     const bool slow = m_ticks++ % 4 == 0;
-    emit sampled(m_nvml.read(slow));
+    for (int device = 0; device < m_nvml.deviceCount(); ++device)
+        emit sampled(m_nvml.read(device, slow));
 }

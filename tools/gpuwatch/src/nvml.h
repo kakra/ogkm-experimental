@@ -22,10 +22,12 @@ constexpr uint64_t BoardLimit = 0x200;
 constexpr uint64_t Reliability = 0x400;
 } // namespace NvmlReason
 
-// One reading of the NVML values gpuwatch shows. Values that NVML doesn't
-// provide stay at their "none" value (NaN, -1, haveReasons false).
+// One reading of the NVML values gpuwatch shows, of the GPU at pci.
+// Values that NVML doesn't provide stay at their "none" value (NaN, -1,
+// haveReasons false).
 struct NvmlSample
 {
+    std::string pci;                // as given to Nvml::addDevice()
     int64_t t_ns = 0;               // CLOCK_MONOTONIC
     bool haveReasons = false;
     uint64_t reasons = 0;           // NvmlReason bits
@@ -42,6 +44,8 @@ double counterRate(uint32_t previous, uint32_t current, double dt_s);
 // NVML of the installed driver, loaded at run time with dlopen, so gpuwatch
 // neither needs nvml.h nor links against the driver. Only the few functions
 // below are used; a missing library or symbol just disables the source.
+// The library is loaded and initialized once, with a handle for each GPU
+// added.
 //
 // NVML calls can block (the PCIe throughput query samples for about 20 ms)
 // and take locks in the driver, so read() belongs in a worker thread.
@@ -53,38 +57,53 @@ public:
     Nvml(const Nvml &) = delete;
     Nvml &operator=(const Nvml &) = delete;
 
-    // Loads the library and finds the GPU at the PCI address (as in sysfs,
-    // "0000:01:00.0").
-    bool open(const std::string &pciAddress, std::string &error,
-              const char *library = "libnvidia-ml.so.1");
+    // Loads and initializes the library.
+    bool load(std::string &error, const char *library = "libnvidia-ml.so.1");
     void close();
-    bool isOpen() const { return m_device != nullptr; }
+    bool isLoaded() const { return m_initialized; }
 
-    int fanCount() const { return m_fans; }
+    // Finds the GPU at the PCI address (as in sysfs, "0000:01:00.0") and
+    // tries each query once, so read() only calls what works. Returns the
+    // GPU's index for the calls below, -1 with error if NVML does not have
+    // it.
+    int addDevice(const std::string &pciAddress, std::string &error);
+    int deviceCount() const { return int(m_devices.size()); }
+
+    const std::string &pciAddress(int device) const { return m_devices[size_t(device)].pci; }
+    int fanCount(int device) const { return m_devices[size_t(device)].fans; }
     // Product name, e.g. "NVIDIA GeForce RTX 3080 Ti"; empty if unknown.
-    const std::string &name() const { return m_name; }
+    const std::string &name(int device) const { return m_devices[size_t(device)].name; }
     // Whether the PCIe byte counters (field values) work; otherwise read()
     // falls back to the sampled throughput query.
-    bool hasPcieCounters() const { return m_pcieCounters; }
+    bool hasPcieCounters(int device) const { return m_devices[size_t(device)].pcieCounters; }
+    // What each query returned when adding the GPU, e.g. "fan speed: OK".
+    const std::vector<std::string> &report(int device) const { return m_devices[size_t(device)].report; }
 
     // Clock event reasons, performance state and PCIe rates every call;
-    // fans and the replay counter only when slow is true.
-    NvmlSample read(bool slow);
-
-    // What each query returned when opening, e.g. "fan speed: OK".
-    const std::vector<std::string> &report() const { return m_report; }
+    // fans and the replay counter only when slow is true. A device that
+    // was not added gives a sample without values.
+    NvmlSample read(int device, bool slow);
 
 private:
     struct Api;
+    struct Device
+    {
+        void *handle = nullptr;
+        std::string pci;
+        std::string name;
+        int fans = 0;
+        bool reasons = false, pstate = false, replay = false;
+        bool pcieCounters = false, pcieThroughput = false;
+        bool haveLastCounters = false;
+        uint32_t lastTx = 0, lastRx = 0;
+        int64_t lastCounterNs = 0;
+        std::vector<std::string> report;
+    };
+
+    std::string text(int result) const;
+
     Api *m_api = nullptr;
     void *m_lib = nullptr;
-    void *m_device = nullptr;
     bool m_initialized = false;
-    int m_fans = 0;
-    std::string m_name;
-    bool m_pcieCounters = false;
-    bool m_haveLastCounters = false;
-    uint32_t m_lastTx = 0, m_lastRx = 0;
-    int64_t m_lastCounterNs = 0;
-    std::vector<std::string> m_report;
+    std::vector<Device> m_devices;
 };
