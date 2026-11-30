@@ -1717,7 +1717,8 @@ void MainWindow::buildCards()
             const double c = cap >= 0 ? m_values[size_t(cap)] : NAN;
             if (!std::isnan(c))
                 card->chart()->setRange(0, std::ceil(c * 1.08 / 50) * 50, tr("W"));
-            card->setValue(number(v, 1), std::isnan(c) ? tr("W") : tr("W / %1 W cap").arg(number(c)));
+            card->setValue(number(v, 1), tr("W"));
+            card->setValueNote(0, std::isnan(c) ? QString() : tr("%1 W cap").arg(number(c)));
             if (cpu)
                 card->setSecondValue(number(smooth("cpupower", m_cpuSample.power, m_sampleNs), 1), tr("W"));
         });
@@ -1806,8 +1807,8 @@ void MainWindow::buildCards()
             const double t = total >= 0 ? m_values[size_t(total)] : NAN;
             if (!std::isnan(t))
                 card->chart()->setRange(0, t, tr("GiB"));
-            card->setValue(number(smooth("vram", m_values[size_t(used)], m_sampleNs), 2),
-                           std::isnan(t) ? tr("GiB") : tr("GiB / %1 GiB").arg(number(t, 0)));
+            card->setValue(number(smooth("vram", m_values[size_t(used)], m_sampleNs), 2), tr("GiB"));
+            card->setValueNote(0, std::isnan(t) ? QString() : tr("of %1 GiB").arg(number(t, 0)));
         });
     }
 
@@ -1921,7 +1922,8 @@ void MainWindow::sample()
             for (auto it = t0.rbegin(); it != t0.rend() && now - it->end_ns < 10'000'000'000LL; ++it)
                 recent += it->sum;
         }
-        m_counters.front().card->setValue(QStringLiteral("+%1").arg(recent), tr("last 10 s"));
+        m_counters.front().card->setValue(QStringLiteral("+%1").arg(recent), QString());
+        m_counters.front().card->setValueNote(0, tr("last 10 s"));
     }
 }
 

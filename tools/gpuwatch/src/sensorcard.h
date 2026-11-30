@@ -34,8 +34,8 @@ public:
 
     ChartWidget *chart() const { return m_chart; }
     void setValue(const QString &value, const QString &unit);
-    // The mean of the first series, e.g. "avg 10 s: 231 W": as text next
-    // to the value on a single card, in the value's tooltip with two.
+    // The mean of the first series, e.g. "avg 10 s: 231 W", in the value's
+    // tooltip.
     void setAverage(const QString &text);
 
     // Switches to two values with keys. tooltips may be empty.
@@ -47,6 +47,8 @@ public:
     void setThirdKey(const QString &key, Category color, const QString &toolTip);
     void setThirdValue(const QString &value, const QString &unit);
     void setSecondAverage(const QString &text);
+    // A small line under value 0, 1 or 2 (rich text), e.g. a limit.
+    void setValueNote(int value, const QString &text);
     // Room for values as wide as this text, so they don't shift.
     void reserveValueWidth(const QString &widest);
     bool hasTwoValues() const { return m_two; }
@@ -78,13 +80,13 @@ private:
     QGridLayout *m_titleCell = nullptr;
     QLabel *m_dot = nullptr;
     QLabel *m_source = nullptr;
-    QLabel *m_average = nullptr;
     QString m_title, m_sourceText;
     Category m_category;
     bool m_two = false;
     QString m_keys[2], m_keyTips[2];
     Category m_secondColor = Category::Clock;
     QString m_values[2], m_units[2], m_averages[2];
+    QString m_notes[3];
     std::vector<SensorCard *> m_mirrors;
     QString m_widest;
     sensorcard::ValueBlock *m_first = nullptr;

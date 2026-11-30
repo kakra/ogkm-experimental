@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "sensorcard.h"
 
+#include <algorithm>
+
 #include <QEnterEvent>
 #include <QEvent>
 #include <QGridLayout>
@@ -111,12 +113,23 @@ public:
         row->addWidget(value, 0, Qt::AlignBaseline);
         row->addWidget(unit, 0, Qt::AlignBaseline);
 
+        // A small line under the value: a limit ("370 W cap"), a total
+        // ("of 12 GiB"); room for it always, so the cards line up.
+        note = new QLabel(this);
+        QFont small = font();
+        small.setPointSizeF(small.pointSizeF() * 0.8);
+        note->setFont(small);
+        note->setTextFormat(Qt::RichText);
+        note->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        note->setFixedHeight(QFontMetrics(small).height());
+
         auto *column = new QVBoxLayout(this);
         column->setContentsMargins(0, 0, 0, 0);
         column->setSpacing(0);
         column->addWidget(key);
         column->addStretch();
         column->addLayout(row);
+        column->addWidget(note);
     }
 
     // Called with true when the mouse or the keyboard focus enters the
@@ -157,6 +170,7 @@ public:
     Key *key;
     QLabel *value;
     QLabel *unit;
+    QLabel *note;
     QHBoxLayout *row;
 
 protected:
@@ -227,13 +241,7 @@ SensorCard::SensorCard(const QString &title, const QString &source, Category cat
 
     m_first = new ValueBlock(color, this);
 
-    // Fixed width as for the value, so the 4 Hz updates don't relayout.
-    m_average = new QLabel(this);
-    m_average->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    m_average->setMinimumWidth(m_average->fontMetrics().horizontalAdvance(
-        tr("avg 10 s: %1 %2").arg(QStringLiteral("00000.0"), QStringLiteral("MB/s"))));
-    m_first->row->insertWidget(1, m_average, 0, Qt::AlignBaseline);
-    m_first->row->insertSpacing(2, 12);
+    m_first->row->insertSpacing(1, 12);
 
     m_second = new ValueBlock(color, this);
     m_second->hide();
@@ -302,7 +310,8 @@ void SensorCard::applyColors()
         m_third->setValueColor(theme.color(m_thirdColor));
     }
     const QColor muted = theme.muted;
-    for (QLabel *label : {m_source, m_average, m_first->unit, m_second->unit, m_third->unit}) {
+    for (QLabel *label : {m_source, m_first->unit, m_second->unit, m_third->unit, m_first->note,
+                          m_second->note, m_third->note}) {
         // On the Base background of the card a label draws with Text.
         label->setForegroundRole(QPalette::WindowText);
         QPalette p = label->palette();
@@ -380,6 +389,8 @@ void SensorCard::addMirror(SensorCard *mirror)
     if (m_two)
         mirror->setSeriesKeys(m_keys[0], m_keyTips[0], m_keys[1], m_secondColor, m_keyTips[1]);
     mirror->setValue(m_values[0], m_units[0]);
+    for (int i = 0; i < 3; ++i)
+        mirror->setValueNote(i, m_notes[i]);
     mirror->setAverage(m_averages[0]);
     if (m_two) {
         mirror->setSecondValue(m_values[1], m_units[1]);
@@ -421,12 +432,19 @@ void SensorCard::setAverage(const QString &text)
     m_averages[0] = text;
     for (auto *m : m_mirrors)
         m->setAverage(text);
-    if (m_average->isHidden()) {    // two values: the averages are tooltips
-        m_first->setAverage(text);
-        return;
-    }
-    if (m_average->text() != text)
-        m_average->setText(text);
+    // In the tooltip only: the dashed line shows it in the chart, the
+    // detail pages' tables have the numbers.
+    m_first->setAverage(text);
+}
+
+void SensorCard::setValueNote(int value, const QString &text)
+{
+    m_notes[std::clamp(value, 0, 2)] = text;
+    for (auto *m : m_mirrors)
+        m->setValueNote(value, text);
+    ValueBlock *block = value == 0 ? m_first : value == 1 ? m_second : m_third;
+    if (block->note->text() != text)
+        block->note->setText(text);
 }
 
 void SensorCard::setSeriesKeys(const QString &first, const QString &firstToolTip,
@@ -458,9 +476,6 @@ void SensorCard::setSeriesKeys(const QString &first, const QString &firstToolTip
         block->onHover = [this, index](bool on) { m_chart->setHighlight(on ? index : -1); };
         ++index;
     }
-    // The averages move into the tooltips.
-    m_average->hide();
-    m_average->clear();
 }
 
 void SensorCard::setSecondValue(const QString &value, const QString &unit)

@@ -270,12 +270,28 @@ void ChartWidget::updateStaticLayer(const Range &left, const Range &right,
     bool gauges = std::any_of(m_series.begin(), m_series.end(), [](const ChartSeries &s) {
         return s.kind == ChartSeries::Kind::Gauge && !s.rightAxis;
     });
+    // With two axes, each in the colour of its first line, so which line
+    // reads on which axis shows.
+    auto axisColor = [&](bool rightAxis) {
+        if (!m_haveRight)
+            return theme.muted;
+        for (const ChartSeries &s : m_series) {
+            if (s.rightAxis == rightAxis)
+                return theme.color(s.category);
+        }
+        return theme.muted;
+    };
     if (gauges) {
+        p.setPen(axisColor(false));
         p.drawText(inner, Qt::AlignLeft | Qt::AlignTop, formatValue(left.hi, left.unit));
         p.drawText(inner, Qt::AlignLeft | Qt::AlignBottom, formatValue(left.lo, left.unit));
     }
-    if (m_haveRight)
+    if (m_haveRight) {
+        p.setPen(axisColor(true));
         p.drawText(inner, Qt::AlignRight | Qt::AlignTop, formatValue(right.hi, right.unit));
+        p.drawText(inner, Qt::AlignRight | Qt::AlignBottom, formatValue(right.lo, right.unit));
+    }
+    p.setPen(theme.muted);
 
     const QRectF ticks(0, plot.bottom(), width(), kTickHeight);
     QFontMetricsF fm(small);
