@@ -1975,7 +1975,9 @@ QString readProcFile(const char *path)
 // pages.
 constexpr double kRefaultsPerSecond = 1000;
 // Above this fragmentation (free memory not in 2 MiB blocks, %) huge
-// pages and large allocations wait for compaction.
+// pages and large allocations wait for compaction. After a long uptime
+// with the memory in use it stays there, so the tile is yellow only
+// while that costs: compaction stalls or THP fallbacks at the same time.
 constexpr double kFragmentedAbove = 90;
 
 } // namespace
@@ -2014,7 +2016,8 @@ QWidget *MainWindow::buildMemoryPage(DetailView *detail)
         {tr("Fragmentation"),
          tr("The share of free memory not available as 2 MiB blocks (below order 9, Normal zone of "
             "/proc/buddyinfo). High: free memory is in small pieces, and huge pages and large "
-            "allocations wait for compaction. Yellow above 90 %.")},
+            "allocations wait for compaction. Yellow above 90 % while compaction stalls or THP "
+            "fallbacks occur; without them it costs nothing.")},
         {tr("Compaction stalls"),
          tr("Allocations that had to compact memory before they got it (compact_stall of "
             "/proc/vmstat), per second over 10 s. Yellow above 0.")},
@@ -2124,8 +2127,9 @@ void MainWindow::sampleMemory(int64_t now)
     const double compactS = smooth("mem-compact", compact, now);
     const double thpS = smooth("mem-thp", thp, now);
     const double psiS = smooth("mem-psi", psi, now);
-    m_memoryTiles[0]->setValue(number(fragS, 1), tr("%"), tr("free, not in 2 MiB blocks"),
-                               !std::isnan(fragS) && fragS > kFragmentedAbove ? 1.0 : 0.0);
+    const bool fragCosts = compactS >= 0.05 || thpS >= 0.05;
+    m_memoryTiles[0]->setValue(number(fragS, 1), tr("%"), tr("free in < 2 MiB"),
+                               !std::isnan(fragS) && fragS > kFragmentedAbove && fragCosts ? 1.0 : 0.0);
     m_memoryTiles[0]->setDetails(
         tr("<p>Free memory per block size:</p><table cellspacing=\"2\" cellpadding=\"1\">%1</table>").arg(rows));
     m_memoryTiles[1]->setValue(number(compactS, 1), tr("/s"), tr("over 10 s"), compactS >= 0.05 ? 1.0 : 0.0);

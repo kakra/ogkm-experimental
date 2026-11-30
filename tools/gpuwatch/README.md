@@ -191,7 +191,9 @@ used, page cache, dirty and writeback, free, swap, refaults, memory
 pressure and major faults, one quantity per chart, with health tiles:
 fragmentation (the share of free memory not available as blocks of 2 MiB
 in the Normal zone of `/proc/buddyinfo`; high means huge pages and large
-allocations wait for compaction, yellow above 90 %; the block sizes as
+allocations wait for compaction, yellow above 90 % while compaction
+stalls or THP fallbacks occur, as after a long uptime it often stays
+high without costing anything; the block sizes as
 bars in the tooltip),
 compaction stalls and THP fallbacks per second (yellow above 0), refaults
 and memory pressure.
