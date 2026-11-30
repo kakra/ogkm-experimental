@@ -135,6 +135,49 @@ private slots:
             QVERIFY(r.top.front().delay >= 0.0);
     }
 
+    void followsThreadsThatRenameThemselves()
+    {
+        // A thread named once it runs, as engines name their workers:
+        // after the first sample it is foreign, and never the busiest.
+        const int pid = int(getpid());
+        ThreadCpu cpu;
+        cpu.reset(pid, processStartTime(pid));
+        std::atomic<bool> renamed{false}, stop{false};
+        std::thread spin([&] {
+            pthread_setname_np(pthread_self(), "gw-early");
+            while (!renamed.load(std::memory_order_relaxed)) {
+            }
+            pthread_setname_np(pthread_self(), "mangohud-late");
+            while (!stop.load(std::memory_order_relaxed)) {
+            }
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        cpu.sample(now());
+        renamed = true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        const auto r = cpu.sample(now());
+        stop = true;
+        spin.join();
+        QVERIFY(r.ok);
+        QVERIFY(!r.top.empty());
+        QCOMPARE(r.top.front().name, std::string("mangohud-late"));
+        QVERIFY(r.top.front().foreign);
+        QVERIFY(r.busiestName != "mangohud-late" && r.busiestName != "gw-early");
+
+        // The table's row follows the new name.
+        ThreadRanking ranking;
+        ThreadCpu::Use u;
+        u.tid = 7;
+        u.name = "gw-early";
+        u.cpu = 90;
+        ranking.update(1'000'000'000, {u});
+        u.name = "mangohud-late";
+        u.foreign = true;
+        ranking.update(1'250'000'000, {u});
+        QCOMPARE(ranking.rows().front().name, std::string("mangohud-late"));
+        QVERIFY(ranking.rows().front().foreign);
+    }
+
     void rankingKeepsRowsInPlace()
     {
         auto use = [](int tid, const char *name, double cpu) {

@@ -105,7 +105,7 @@ void ThreadCpu::reset(int pid, uint64_t startTime)
     m_threads.clear();
 }
 
-bool ThreadCpu::readThread(int tid, Thread &t, bool withComm) const
+bool ThreadCpu::readThread(int tid, Thread &t) const
 {
     const std::string dir = m_proc + "/" + std::to_string(m_pid) + "/task/" + std::to_string(tid);
     std::string text;
@@ -119,12 +119,13 @@ bool ThreadCpu::readThread(int tid, Thread &t, bool withComm) const
     }
     // stat for the name and the major faults and block I/O waits.
     if (!readSmall(dir + "/stat", text))
-        return t.haveDelay && !withComm;
+        return t.haveDelay;
     TaskStat stat;
     if (!parseTaskStat(text, stat))
         return false;
-    if (withComm)
-        t.comm = stat.comm;
+    // Every time: threads name themselves after they start
+    // (pthread_setname_np), often after the first sample.
+    t.comm = stat.comm;
     t.majorFaults = stat.majorFaults;
     t.blkioTicks = stat.blkioTicks;
     t.processor = stat.processor;
@@ -162,11 +163,12 @@ ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
             auto it = m_threads.find(tid);
             const bool known = it != m_threads.end();
             Thread t;
-            if (!readThread(tid, t, !known))
+            if (!readThread(tid, t) || (!known && t.comm.empty()))
                 continue;
             if (known) {
                 const Thread &last = it->second;
-                t.comm = last.comm;
+                if (t.comm.empty())     // stat unreadable this time
+                    t.comm = last.comm;
                 if (elapsed > 0 && t.cpu_ns >= last.cpu_ns) {
                     const double delta = double(t.cpu_ns - last.cpu_ns);
                     total += delta;
@@ -245,6 +247,9 @@ void ThreadRanking::update(int64_t now_ns, const std::vector<ThreadCpu::Use> &us
             m_rows.push_back(r);
             it = m_rows.end() - 1;
         }
+        // A thread that renamed itself: its row follows.
+        it->name = u.name;
+        it->foreign = u.foreign;
         smooth(it->cpu, u.cpu);
         smooth(it->delay, u.delay);
         smooth(it->majorFaults, u.majorFaults);

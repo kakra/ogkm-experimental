@@ -84,7 +84,8 @@ private:
     };
     // CPU time of a thread in ns: schedstat when the kernel has it (ns
     // resolution), else utime + stime of stat (clock ticks).
-    bool readThread(int tid, Thread &t, bool withComm) const;
+    // Its name too, as it is now; empty where stat could not be read.
+    bool readThread(int tid, Thread &t) const;
 
     std::string m_proc;
     int m_pid = 0;
