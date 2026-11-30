@@ -80,6 +80,8 @@ void ChartWidget::addSeries(const ChartSeries &series)
     m_series.push_back(series);
     if (series.rightAxis)
         m_haveRight = true;
+    // The axis labels and their colours depend on the series.
+    m_staticKey.clear();
     for (const auto &m : m_mirrors) {
         if (m.shows(int(m_series.size()) - 1))
             m.chart->addSeries(series);
@@ -94,6 +96,7 @@ void ChartWidget::setRange(double lo, double hi, const QString &unit, bool fromZ
     if (m_left.lo == lo && m_left.hi == hi && m_left.unit == unit && m_left.fromZero == fromZero)
         return;
     m_left = {lo, hi, unit, fromZero};
+    m_staticKey.clear();
     update();
 }
 
@@ -104,12 +107,14 @@ void ChartWidget::setRightRange(double lo, double hi, const QString &unit, bool 
     if (m_right.lo == lo && m_right.hi == hi && m_right.unit == unit && m_right.fromZero == fromZero)
         return;
     m_right = {lo, hi, unit, fromZero};
+    m_staticKey.clear();
     update();
 }
 
 void ChartWidget::setTimeAxis(const TimeAxis &axis)
 {
     m_axis = axis;
+    m_staticKey.clear();
     for (const auto &m : m_mirrors)
         m.chart->setTimeAxis(axis);
     update();
