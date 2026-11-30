@@ -154,6 +154,25 @@ private:
     void buildDetails();
     void showPage(int page);
     void refreshLeds(int64_t now);
+    // The state LEDs under the sidebar entries, and alarm pills in the
+    // status bar that show only while something is critical.
+    void buildSidebarStatus(const std::function<int(const QString &)> &pageOf);
+    void updateAlarms(int64_t now);
+    Activity::Level ledLevel(int led, int64_t now) const;
+    const Activity *ledActivity(int led) const;
+    struct SidebarLed
+    {
+        int entry, item;
+        int led = -1;           // an LED of m_leds
+        Activity *activity = nullptr;   // else this
+        bool rare = false;      // shown once it was on: never seen on GeForce cards
+        int priority = 0;       // statusfit::kRoutine or kCritical
+    };
+    std::vector<SidebarLed> m_sidebarLeds;
+    enum Alarm { Hot, Fan, PowerAlarm, PcieDowngrade, VramFail, Xid, kAlarms };
+    StatusLeds *m_alarms = nullptr;
+    Activity m_alarmActivity[kAlarms];
+    Activity m_layerActivity;
     QString ledToolTip(int item) const;
 
     // Frames of Vulkan clients, from the gpuwatch layer: the card, the

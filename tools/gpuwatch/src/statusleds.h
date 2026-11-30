@@ -30,6 +30,7 @@ public:
     void setLevel(int led, Activity::Level level);
     void setLedVisible(int led, bool visible);
     void setBadge(int badge, const QString &text);
+    QString shortLabel(int led) const { return m_items[size_t(led)].shortText; }
     // Tooltip of an LED or a badge; badges are numbered after the LEDs.
     void setToolTipProvider(std::function<QString(int item)> provider);
     // Called with the item that was clicked.

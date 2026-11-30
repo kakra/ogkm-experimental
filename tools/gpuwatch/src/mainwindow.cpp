@@ -532,11 +532,43 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     auto *status = m_status = new QWidget(this);
     status->installEventFilter(this);
     auto *statusLayout = new QHBoxLayout(status);
-    statusLayout->setContentsMargins(20, 6, 20, 8);
+    statusLayout->setContentsMargins(20, 7, 20, 7);
     m_leds = new StatusLeds(this);
-    // Left the badges and LEDs; right, after thin separators, the data
-    // sources and our own CPU use.
-    statusLayout->addWidget(m_leds, 1);
+    // The state LEDs show under their sidebar entries; this widget keeps
+    // their states and tooltips.
+    m_leds->hide();
+    // Left the alarms, only while something is wrong; right, after thin
+    // separators, the data sources and our own CPU use.
+    m_alarms = new StatusLeds(this);
+    m_alarms->setObjectName(QStringLiteral("alarms"));
+    {
+        const std::tuple<QString, QString, Category> alarms[] = {
+            {tr("GPU or CPU hot"), tr("HOT"), Category::Pressure},
+            {tr("Fan stopped"), tr("FAN"), Category::Pressure},
+            {tr("Power delivery"), tr("POWER"), Category::Power},
+            {tr("PCIe link downgraded under load"), tr("PCIe"), Category::Bus},
+            {tr("Video memory allocation failed"), tr("VRAM"), Category::Pressure},
+            {tr("Xid error"), tr("XID"), Category::Pressure},
+        };
+        for (const auto &[name, shortName, color] : alarms)
+            m_alarms->setLedVisible(m_alarms->addLed(name, shortName, color), false);
+        m_alarms->setToolTipProvider([](int item) {
+            const QString tips[] = {
+                tr("HOT: the GPU at 90 °C or more or throttled for temperature, or the CPU package at "
+                   "95 °C or more or throttled for at least a fifth of the last minute."),
+                tr("FAN: a fan of the system that turned before stands while the CPU is at 70 °C or "
+                   "more."),
+                tr("POWER: the GPU's hardware cut its clocks by half or more (HW slowdown, power brake): "
+                   "overcurrent or an external brake, pointing to the power delivery."),
+                tr("PCIe: the link runs below its maximum generation or width while the GPU is busy."),
+                tr("VRAM: video memory allocations were refused or fell back to system memory."),
+                tr("XID: the driver reported an Xid error (not read yet)."),
+            };
+            return item >= 0 && item < 6 ? tips[item] : QString();
+        });
+    }
+    statusLayout->addWidget(m_alarms);
+    statusLayout->addStretch(1);
     // "Saved ...", for a few seconds after a screenshot; a click opens the
     // folder.
     m_shotLabel = new QLabel(this);
@@ -558,8 +590,13 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     statusLayout->addWidget(new Separator(this));
     statusLayout->addSpacing(10);
     statusLayout->addWidget(m_self);
-    statusBar()->setSizeGripEnabled(false);
-    statusBar()->addWidget(status, 1);
+    // The status bar starts right of the sidebar, which runs to the
+    // window's bottom; Settings at its bottom is as high as the status
+    // bar, so both share one bottom line.
+    status->setStyleSheet(QString());
+    status->setMinimumHeight(Sidebar::kMinBottomRowHeight);
+    right->addWidget(status);
+    m_sidebar->setBottomRowHeight(std::max(status->sizeHint().height(), Sidebar::kMinBottomRowHeight));
 
     {
         // Names and visibility of the system's fans, if configured.
@@ -1206,6 +1243,40 @@ void MainWindow::buildDetails()
     };
     m_leds->setCursor(Qt::PointingHandCursor);
 
+    // Settings, pinned to the bottom of the sidebar: for now where they
+    // are kept, so they can be edited.
+    {
+        auto *page = new QWidget(this);
+        auto *layout = new QVBoxLayout(page);
+        layout->setContentsMargins(20, 16, 20, 20);
+        const QString dir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                            + QStringLiteral("/ogkm/");
+        auto *note = new NoteCard(
+            tr("Settings"),
+            tr("gpuwatch keeps its settings in text files:<br><br>"
+               "<code>%1gpuwatch.conf</code>: colour scheme, drawing rate, smoothing, averages, "
+               "keep above; the header's buttons set them.<br>"
+               "<code>%1gpuwatch-sensors.conf</code>: names of the system's fans, and fans to "
+               "show from the start or to hide.<br>"
+               "<code>%1gpuwatch-layer.conf</code>: programs the Vulkan layer leaves out.<br><br>"
+               "See the README for their format.")
+                .arg(dir.toHtmlEscaped()),
+            page);
+        auto *row = new QHBoxLayout;
+        row->addStretch(1);
+        row->addWidget(note, 100);
+        row->addStretch(1);
+        layout->addStretch(1);
+        layout->addLayout(row);
+        layout->addStretch(2);
+        m_pages->addWidget(page);
+        QIcon gear = QIcon::fromTheme(QStringLiteral("configure"));
+        if (gear.isNull())
+            gear = QIcon::fromTheme(QStringLiteral("preferences-system"));
+        m_sidebar->addBottomEntry(tr("Settings"), gear);
+    }
+    buildSidebarStatus(pageOf);
+
     for (size_t i = 0; i < m_details.size(); ++i) {
         if (m_details[i]->card()->title().compare(m_options.page, Qt::CaseInsensitive) == 0)
             showPage(int(i) + 1);
@@ -1230,7 +1301,7 @@ void MainWindow::updateStatusLayout()
     const QMargins margins = m_status->layout()->contentsMargins();
     const double fixed = margins.left() + margins.right() + 4 * 10 + 2 * 3;
     // The LEDs and badges, the sources, then the self CPU text.
-    const double full = fixed + m_leds->fullWidth() + m_sources->fullWidth()
+    const double full = fixed + m_alarms->fullWidth() + m_sources->fullWidth()
                         + fm.horizontalAdvance(tr("self CPU 100.0 %"));
     const bool compact = m_status->width() < full;
     if (compact == m_compactStatus && m_self->minimumWidth() > 0)
@@ -1256,7 +1327,7 @@ void MainWindow::updateMinimumWidth()
     // next to the collapsed sidebar; the pages scroll.
     const QMargins margins = m_status->layout()->contentsMargins();
     const int status = margins.left() + margins.right() + 4 * 10 + 2 * 3
-                       + m_leds->minimumSizeHint().width()
+                       + m_alarms->minimumSizeHint().width()
                        + int(std::ceil(m_sources->compactWidth()))
                        + m_self->fontMetrics().horizontalAdvance(tr("100.0 %"));
     const int width = std::max(status, Sidebar::collapsedWidth() + m_header->minimumSizeHint().width());
@@ -1580,6 +1651,160 @@ void MainWindow::nvmlSampled(const NvmlSample &s)
                            tr("Performance state (P0 is the fastest)"));
     }
     refreshLeds(s.t_ns);
+}
+
+void MainWindow::buildSidebarStatus(const std::function<int(const QString &)> &pageOf)
+{
+    using S = Sidebar::Status;
+    std::map<int, std::vector<S>> rows;
+    // Routine states may give way where the sidebar is short; critical
+    // ones never do (statusfit).
+    auto add = [&](const QString &page, const QString &shortText, Category color, int led, Activity *activity,
+                   int priority, bool rare = false) {
+        const int entry = pageOf(page);
+        if (entry < 0)
+            return;
+        auto &items = rows[entry];
+        m_sidebarLeds.push_back({entry, int(items.size()), led, activity, rare, priority});
+        S s{shortText, color, Activity::Level::Off, !rare};
+        s.priority = priority;
+        items.push_back(s);
+    };
+    // The reason LEDs under the page of their cause, as their clicks did.
+    for (auto &r : m_reasonLeds) {
+        if (m_nvmlState != NvmlState::Ok)
+            break;
+        const QString page = r.color == Category::Power         ? tr("Power")
+                             : r.color == Category::Temperature ? tr("Temperature")
+                                                                : tr("Clocks");
+        // Reasons that GeForce cards practically never report show once
+        // they were on, so they don't take room for nothing.
+        const bool rare = r.bit == NvmlReason::ApplicationsClocks || r.bit == NvmlReason::SyncBoost
+                          || r.bit == NvmlReason::DisplayClocks || r.bit == NvmlReason::BoardLimit;
+        // Normal states of the GPU: idle, clocks held by a setting, the
+        // reliability voltage limit under full load.
+        const bool routine = r.bit == NvmlReason::GpuIdle || r.bit == NvmlReason::ApplicationsClocks
+                             || r.bit == NvmlReason::SyncBoost || r.bit == NvmlReason::DisplayClocks
+                             || r.bit == NvmlReason::Reliability;
+        // Written out in the sidebar; the short labels stay for tight spots.
+        const std::pair<uint64_t, QString> names[] = {
+            {NvmlReason::GpuIdle, tr("Idle")},
+            {NvmlReason::ApplicationsClocks, tr("App clocks")},
+            {NvmlReason::SwPowerCap, tr("Power limit")},
+            {NvmlReason::HwSlowdown, tr("HW slowdown")},
+            {NvmlReason::SyncBoost, tr("Sync boost")},
+            {NvmlReason::SwThermal, tr("Thermal")},
+            {NvmlReason::HwThermal, tr("HW thermal")},
+            {NvmlReason::HwPowerBrake, tr("Power brake")},
+            {NvmlReason::DisplayClocks, tr("Display clocks")},
+            {NvmlReason::BoardLimit, tr("Board limit")},
+            {NvmlReason::Reliability, tr("Reliability")},
+        };
+        QString name = m_leds->shortLabel(r.led);
+        for (const auto &[bit, text] : names) {
+            if (bit == r.bit)
+                name = text;
+        }
+        add(page, name, r.color, r.led, nullptr,
+            routine ? statusfit::kRoutine : statusfit::kCritical, rare);
+    }
+    for (auto &src : m_counters) {
+        const bool fix = src.name == QLatin1String("fix_hits");
+        add(tr("Driver events"), fix ? tr("Fix hits") : tr("VRAM pressure"), fix ? Category::FixHits : Category::Pressure, src.led,
+            nullptr, fix ? statusfit::kRoutine : statusfit::kCritical);
+    }
+    add(tr("Frames"), tr("Presenting"), Category::Frames, -1, &m_layerActivity, statusfit::kRoutine);
+    if (m_fanStopLed >= 0)
+        add(tr("Fans"), tr("Fan stopped"), Category::Pressure, m_fanStopLed, nullptr, statusfit::kCritical);
+    if (m_cpuThermLed >= 0)
+        add(tr("CPU"), tr("Thermal"), Category::Temperature, m_cpuThermLed, nullptr, statusfit::kCritical);
+    if (m_cpuPowerLed >= 0)
+        add(tr("CPU"), tr("Power limit"), Category::Power, m_cpuPowerLed, nullptr, statusfit::kCritical);
+    for (auto &[entry, items] : rows)
+        m_sidebar->setStatus(entry, std::move(items));
+    m_sidebar->statusToolTip = [this](int entry, int item) {
+        for (const auto &l : m_sidebarLeds) {
+            if (l.entry != entry || l.item != item)
+                continue;
+            if (l.led >= 0)
+                return ledToolTip(l.led);
+            return tr("Presenting: an application presents with the gpuwatch layer");
+        }
+        return QString();
+    };
+}
+
+const Activity *MainWindow::ledActivity(int led) const
+{
+    for (const auto &r : m_reasonLeds) {
+        if (r.led == led)
+            return &r.activity;
+    }
+    for (const auto &src : m_counters) {
+        if (src.led == led)
+            return &src.activity;
+    }
+    if (led >= 0 && led == m_cpuThermLed)
+        return &m_cpuThermActivity;
+    if (led >= 0 && led == m_cpuPowerLed)
+        return &m_cpuPowerActivity;
+    if (led >= 0 && led == m_fanStopLed)
+        return &m_fanStopActivity;
+    return nullptr;
+}
+
+Activity::Level MainWindow::ledLevel(int led, int64_t now) const
+{
+    const Activity *a = ledActivity(led);
+    return a ? a->level(now) : Activity::Level::Off;
+}
+
+void MainWindow::updateAlarms(int64_t now)
+{
+    const int64_t interval = kSampleMs * int64_t(1000000);
+    const int gpuTemp = findSensor("temp", "input", "gpu"), busy = findSensor("busy", "input", "gpu");
+    const double temp = gpuTemp >= 0 && size_t(gpuTemp) < m_values.size() ? m_values[size_t(gpuTemp)] : NAN;
+    const double load = busy >= 0 && size_t(busy) < m_values.size() ? m_values[size_t(busy)] : NAN;
+    bool thermal = false, power = false;
+    for (const auto &r : m_reasonLeds) {
+        const bool on = r.activity.level(now) == Activity::Level::On;
+        if ((r.bit == NvmlReason::HwThermal || r.bit == NvmlReason::SwThermal) && on)
+            thermal = true;
+        // The hardware cut the clocks: overcurrent or an external brake,
+        // pointing to the power delivery.
+        if ((r.bit == NvmlReason::HwSlowdown || r.bit == NvmlReason::HwPowerBrake) && on)
+            power = true;
+    }
+    // Hot: the GPU near its limit or throttled for temperature, the CPU
+    // near Tjmax or throttled for at least a fifth of the last minute
+    // (short throttling at the limit is normal for Intel CPUs).
+    const double cpuThrottled = m_cpuThermActivity.activeShare(now);
+    const bool hot = temp >= 90 || thermal || m_cpuSample.packageTemp >= 95
+                     || (!std::isnan(cpuThrottled) && cpuThrottled >= 0.2);
+    const bool stopped = m_fanStopActivity.level(now) == Activity::Level::On;
+    const bool downgraded = m_haveLink && load >= 50
+                            && (m_link.gen < m_link.maxGen || m_link.width < m_link.maxWidth);
+    bool vram = false;
+    for (const auto &src : m_counters) {
+        if (src.name == QLatin1String("vram_pressure") && src.activity.level(now) == Activity::Level::On)
+            vram = true;
+    }
+    const bool states[kAlarms] = {hot, stopped, power, downgraded, vram, false};
+    for (int a = 0; a < kAlarms; ++a) {
+        m_alarmActivity[a].add(now, states[a], interval);
+        const Activity::Level level = m_alarmActivity[a].level(now);
+        m_alarms->setLedVisible(a, level != Activity::Level::Off);
+        m_alarms->setLevel(a, level);
+    }
+    const FrameClient *c = selectedClient();
+    m_layerActivity.add(now, c && c->presenting(now), interval);
+    for (const auto &l : m_sidebarLeds) {
+        const Activity *a = l.led >= 0 ? ledActivity(l.led) : l.activity;
+        const Activity::Level level = a ? a->level(now) : Activity::Level::Off;
+        if (l.rare && level != Activity::Level::Off)
+            m_sidebar->setStatusShown(l.entry, l.item, true);
+        m_sidebar->setStatusLevel(l.entry, l.item, level, a ? a->lastActiveNs() : -1);
+    }
 }
 
 void MainWindow::refreshLeds(int64_t now)
@@ -1911,6 +2136,8 @@ void MainWindow::sample()
     }
     sampleFrames(now);
     refreshLeds(now);
+    if (m_frames)
+        updateAlarms(now);
     updateAverages(now);
     if (const int page = m_pages->currentIndex(); page > 0 && size_t(page - 1) < m_details.size())
         m_details[size_t(page - 1)]->refreshLive(now);
