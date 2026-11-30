@@ -111,13 +111,16 @@ void SystemFans::applyConfig(const std::string &config)
     for (Fan &fan : m_fans) {
         fan.name = fan.label.empty() ? fan.chip + " " + fan.channel : fan.label;
         fan.hidden = fan.configured = false;
-        if (auto it = names.find("fan." + fan.chip + "." + fan.channel); it != names.end()) {
-            if (it->second == "-") {
+        const std::string key = "fan." + fan.chip + "." + fan.channel;
+        if (auto it = names.find(key); it != names.end()) {
+            if (it->second == "-")
                 fan.hidden = true;
-            } else {
+            else
                 fan.name = it->second;
-                fan.configured = true;
-            }
+        }
+        if (auto it = names.find(key + ".show"); it != names.end()) {
+            fan.configured = it->second == "always";
+            fan.hidden = fan.hidden || it->second == "hide";
         }
     }
 }
@@ -162,13 +165,16 @@ SystemTemps::SystemTemps(const std::string &root, const std::string &config, con
             s.group = drive ? Group::Drives : label.compare(0, 4, "PECI") == 0 ? Group::Chips : Group::Board;
             if (auto it = names.find("temp." + chip + "." + s.channel + ".group"); it != names.end())
                 s.group = it->second == "chips" ? Group::Chips : it->second == "drives" ? Group::Drives : Group::Board;
-            if (auto it = names.find("temp." + chip + "." + s.channel); it != names.end()) {
-                if (it->second == "-") {
+            const std::string key = "temp." + chip + "." + s.channel;
+            if (auto it = names.find(key); it != names.end()) {
+                if (it->second == "-")
                     s.hidden = true;
-                } else {
+                else
                     s.name = it->second;
-                    s.configured = true;
-                }
+            }
+            if (auto it = names.find(key + ".show"); it != names.end()) {
+                s.configured = it->second == "always";
+                s.hidden = s.hidden || it->second == "hide";
             }
             m_sensors.push_back(std::move(s));
         }

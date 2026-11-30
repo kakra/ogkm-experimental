@@ -52,7 +52,7 @@ private slots:
         write(root + "/hwmon11/fan3_input", "0\n");
         write(root + "/hwmon11/fan10_input", "0\n");
 
-        SystemFans fans(root, "fan.nct6798.fan3 = Front\nfan.nct6798.fan10 = -\n");
+        SystemFans fans(root, "fan.nct6798.fan3 = Front\nfan.nct6798.fan3.show = always\nfan.nct6798.fan10 = -\n");
         const auto &f = fans.fans();
         // The GPU's own device is left out; hwmon2 before hwmon11.
         QCOMPARE(f.size(), size_t(5));
@@ -79,7 +79,7 @@ private slots:
         QCOMPARE(rpm[2], 0.0);
 
         // A changed configuration, applied live: names, hidden, shown.
-        fans.applyConfig("fan.nct6798.fan2 = CPU\nfan.nct6798.fan1 = Rear\n");
+        fans.applyConfig("fan.nct6798.fan2 = CPU\nfan.nct6798.fan1 = Rear\nfan.nct6798.fan1.show = always\n");
         QCOMPARE(f[2].name, std::string("CPU"));
         QVERIFY(f[1].visible());            // configured: shown from now on
         QCOMPARE(f[3].name, std::string("nct6798 fan3"));
@@ -106,7 +106,7 @@ private slots:
         write(root + "/hwmon3/name", "nvme\n");
         write(root + "/hwmon3/temp1_input", "40000\n");
 
-        SystemTemps temps(root, "temp.nct6798.temp7 = -\ntemp.nct6798.temp6.group = drives\n");
+        SystemTemps temps(root, "temp.nct6798.temp7.show = hide\ntemp.nct6798.temp6.group = drives\n");
         const auto &s = temps.sensors();
         QCOMPARE(s.size(), size_t(5));      // coretemp left out
         QCOMPARE(int(s[0].group), int(SystemTemps::Group::Board));

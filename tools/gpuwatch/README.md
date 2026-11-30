@@ -157,13 +157,15 @@ the board's Super I/O chip (`nct6798`, `it87`). Their channels have no
 fixed meaning, so a fan is named by its label or as "nct6798 fan2", never
 as the CPU fan; it shows once it turned during the session and stays,
 also when it stops; unconnected channels read 0 and never show. They are
-read once a second. `~/.config/ogkm/gpuwatch-sensors.conf` can name fans
-and show them from the start, or hide them:
+read once a second. `~/.config/ogkm/gpuwatch-sensors.conf` names fans,
+and shows them from the start or hides them (the Settings page writes
+it, keeping comments and entries of sensors not present):
 
 ```
 fan.nct6798.fan2 = CPU
 fan.nct6798.fan3 = Front
-fan.nct6798.fan7 = -
+fan.nct6798.fan3.show = always
+fan.nct6798.fan7.show = hide
 ```
 
 The Fans page's temperature reference has a chip per group: Chips (GPU,
@@ -174,7 +176,7 @@ hides or regroups sensors:
 
 ```
 temp.nct6798.temp2 = CPUTIN
-temp.nct6798.temp6 = -
+temp.nct6798.temp6.show = hide
 temp.nct6798.temp7.group = chips
 ```
 

@@ -13,12 +13,14 @@
 //
 // A fan shows once it turned (more than 0 rpm) during the session and
 // stays then, also when it stops; unconnected channels read 0 and never
-// show. The configuration can show a fan from the start or hide it:
+// show. The configuration names fans, and shows them from the start or
+// hides them:
 //
 //     # ~/.config/ogkm/gpuwatch-sensors.conf
 //     fan.nct6798.fan2 = CPU
 //     fan.nct6798.fan3 = Front
-//     fan.nct6798.fan7 = -
+//     fan.nct6798.fan3.show = always
+//     fan.nct6798.fan7.show = hide      (or "fan.nct6798.fan7 = -")
 class SystemFans
 {
 public:
@@ -29,14 +31,14 @@ public:
         std::string name;       // shown: configured name, label or "chip channel"
         std::string input;      // path of fanN_input
         std::string label;      // of the driver, if any
-        bool configured = false;    // named in the configuration: always shown
-        bool hidden = false;        // configured as "-"
+        bool configured = false;    // shown from the start (show = always)
+        bool hidden = false;        // show = hide, or the name "-"
         bool seen = false;          // turned during the session
         bool visible() const { return !hidden && (configured || seen); }
     };
 
-    // Lines "fan.<chip>.<channel> = <name>", "#" comments; name "-"
-    // hides the fan.
+    // Lines "fan.<chip>.<channel> = <name>" and "….show = always|hide|auto",
+    // "temp." the same, "#" comments; the name "-" hides it too.
     static std::map<std::string, std::string> parseConfig(const std::string &text);
 
     // Fans of the hwmon devices below root, except those named in skip.
@@ -59,8 +61,8 @@ private:
 // optionally), for charts next to the fans. Super I/O chips have inputs
 // that nothing is connected to; they read nonsense such as -1 or 6 °C.
 // A sensor shows if its first reading lies between kMinPlausible and
-// kMaxPlausible °C, or if the configuration names it; "temp.<chip>.<channel>
-// = -" hides it, as for fans.
+// kMaxPlausible °C, or if the configuration shows it ("….show = always");
+// "….show = hide" hides it, as for fans.
 class SystemTemps
 {
 public:
