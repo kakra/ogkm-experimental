@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=gpuwatch
+GenericName=GPU Monitor
+Comment=Live view of GPU and CPU sensors and driver counters
+TryExec=@BINDIR@/gpuwatch
+Exec=@BINDIR@/gpuwatch
+Icon=gpuwatch
+StartupWMClass=gpuwatch
+Terminal=false
+Categories=System;Monitor;Qt;
+Keywords=nvidia;intel;gpu;sensors;vram;power;

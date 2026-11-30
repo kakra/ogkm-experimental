@@ -42,8 +42,12 @@ executable('gpuwatch',
 
 install_data('data/gpuwatch.svg',
   install_dir : get_option('datadir') / 'icons' / 'hicolor' / 'scalable' / 'apps')
-install_data('data/gpuwatch.desktop',
-  install_dir : get_option('datadir') / 'applications')
+# The absolute path: ~/.local/bin is often not in the PATH of the
+# desktop session, which then finds the entry but cannot start it.
+desktop_conf = configuration_data()
+desktop_conf.set('BINDIR', get_option('prefix') / get_option('bindir'))
+configure_file(input : 'data/gpuwatch.desktop.in', output : 'gpuwatch.desktop',
+  configuration : desktop_conf, install_dir : get_option('datadir') / 'applications')
 
 # Optional: the CPU package power needs read access to the RAPL energy
 # counter, root only by default (see the README).

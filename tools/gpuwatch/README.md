@@ -464,7 +464,9 @@ meson test -C build
 ```
 
 To install for the current user, including the desktop file and the icon
-(the compositor finds the window icon through `gpuwatch.desktop`):
+(the compositor finds the window icon through `gpuwatch.desktop`, whose
+`Exec=` names the installed binary with its full path, so it starts also
+where `~/.local/bin` is not in the session's `PATH`):
 
 ```sh
 meson setup --prefix ~/.local build-install
