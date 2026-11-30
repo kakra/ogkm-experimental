@@ -63,6 +63,7 @@ public:
     void switchGpu(const QString &pci);
     // A view chose the colour scheme; all follow (see GpuView).
     void followScheme(int scheme);
+    const std::vector<GpuView *> &views() const { return m_views; }
 
 protected:
     void changeEvent(QEvent *event) override;

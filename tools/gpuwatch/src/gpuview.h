@@ -92,6 +92,12 @@ public:
     void takeOver(const GpuView &from);
     // Another view chose the colour scheme (0 automatic, 1 light, 2 dark).
     void followScheme(int scheme);
+    // The alarms of this view's GPU alone, for the status bar of the view
+    // shown while this one is not: hot, power delivery, PCIe link.
+    enum GpuAlarm { GpuHot, GpuPower, GpuPcie, kGpuAlarms };
+    Activity::Level gpuAlarmLevel(GpuAlarm alarm, int64_t now) const { return m_gpuAlarms[alarm].level(now); }
+    // A short name of the GPU for those: "GPU 0", "iGPU", the bus.
+    QString gpuTag() const;
 
 protected:
     void changeEvent(QEvent *event) override;
@@ -209,6 +215,16 @@ private:
     enum Alarm { Hot, Fan, PowerAlarm, PcieDowngrade, VramFail, Xid, kAlarms };
     StatusLeds *m_alarms = nullptr;
     Activity m_alarmActivity[kAlarms];
+    Activity m_gpuAlarms[kGpuAlarms];
+    // Alarms of the GPUs not shown, an LED each after the own ones.
+    struct BackgroundAlarm
+    {
+        GpuView *view;
+        GpuAlarm alarm;
+        int led;
+    };
+    std::vector<BackgroundAlarm> m_backgroundAlarms;
+    void addBackgroundAlarms();
     Activity m_layerActivity;
     QString ledToolTip(int item) const;
 

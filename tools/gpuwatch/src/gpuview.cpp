@@ -554,7 +554,17 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
         };
         for (const auto &[name, shortName, color] : alarms)
             m_alarms->setLedVisible(m_alarms->addLed(name, shortName, color), false);
-        m_alarms->setToolTipProvider([](int item) {
+        m_alarms->setToolTipProvider([this](int item) {
+            for (const BackgroundAlarm &b : m_backgroundAlarms) {
+                if (b.led != item)
+                    continue;
+                const QString what[] = {
+                    tr("at 90 °C or more or throttled for temperature"),
+                    tr("its hardware cut the clocks by half or more (HW slowdown, power brake)"),
+                    tr("its PCIe link runs below its maximum generation or width while it is busy"),
+                };
+                return tr("%1, not shown: %2. Click to show it.").arg(b.view->gpuTag(), what[b.alarm]);
+            }
             const QString tips[] = {
                 tr("HOT: the GPU at 90 °C or more or throttled for temperature, or the CPU package at "
                    "95 °C or more or throttled for at least a fifth of the last minute."),
@@ -2115,6 +2125,17 @@ void GpuView::updateAlarms(int64_t now)
         if (src.name == QLatin1String("vram_pressure") && src.counter->activity.level(now) == Activity::Level::On)
             vram = true;
     }
+    // The GPU's own, for the other views' status bars.
+    const bool gpu[kGpuAlarms] = {temp >= 90 || thermal, power, downgraded};
+    for (int a = 0; a < kGpuAlarms; ++a)
+        m_gpuAlarms[a].add(now, gpu[a], interval);
+    if (m_backgroundAlarms.empty() && m_window.views().size() > 1)
+        addBackgroundAlarms();
+    for (const BackgroundAlarm &b : m_backgroundAlarms) {
+        const Activity::Level level = b.view->gpuAlarmLevel(b.alarm, now);
+        m_alarms->setLedVisible(b.led, level != Activity::Level::Off);
+        m_alarms->setLevel(b.led, level);
+    }
     const bool states[kAlarms] = {hot, stopped, power, downgraded, vram, false};
     for (int a = 0; a < kAlarms; ++a) {
         m_alarmActivity[a].add(now, states[a], interval);
@@ -2131,6 +2152,44 @@ void GpuView::updateAlarms(int64_t now)
             m_sidebar->setStatusShown(l.entry, l.item, true);
         m_sidebar->setStatusLevel(l.entry, l.item, level, a ? a->lastActiveNs() : -1);
     }
+}
+
+void GpuView::addBackgroundAlarms()
+{
+    const std::tuple<GpuAlarm, QString, Category> alarms[] = {
+        {GpuHot, tr("HOT"), Category::Pressure},
+        {GpuPower, tr("POWER"), Category::Power},
+        {GpuPcie, tr("PCIe"), Category::Bus},
+    };
+    for (GpuView *view : m_window.views()) {
+        if (view == this)
+            continue;
+        for (const auto &[alarm, name, color] : alarms) {
+            const QString text = QStringLiteral("%1 %2").arg(view->gpuTag(), name);
+            const int led = m_alarms->addLed(text, text, color);
+            m_alarms->setLedVisible(led, false);
+            m_backgroundAlarms.push_back({view, alarm, led});
+        }
+    }
+    // A click shows that GPU.
+    m_alarms->onClick = [this](int item) {
+        for (const BackgroundAlarm &b : m_backgroundAlarms) {
+            if (b.led == item)
+                m_window.switchGpu(QString::fromStdString(b.view->channel().device().pci));
+        }
+    };
+    m_alarms->setCursor(Qt::PointingHandCursor);
+}
+
+QString GpuView::gpuTag() const
+{
+    if (m_gpuMinor >= 0)
+        return tr("GPU %1").arg(m_gpuMinor);
+    if (m_gpuDevice.integrated)
+        return tr("iGPU");
+    // The bus and device of the PCI address, "03:00".
+    const QString pci = QString::fromStdString(m_gpuDevice.pci);
+    return pci.size() >= 10 ? pci.mid(5, 5) : pci;
 }
 
 void GpuView::refreshLeds(int64_t now)
