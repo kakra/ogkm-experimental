@@ -38,6 +38,8 @@ public:
     // The latest readings, NaN where unreadable, in the order of fans()
     // and temps().sensors().
     const std::vector<double> &rpm() const { return m_rpm; }
+    // When the latest reading was taken, 0 before the first.
+    int64_t readNs() const { return m_readNs; }
     const std::vector<double> &celsius() const { return m_celsius; }
     SeriesStore *fanStore(size_t fan) const { return m_fanStores[fan].get(); }
     SeriesStore *tempStore(size_t sensor) const { return m_tempStores[sensor].get(); }
@@ -52,4 +54,5 @@ private:
     std::vector<std::unique_ptr<SeriesStore>> m_fanStores, m_tempStores;
     Activity m_stopped{5'000'000'000LL};
     int m_tick = 0;
+    int64_t m_readNs = 0;
 };

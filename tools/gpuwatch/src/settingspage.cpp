@@ -181,11 +181,11 @@ QString MainWindow::layerConfigPath() const
 
 QString MainWindow::raplHint() const
 {
-    if (m_cpuChannel.sensors().hasPower() || !m_cpuChannel.sensors().hasPowerZone())
+    if (m_recorder->cpu().sensors().hasPower() || !m_recorder->cpu().sensors().hasPowerZone())
         return QString();
     return tr("CPU power disabled: %1. Install gpuwatch's udev rule (meson option install_udev_rules) and join "
               "its group, or make energy_uj readable another way; see the README.")
-        .arg(QString::fromStdString(m_cpuChannel.sensors().powerProblem()));
+        .arg(QString::fromStdString(m_recorder->cpu().sensors().powerProblem()));
 }
 
 SettingsUndo::Values MainWindow::settingsValues(bool files) const
@@ -934,8 +934,8 @@ void MainWindow::rebuildSensorSettings()
         cells[Hint] = hint;
         addRow(cells);
     };
-    for (size_t i = 0; i < m_fanChannel->fans().fans().size(); ++i) {
-        const SystemFans::Fan &f = m_fanChannel->fans().fans()[i];
+    for (size_t i = 0; i < m_recorder->fans().fans().fans().size(); ++i) {
+        const SystemFans::Fan &f = m_recorder->fans().fans().fans()[i];
         const std::string id = f.chip + " " + f.channel;
         // A line once drawn stays until the next start; names and figures
         // follow at once.
@@ -948,7 +948,7 @@ void MainWindow::rebuildSensorSettings()
     const QString groupNames[] = {tr("Chips"), tr("Board"), tr("Drives")};
     // Without configuration: their own names and groups.
     const SystemTemps plain("/sys/class/hwmon", std::string());
-    for (const SystemTemps::Sensor &s : m_fanChannel->temps().sensors()) {
+    for (const SystemTemps::Sensor &s : m_recorder->fans().temps().sensors()) {
         bool differs = false;
         QString autoGroup, ownName = QString::fromStdString(s.chip + " " + s.channel);
         for (const SystemTemps::Sensor &w : wanted.sensors()) {
@@ -1038,7 +1038,7 @@ void MainWindow::rebuildSensorSettings()
         cells[Show] = buttonBox;
         addRow(cells);
     }
-    if (m_fanChannel->fans().fans().empty() && m_fanChannel->temps().sensors().empty() && unknown.empty()) {
+    if (m_recorder->fans().fans().fans().empty() && m_recorder->fans().temps().sensors().empty() && unknown.empty()) {
         auto *none = new QLabel(tr("No fans or temperatures in /sys/class/hwmon."), parent);
         setTone(none, Tone::Muted);
         m_sensorRows->addWidget(formRow(parent, nullptr, none));
@@ -1070,13 +1070,13 @@ void MainWindow::updateSensorSettingValues()
         return;
     m_sensorValuesShown = true;
     size_t i = 0;
-    for (size_t f = 0; f < m_fanChannel->fans().fans().size() && i < m_sensorValues.size(); ++f, ++i)
-        m_sensorValues[i]->setText(f < m_fanChannel->rpm().size() && !std::isnan(m_fanChannel->rpm()[f])
-                                       ? tr("%1 rpm").arg(fixed(m_fanChannel->rpm()[f], 0))
+    for (size_t f = 0; f < m_recorder->fans().fans().fans().size() && i < m_sensorValues.size(); ++f, ++i)
+        m_sensorValues[i]->setText(f < m_recorder->fans().rpm().size() && !std::isnan(m_recorder->fans().rpm()[f])
+                                       ? tr("%1 rpm").arg(fixed(m_recorder->fans().rpm()[f], 0))
                                        : QStringLiteral("–"));
-    for (size_t t = 0; t < m_fanChannel->temps().sensors().size() && i < m_sensorValues.size(); ++t, ++i)
-        m_sensorValues[i]->setText(t < m_fanChannel->celsius().size() && !std::isnan(m_fanChannel->celsius()[t])
-                                       ? tr("%1 °C").arg(fixed(m_fanChannel->celsius()[t], 1))
+    for (size_t t = 0; t < m_recorder->fans().temps().sensors().size() && i < m_sensorValues.size(); ++t, ++i)
+        m_sensorValues[i]->setText(t < m_recorder->fans().celsius().size() && !std::isnan(m_recorder->fans().celsius()[t])
+                                       ? tr("%1 °C").arg(fixed(m_recorder->fans().celsius()[t], 1))
                                        : QStringLiteral("–"));
 }
 

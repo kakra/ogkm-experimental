@@ -22,6 +22,7 @@ bool FanChannel::sample(int64_t now, int64_t interval, double cpuTemp)
     if (m_fanStores.empty() || m_tick++ % 4 != 0)
         return false;
     interval *= 4;
+    m_readNs = now;
     m_fans.read(m_rpm);
     bool stopped = false;
     for (size_t i = 0; i < m_fanStores.size(); ++i) {

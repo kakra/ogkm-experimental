@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: MIT
+#include "recorder.h"
+
+Recorder::Recorder(const std::string &fanConfig, const std::string &sys, const std::string &proc)
+    : m_sys(sys)
+    , m_cpu(sys, proc + "/stat")
+    , m_memory(proc)
+    , m_fans(sys + "/class/hwmon", fanConfig)
+{
+}
+
+Recorder::~Recorder() = default;
+
+GpuChannel &Recorder::addGpu(const GpuDevice &device)
+{
+    m_gpus.push_back(std::make_unique<GpuChannel>(device, m_sys));
+    return *m_gpus.back();
+}
+
+GpuChannel *Recorder::gpu(const std::string &pci) const
+{
+    for (const auto &g : m_gpus) {
+        if (g->device().pci == pci)
+            return g.get();
+    }
+    return nullptr;
+}
+
+void Recorder::sample(int64_t now, int64_t interval)
+{
+    m_cpu.sample(now, interval);
+    m_fans.sample(now, interval, m_cpu.last().packageTemp);
+    m_memory.sample(now, interval);
+    for (const auto &g : m_gpus)
+        g->sample(now, interval);
+}
+
+void Recorder::sampleLinks(int64_t now, int64_t interval)
+{
+    for (const auto &g : m_gpus)
+        g->sampleLink(now, interval);
+}
+
+GpuChannel *Recorder::addNvml(const NvmlSample &sample, int64_t interval)
+{
+    GpuChannel *channel = gpu(sample.pci);
+    if (channel)
+        channel->addNvml(sample, interval);
+    return channel;
+}

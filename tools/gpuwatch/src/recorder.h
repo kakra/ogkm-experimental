@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include "cpuchannel.h"
+#include "fanchannel.h"
+#include "gpuchannel.h"
+#include "memorychannel.h"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+// Everything gpuwatch records, apart from what is shown: a channel for
+// each GPU, the CPU, the system memory, and the system's fans with the
+// board's temperatures. One sample() reads them all at once, so every
+// GPU has its history whichever one a window shows.
+class Recorder
+{
+public:
+    // fanConfig: the text of gpuwatch-sensors.conf. sys and proc are the
+    // roots of sysfs and procfs.
+    explicit Recorder(const std::string &fanConfig = std::string(), const std::string &sys = "/sys",
+                      const std::string &proc = "/proc");
+    ~Recorder();
+    Recorder(const Recorder &) = delete;
+    Recorder &operator=(const Recorder &) = delete;
+
+    // Records the GPU from now on.
+    GpuChannel &addGpu(const GpuDevice &device);
+    const std::vector<std::unique_ptr<GpuChannel>> &gpus() const { return m_gpus; }
+    // The channel of the GPU at the PCI address, null if there is none.
+    GpuChannel *gpu(const std::string &pci) const;
+
+    CpuChannel &cpu() { return m_cpu; }
+    const CpuChannel &cpu() const { return m_cpu; }
+    MemoryChannel &memory() { return m_memory; }
+    const MemoryChannel &memory() const { return m_memory; }
+    FanChannel &fans() { return m_fans; }
+    const FanChannel &fans() const { return m_fans; }
+
+    // Reads the CPU, the fans (every fourth time), the memory and every
+    // GPU, taken at now_ns; interval_ns as for SeriesStore::add().
+    void sample(int64_t now_ns, int64_t interval_ns);
+    // The PCIe links of all GPUs, which change rarely.
+    void sampleLinks(int64_t now_ns, int64_t interval_ns);
+    // An NVML sample to the channel of its GPU, which it returns; null if
+    // no GPU has its address.
+    GpuChannel *addNvml(const NvmlSample &sample, int64_t interval_ns);
+
+private:
+    std::string m_sys;
+    CpuChannel m_cpu;
+    MemoryChannel m_memory;
+    FanChannel m_fans;
+    std::vector<std::unique_ptr<GpuChannel>> m_gpus;
+};

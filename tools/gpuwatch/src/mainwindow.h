@@ -17,9 +17,7 @@
 
 #include "activity.h"
 #include "bottleneck.h"
-#include "cpuchannel.h"
-#include "fanchannel.h"
-#include "memorychannel.h"
+#include "recorder.h"
 #include "ema.h"
 #include "gpudevices.h"
 #include "gpuquantity.h"
@@ -154,7 +152,6 @@ private:
     QWidget *buildMemoryPage(DetailView *detail);
     SensorCard *m_memoryCard = nullptr;
     SeriesStore *m_vramStore = nullptr, *m_vramTotalStore = nullptr;
-    MemoryChannel m_memoryChannel;
     std::vector<SensorCard *> m_memoryRefCards;     // hidden sources of the page's references
     std::vector<KpiTile *> m_memoryTiles;           // fragmentation, compaction, THP, refaults, pressure
     // The overview's cards in their order, in two columns, three on a wide
@@ -311,11 +308,9 @@ private:
     // shown GPU's channel is without sensors if it has no source gpuwatch
     // can read (m_gpuProblem says why), and empty without a GPU.
     std::vector<GpuDevice> m_gpus;
-    std::vector<std::unique_ptr<GpuChannel>> m_channels;
+    std::unique_ptr<Recorder> m_recorder;
     GpuDevice m_gpuDevice;
     GpuChannel *m_channel = nullptr;
-    // The channel of the GPU at the PCI address, null if there is none.
-    GpuChannel *channelOf(const std::string &pci) const;
     QString m_gpuProblem, m_gpuPowerProblem;
     std::vector<std::unique_ptr<SeriesStore>> m_stores;
     std::vector<CounterSource> m_counters;
@@ -373,7 +368,6 @@ private:
     SensorCard *m_fanCard = nullptr;
     // The system's fans and the board's temperatures: a store each from
     // the start, a series once shown.
-    std::unique_ptr<FanChannel> m_fanChannel;
     std::vector<bool> m_systemFanShown;
     std::vector<Category> m_systemFanColors;    // of their lines, once shown
     bool m_systemFanThird = false;              // the third large value is a system fan's
@@ -465,9 +459,6 @@ private:
     bool m_sensorValuesShown = false;
     class QListWidget *m_blacklist = nullptr;
     std::set<int> m_blacklistStale;     // clients running when the list changed
-    // The CPU: package and hottest core temperature, mean and highest
-    // clock, package power, the share of time throttled (0..1), busy.
-    CpuChannel m_cpuChannel;
     struct AverageSource
     {
         SensorCard *card = nullptr;
