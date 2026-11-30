@@ -13,7 +13,7 @@ dl_dep = dependency('dl')
 # Everything that does not need a window, so the tests can link it.
 core_lib = static_library('gpuwatch-core',
   files('src/activity.cpp', 'src/bottleneck.cpp', 'src/cpusensors.cpp', 'src/ema.cpp', 'src/frameclients.cpp',
-        'src/framering.cpp', 'src/gpuinfo.cpp', 'src/hwmon.cpp', 'src/labelmode.cpp',
+        'src/framering.cpp', 'src/gpuinfo.cpp', 'src/hwmon.cpp', 'src/labelmode.cpp', 'src/memstats.cpp',
         'src/nvml.cpp', 'src/pcilink.cpp', 'src/pressure.cpp', 'src/proccounters.cpp',
         'src/seriesstore.cpp', 'src/systemfans.cpp', 'src/threadcpu.cpp', 'src/timeaxis.cpp'),
   include_directories : include_directories('layer'),
