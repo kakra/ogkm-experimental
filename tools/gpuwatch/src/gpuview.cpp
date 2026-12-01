@@ -1091,6 +1091,13 @@ void GpuView::setOrnament(bool on)
     update();
 }
 
+double GpuView::crossfade() const
+{
+    if (!m_fadeStart || m_fadeFrom.isNull())
+        return 1;
+    return std::clamp(double(monotonicNs() - m_fadeStart) / (kCrossfadeMs * 1e6), 0.0, 1.0);
+}
+
 void GpuView::prepareOrnament()
 {
     if (!m_ornament || m_ornamentImage.isNull())
@@ -1121,11 +1128,19 @@ void GpuView::paintEvent(QPaintEvent *event)
     prepareOrnament();
     const QSize size = m_ornamentScaled.deviceIndependentSize().toSize();
     const QRect corner(width() - size.width(), 0, size.width(), size.height());
-    if (event->rect().intersects(corner)) {
-        p.setOpacity(Theme::fromPalette(palette()).dark ? 0.42 : 0.32);
-        p.drawPixmap(corner.topLeft(), m_ornamentScaled);
-        p.setOpacity(1);
+    const double opacity = Theme::fromPalette(palette()).dark ? 0.42 : 0.32;
+    const double fade = crossfade();
+    if (fade < 1) {
+        // The other GPU's ornament fading out under this one's.
+        const QSizeF from = m_fadeFrom.deviceIndependentSize();
+        p.setOpacity(opacity * (1 - fade));
+        p.drawPixmap(QPointF(width() - from.width(), 0), m_fadeFrom);
     }
+    if (event->rect().intersects(corner)) {
+        p.setOpacity(opacity * fade);
+        p.drawPixmap(corner.topLeft(), m_ornamentScaled);
+    }
+    p.setOpacity(1);
     // Under the header a line in the vendor's colour, through a lighter
     // neighbour of it and back, that runs out
     // through darker shades into the frame's colour toward the right.
@@ -1139,12 +1154,14 @@ void GpuView::paintEvent(QPaintEvent *event)
     const double y = m_header->geometry().bottom() + 0.5;
     // Gone where the ornament begins.
     const double end = std::max(width() * 0.5, width() - m_ornamentScaled.deviceIndependentSize().width());
+    const QColor vendor = fade < 1 ? mix(m_fadeFromColor, m_vendorColor, fade) : m_vendorColor;
+    const QColor accent = fade < 1 ? mix(m_fadeFromAccent, m_vendorAccent, fade) : m_vendorAccent;
     QLinearGradient line(0, y, end, y);
-    line.setColorAt(0.0, m_vendorColor);
-    line.setColorAt(0.12, m_vendorColor);
-    line.setColorAt(0.28, m_vendorAccent);
-    line.setColorAt(0.45, m_vendorColor);
-    line.setColorAt(0.65, mix(m_vendorColor, window, 0.45));
+    line.setColorAt(0.0, vendor);
+    line.setColorAt(0.12, vendor);
+    line.setColorAt(0.28, accent);
+    line.setColorAt(0.45, vendor);
+    line.setColorAt(0.65, mix(vendor, window, 0.45));
     line.setColorAt(0.85, frame);
     QColor gone = frame;
     gone.setAlpha(0);
@@ -2963,6 +2980,32 @@ void GpuView::takeOver(const GpuView &from)
     followScheme(int(from.m_scheme));
     if (m_ornament != from.m_ornament)
         setOrnament(from.m_ornament);
+    // The other GPU's ornament and line fade into this one's.
+    if (m_ornament && !from.m_ornamentScaled.isNull() && from.m_vendorColor != m_vendorColor) {
+        m_fadeFrom = from.m_ornamentScaled;
+        m_fadeFromColor = from.m_vendorColor;
+        m_fadeFromAccent = from.m_vendorAccent;
+        m_fadeStart = monotonicNs();
+        if (!m_fadeTimer) {
+            m_fadeTimer = new QTimer(this);
+            m_fadeTimer->setInterval(16);
+            connect(m_fadeTimer, &QTimer::timeout, this, [this]() {
+                // The corner and the line under the header, the last time
+                // also where the other ornament reached past this one.
+                const int line = m_header->geometry().bottom();
+                update(QRect(0, line - 2, width(), 5));
+                const QSizeF from = m_fadeFrom.isNull() ? QSizeF() : m_fadeFrom.deviceIndependentSize();
+                const QSizeF to = m_ornamentScaled.deviceIndependentSize();
+                const int w = int(std::ceil(std::max(from.width(), to.width())));
+                update(QRect(width() - w, 0, w, int(std::ceil(std::max(from.height(), to.height())))));
+                if (crossfade() >= 1) {
+                    m_fadeTimer->stop();
+                    m_fadeFrom = QPixmap();
+                }
+            });
+        }
+        m_fadeTimer->start();
+    }
     if (m_sidebarMode != from.m_sidebarMode) {
         m_sidebarMode = from.m_sidebarMode;
         applySidebarMode();

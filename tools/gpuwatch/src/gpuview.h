@@ -168,6 +168,16 @@ private:
     QImage m_ornamentImage;     // the original; null for a GPU of no known vendor
     QPixmap m_ornamentScaled;   // at its height and the device pixel ratio
     static constexpr int kOrnamentHeight = 280;    // logical px, whatever the window's size
+    // After a switch from another GPU's view: its ornament and colour fade
+    // into this one's over kCrossfadeMs.
+    static constexpr int kCrossfadeMs = 500;
+    QPixmap m_fadeFrom;
+    QColor m_fadeFromColor;
+    QColor m_fadeFromAccent;
+    int64_t m_fadeStart = 0;
+    QTimer *m_fadeTimer = nullptr;
+    // How far the crossfade is, 0..1; 1 without one.
+    double crossfade() const;
     QColor m_vendorColor;
     QColor m_vendorAccent;      // a lighter neighbour, in the line under the header
     QToolButton *m_sidebarButton = nullptr;
