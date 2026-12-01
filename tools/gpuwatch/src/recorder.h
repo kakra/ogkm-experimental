@@ -2,6 +2,7 @@
 #pragma once
 
 #include "cpuchannel.h"
+#include "drivercounters.h"
 #include "fanchannel.h"
 #include "framerecorder.h"
 #include "gpuchannel.h"
@@ -14,7 +15,8 @@
 
 // Everything gpuwatch records, apart from what is shown: a channel for
 // each GPU, the CPU, the system memory, the system's fans with the
-// board's temperatures, and the applications' frames. One sample() reads them all at once, so every
+// board's temperatures, the driver's counters, and the applications'
+// frames. One sample() reads them all at once, so every
 // GPU has its history whichever one a window shows.
 class Recorder
 {
@@ -40,10 +42,13 @@ public:
     FanChannel &fans() { return m_fans; }
     const FanChannel &fans() const { return m_fans; }
     FrameRecorder &frames() { return m_frames; }
+    // The driver's counters; none until opened.
+    DriverCounters &counters() { return m_counters; }
+    const DriverCounters &counters() const { return m_counters; }
     const FrameRecorder &frames() const { return m_frames; }
 
-    // Reads the CPU, the fans (every fourth time), the memory, every GPU
-    // and the frames, taken at now_ns; interval_ns as for
+    // Reads the CPU, the fans (every fourth time), the memory, every GPU,
+    // the driver's counters and the frames, taken at now_ns; interval_ns as for
     // SeriesStore::add().
     void sample(int64_t now_ns, int64_t interval_ns);
     // The PCIe links of all GPUs, which change rarely, and the
@@ -59,5 +64,6 @@ private:
     MemoryChannel m_memory;
     FanChannel m_fans;
     FrameRecorder m_frames;
+    DriverCounters m_counters;
     std::vector<std::unique_ptr<GpuChannel>> m_gpus;
 };

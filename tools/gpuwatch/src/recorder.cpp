@@ -35,6 +35,7 @@ void Recorder::sample(int64_t now, int64_t interval)
     m_memory.sample(now, interval);
     for (const auto &g : m_gpus)
         g->sample(now, interval);
+    m_counters.sample(now, interval);
     m_frames.sample(now, interval, m_cpu.last());
 }
 

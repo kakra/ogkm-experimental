@@ -1084,7 +1084,7 @@ void GpuView::buildDetails()
         std::vector<DetailView::Series> series;
         if (a.counter) {
             for (const auto &src : m_counters)
-                series.push_back({src.name, src.store, a.unit, 1, true});
+                series.push_back({src.name, &src.counter->store, a.unit, 1, true});
         } else {
             const QStringList names = a.card->seriesNames();
             series.push_back({names.value(0), a.stores.front(), a.unit, a.decimals, false, a.scale});
@@ -2066,7 +2066,7 @@ const Activity *GpuView::ledActivity(int led) const
     }
     for (const auto &src : m_counters) {
         if (src.led == led)
-            return &src.activity;
+            return &src.counter->activity;
     }
     if (led >= 0 && led == m_cpuThermLed)
         return &m_recorder->cpu().thermal();
@@ -2110,7 +2110,7 @@ void GpuView::updateAlarms(int64_t now)
                             && (link.gen < link.maxGen || link.width < link.maxWidth);
     bool vram = false;
     for (const auto &src : m_counters) {
-        if (src.name == QLatin1String("vram_pressure") && src.activity.level(now) == Activity::Level::On)
+        if (src.name == QLatin1String("vram_pressure") && src.counter->activity.level(now) == Activity::Level::On)
             vram = true;
     }
     const bool states[kAlarms] = {hot, stopped, power, downgraded, vram, false};
@@ -2136,7 +2136,7 @@ void GpuView::refreshLeds(int64_t now)
     for (const auto &r : m_reasonLeds)
         m_leds->setLevel(r.led, r.activity->level(now));
     for (const auto &src : m_counters)
-        m_leds->setLevel(src.led, src.activity.level(now));
+        m_leds->setLevel(src.led, src.counter->activity.level(now));
     if (m_cpuThermLed >= 0)
         m_leds->setLevel(m_cpuThermLed, m_recorder->cpu().thermal().level(now));
     if (m_cpuPowerLed >= 0)
@@ -2199,7 +2199,7 @@ QString GpuView::ledToolTip(int item) const
                      "with smaller pages, fallbacks to system memory and failed maps, from "
                      "/proc/driver/nvidia/vram_pressure. Lights while a counter increases; "
                      "frequent activity means video memory is full.");
-        return describe(tr("%1: counters increased\n%2").arg(src.name, wrapText(what)), src.activity);
+        return describe(tr("%1: counters increased\n%2").arg(src.name, wrapText(what)), src.counter->activity);
     }
     return {};
 }
@@ -2493,26 +2493,25 @@ void GpuView::buildCards()
     SensorCard *events = nullptr;
     const std::pair<const char *, Category> files[] = {{"vram_pressure", Category::Pressure},
                                                        {"fix_hits", Category::FixHits}};
-    for (const auto &[file, category] : files) {
+    for (const auto &counter : m_recorder->counters().counters()) {
         CounterSource src;
-        src.path = m_options.procDir + '/' + file;
-        src.name = QString::fromLatin1(file);
-        std::string err;
-        if (!readCounterFile(src.path, src.last, err))
-            continue;
-        src.haveLast = true;
-        src.ok = true;
+        src.counter = counter.get();
+        src.name = QString::fromStdString(counter->name);
+        Category category = Category::Pressure;
+        for (const auto &[file, color] : files) {
+            if (counter->name == file)
+                category = color;
+        }
         if (!events)
             events = addCard(tr("Driver events"), QStringLiteral("procfs"), Category::Pressure);
-        src.store = newStore();
         src.card = events;
-        events->chart()->addSeries({src.store, category, ChartSeries::Kind::Counter, false});
+        events->chart()->addSeries({&counter->store, category, ChartSeries::Kind::Counter, false});
         m_counters.push_back(std::move(src));
     }
     if (events) {
         std::vector<const SeriesStore *> stores;
         for (const auto &src : m_counters)
-            stores.push_back(src.store);
+            stores.push_back(&src.counter->store);
         setAverageSource(events, stores, tr("/s"), 1, true);
         if (m_counters.size() > 1)
             events->setSeriesKeys(m_counters[0].name, tr("Events of the last 10 s"), m_counters[1].name,
@@ -2579,24 +2578,6 @@ void GpuView::sample(int64_t now)
     for (const auto &update : m_valueUpdaters)
         update();
 
-    for (auto &src : m_counters) {
-        CounterSnapshot cur;
-        std::string error;
-        src.ok = readCounterFile(src.path, cur, error);
-        if (!src.ok) {
-            src.store->add(now, NAN, kSampleMs * int64_t(1000000));
-            continue;
-        }
-        uint64_t sum = 0;
-        if (src.haveLast) {
-            for (const auto &d : diffCounters(src.last, cur))
-                sum += d.count;
-        }
-        src.store->add(now, double(sum), kSampleMs * int64_t(1000000));
-        src.activity.add(now, sum > 0, kSampleMs * int64_t(1000000));
-        src.last = std::move(cur);
-        src.haveLast = true;
-    }
     sampleFrames(now);
     refreshLeds(now);
     if (m_frames)
@@ -2609,7 +2590,7 @@ void GpuView::sample(int64_t now)
         SensorCard *card = m_counters.front().card;
         for (size_t i = 0; i < m_counters.size() && i < 2; ++i) {
             double recent = 0;
-            const auto &t0 = m_counters[i].store->tier(0);
+            const auto &t0 = m_counters[i].counter->store.tier(0);
             for (auto it = t0.rbegin(); it != t0.rend() && now - it->end_ns < 10'000'000'000LL; ++it)
                 recent += it->sum;
             if (i == 0)
@@ -2676,8 +2657,8 @@ void GpuView::updateStatus()
                        gpu ? QString::fromStdString(gpu->dir()) : m_gpuProblem, QString()});
     // A counter file was readable at the start, or it has no LED at all.
     for (const auto &src : m_counters)
-        sources.push_back({src.name, src.ok ? State::Ok : State::Failing,
-                           QString::fromStdString(src.path), QString()});
+        sources.push_back({src.name, src.counter->ok ? State::Ok : State::Failing,
+                           QString::fromStdString(src.counter->path), QString()});
     sources.push_back({QStringLiteral("NVML"),
                        m_channel->nvmlStatus() == GpuChannel::NvmlStatus::Ok ? State::Ok : State::Missing,
                        QString::fromStdString(m_channel->nvmlInfo()), QString()});

@@ -93,16 +93,12 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
+    // A driver counter file of the Recorder, with its card and LED.
     struct CounterSource
     {
-        std::string path;
+        const DriverCounters::Counter *counter = nullptr;
         QString name;
-        CounterSnapshot last;
-        bool haveLast = false;
-        bool ok = false;
-        SeriesStore *store = nullptr;
         SensorCard *card = nullptr;
-        Activity activity;  // counter increased
         int led = -1;
     };
     struct ReasonLed

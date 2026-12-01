@@ -62,6 +62,7 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
         m_recorder = std::make_unique<Recorder>(m_sensorsConfig.toStdString());
     }
     GpuChannel *shown = openGpus();
+    m_recorder->counters().open(m_options.procDir);
     // NVML only for NVIDIA GPUs; the others know now that it isn't there,
     // so their views can build all pages at once.
     for (const auto &c : m_recorder->gpus()) {
