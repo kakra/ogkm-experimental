@@ -91,7 +91,11 @@ and the RAM still show. What changed is listed in the
   raw values.
 - **Appearance.** Light, dark or automatic colour scheme; own title bar with
   rounded corners (optional); the redraw rate (1 Hz, 4 Hz, 30 fps, 60 fps)
-  is a menu; sampling always runs at 4 Hz.
+  is a menu; sampling always runs at 4 Hz. A corner ornament (280 px
+  high, scaled from the drawn original) in the
+  window's top right and a line under the header in the colour of the
+  shown GPU's vendor (green, red or blue; no vendor's marks), behind the
+  header and the cards; off on the Settings page.
 - **Screenshot button.** Saves the current page as PNG at full resolution,
   with a footer naming GPU, driver and time, and copies it to the clipboard.
 - **Frames.** With the gpuwatch Vulkan layer loaded, a Frames card shows

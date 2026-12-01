@@ -28,6 +28,9 @@ Unreleased.
 - Status bar LEDs for the clock event reasons and counter activity, with
   tooltips that explain each reason; badges for performance state and
   PCIe link; a README section on the clock event reasons.
+- A corner ornament in the window's top right and a line under the
+  header in the colour of the shown GPU's vendor, behind the header and
+  the cards, which can be turned off.
 - Client-side window decorations, light and dark colour schemes, a
   keep-above button, page screenshots with a footer (also copied to the
   clipboard), an icon and a desktop entry.

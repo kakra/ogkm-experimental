@@ -2,5 +2,8 @@
 <RCC version="1.0">
   <qresource prefix="/">
     <file>gpuwatch.svg</file>
+    <file alias="ornament-amd.png">assets/ornament-red.png</file>
+    <file alias="ornament-intel.png">assets/ornament-blue.png</file>
+    <file alias="ornament-nvidia.png">assets/ornament-green.png</file>
   </qresource>
 </RCC>

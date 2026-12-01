@@ -97,6 +97,9 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
         }
     }
     startNvml();
+    // Every view's ornament scaled now, so a switch shows it at once.
+    for (GpuView *view : m_views)
+        view->prepareOrnament();
 
     m_sampleTimer = new QTimer(this);
     m_sampleTimer->setTimerType(Qt::PreciseTimer);

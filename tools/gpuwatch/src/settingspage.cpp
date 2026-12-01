@@ -202,6 +202,7 @@ SettingsUndo::Values GpuView::settingsValues(bool files) const
         v["app/average"] = settings.value(QStringLiteral("average"), true).toBool() ? "1" : "0";
         v["app/keepAbove"] = settings.value(QStringLiteral("keepAbove"), false).toBool() ? "1" : "0";
         v["app/sidebar"] = settings.value(QStringLiteral("sidebar")).toString() == QLatin1String("expanded") ? "1" : "0";
+        v["app/ornament"] = settings.value(QStringLiteral("ornament"), true).toBool() ? "1" : "0";
     } else {
         // What runs: the header's buttons set it too.
         v["app/scheme"] = kSchemes[int(m_scheme)];
@@ -213,6 +214,7 @@ SettingsUndo::Values GpuView::settingsValues(bool files) const
         v["app/average"] = m_averageButton->isChecked() ? "1" : "0";
         v["app/keepAbove"] = m_pin->isChecked() ? "1" : "0";
         v["app/sidebar"] = m_sidebarMode == QLatin1String("expanded") ? "1" : "0";
+        v["app/ornament"] = m_ornament ? "1" : "0";
     }
     v["app/decorations"] =
         settings.value(QStringLiteral("decorations")).toString() == QLatin1String("server") ? "server" : "client";
@@ -246,6 +248,8 @@ void GpuView::writeSetting(const std::string &key, const std::string &value, boo
                 m_pin->setChecked(value == "1");
             else if (name == "sidebar")
                 setSidebarMode(value == "1" ? QStringLiteral("expanded") : QStringLiteral("auto"));
+            else if (name == "ornament")
+                setOrnament(value == "1");
         }
         QSettings settings;
         if (name == "scheme")
@@ -636,6 +640,7 @@ QWidget *GpuView::buildSettingsPage()
     above->setEnabled(m_keepAbove->isAvailable());
     row(tr("Keep above"), above);
     row(tr("Sidebar"), check("app/sidebar", tr("Keep expanded, also in a narrow window")));
+    row(tr("Ornament"), check("app/ornament", tr("A corner ornament and a line in the colour of the GPU's vendor")));
     row(tr("Window frame"),
         segments(block, "app/decorations",
                  {{"client", tr("Own title bar"), nullptr, tr("gpuwatch's own title bar with rounded corners")},

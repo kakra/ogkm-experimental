@@ -74,6 +74,9 @@ public:
     QString entryName(int index) const;
     void setCollapsed(bool collapsed);
     bool isCollapsed() const { return m_collapsed; }
+    // The thin divider on its top row; off where the window draws its own
+    // line under the header.
+    void setTopDivider(bool on);
     // Called with the index when the user picks an entry.
     std::function<void(int)> onSelect;
 
@@ -96,4 +99,5 @@ private:
     class OverflowChip *m_overflow = nullptr;
     int m_overflowEntry = -1;       // the first lit LED out of sight
     bool m_collapsed = false;
+    bool m_topDivider = true;
 };

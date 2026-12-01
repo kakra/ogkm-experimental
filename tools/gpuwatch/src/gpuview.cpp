@@ -32,6 +32,7 @@
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -517,6 +518,10 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
     // never needs to scroll sideways.
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     scroll->installEventFilter(this);
+    // Transparent between the cards, where the ornament may show
+    // (setWidget() made the content fill its background).
+    scroll->viewport()->setAutoFillBackground(false);
+    content->setAutoFillBackground(false);
 
     // Sidebar on the left; the header with the controls above the pages.
     m_pages = new QStackedWidget(this);
@@ -658,6 +663,30 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
     average->setChecked(settings.value(QStringLiteral("average"), true).toBool());
     m_sidebarMode = settings.value(QStringLiteral("sidebar"), QStringLiteral("auto")).toString();
     applySidebarMode();
+    {
+        // The vendor's colour: an ornament and a line in it, nothing of
+        // the vendor's own marks.
+        const std::string &driver = m_gpuDevice.driver;
+        const char *vendor = driver == "nvidia" || m_gpuDevice.vendor == 0x10de  ? "nvidia"
+                             : driver == "amdgpu" || m_gpuDevice.vendor == 0x1002 ? "amd"
+                             : driver == "i915" || driver == "xe" || m_gpuDevice.vendor == 0x8086 ? "intel"
+                                                                                                  : nullptr;
+        if (vendor) {
+            // The originals as drawn, their glow inside these rects.
+            const QRect crop = std::string(vendor) == "nvidia" ? QRect(176, 43, 1317, 620)
+                               : std::string(vendor) == "amd"  ? QRect(158, 28, 1348, 685)
+                                                               : QRect(175, 32, 1332, 666);
+            m_ornamentImage = QImage(QStringLiteral(":/ornament-%1.png").arg(QLatin1String(vendor))).copy(crop);
+            m_vendorColor = QColor(QLatin1String(std::string(vendor) == "nvidia" ? "#76B900"
+                                                 : std::string(vendor) == "amd" ? "#ED1C24"
+                                                                                : "#0071C5"));
+            // Gold after the green, amber after the red, cyan after the blue.
+            m_vendorAccent = QColor(QLatin1String(std::string(vendor) == "nvidia" ? "#D4C21A"
+                                                  : std::string(vendor) == "amd" ? "#F59A23"
+                                                                                 : "#2BC0E4"));
+        }
+        setOrnament(settings.value(QStringLiteral("ornament"), true).toBool());
+    }
     if (m_keepAbove->isAvailable() && settings.value(QStringLiteral("keepAbove"), false).toBool()) {
         // KWin needs the window to exist; set it once it is shown.
         QTimer::singleShot(500, this, [this]() { m_pin->setChecked(true); });
@@ -1052,6 +1081,76 @@ void GpuView::setSidebarMode(const QString &mode)
     QSettings().setValue(QStringLiteral("sidebar"), m_sidebarMode);
     applySidebarMode();
     syncSettingsPage();
+}
+
+void GpuView::setOrnament(bool on)
+{
+    m_ornament = on;
+    // The ornament's line replaces the sidebar's top divider.
+    m_sidebar->setTopDivider(!m_ornament || m_ornamentImage.isNull());
+    update();
+}
+
+void GpuView::prepareOrnament()
+{
+    if (!m_ornament || m_ornamentImage.isNull())
+        return;
+    const qreal dpr = devicePixelRatioF();
+    const int height = kOrnamentHeight;
+    if (!m_ornamentScaled.isNull() && m_ornamentScaled.devicePixelRatio() == dpr
+        && int(std::round(m_ornamentScaled.deviceIndependentSize().height())) == height)
+        return;
+    // Downscaled from the original by area averaging: each pixel the mean
+    // of the pixels it covers, so the fine lines neither alias nor blur.
+    const int h = int(std::round(height * dpr));
+    const int w = int(std::round(double(h) * m_ornamentImage.width() / m_ornamentImage.height()));
+    m_ornamentScaled = QPixmap::fromImage(
+        m_ornamentImage.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    m_ornamentScaled.setDevicePixelRatio(dpr);
+}
+
+void GpuView::paintEvent(QPaintEvent *event)
+{
+    if (!m_ornament || m_ornamentImage.isNull())
+        return;
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    // The corner in the window's top right, behind the header and the
+    // pages: it shows where nothing opaque lies over it, around the header's
+    // buttons and between the cards.
+    prepareOrnament();
+    const QSize size = m_ornamentScaled.deviceIndependentSize().toSize();
+    const QRect corner(width() - size.width(), 0, size.width(), size.height());
+    if (event->rect().intersects(corner)) {
+        p.setOpacity(Theme::fromPalette(palette()).dark ? 0.42 : 0.32);
+        p.drawPixmap(corner.topLeft(), m_ornamentScaled);
+        p.setOpacity(1);
+    }
+    // Under the header a line in the vendor's colour, through a lighter
+    // neighbour of it and back, that runs out
+    // through darker shades into the frame's colour toward the right.
+    const QColor frame = Theme::fromPalette(palette()).frame;
+    const QColor window = palette().color(QPalette::Window);
+    auto mix = [](const QColor &a, const QColor &b, double t) {
+        return QColor::fromRgbF(float(a.redF() + (b.redF() - a.redF()) * t),
+                                float(a.greenF() + (b.greenF() - a.greenF()) * t),
+                                float(a.blueF() + (b.blueF() - a.blueF()) * t));
+    };
+    const double y = m_header->geometry().bottom() + 0.5;
+    // Gone where the ornament begins.
+    const double end = std::max(width() * 0.5, width() - m_ornamentScaled.deviceIndependentSize().width());
+    QLinearGradient line(0, y, end, y);
+    line.setColorAt(0.0, m_vendorColor);
+    line.setColorAt(0.12, m_vendorColor);
+    line.setColorAt(0.28, m_vendorAccent);
+    line.setColorAt(0.45, m_vendorColor);
+    line.setColorAt(0.65, mix(m_vendorColor, window, 0.45));
+    line.setColorAt(0.85, frame);
+    QColor gone = frame;
+    gone.setAlpha(0);
+    line.setColorAt(1.0, gone);
+    p.setPen(QPen(QBrush(line), 1.5));
+    p.drawLine(QPointF(0, y), QPointF(end, y));
 }
 
 void GpuView::applySidebarMode()
@@ -1817,6 +1916,8 @@ void GpuView::reloadConfig()
     const bool average = settings.value(QStringLiteral("average"), true).toBool();
     if (m_averageButton->isChecked() != average)
         m_averageButton->setChecked(average);
+    if (const bool ornament = settings.value(QStringLiteral("ornament"), true).toBool(); ornament != m_ornament)
+        setOrnament(ornament);
     if (const QString sidebar = settings.value(QStringLiteral("sidebar"), QStringLiteral("auto")).toString();
         sidebar != m_sidebarMode) {
         m_sidebarMode = sidebar;
@@ -2860,6 +2961,8 @@ void GpuView::takeOver(const GpuView &from)
     }
     updatePinButton();
     followScheme(int(from.m_scheme));
+    if (m_ornament != from.m_ornament)
+        setOrnament(from.m_ornament);
     if (m_sidebarMode != from.m_sidebarMode) {
         m_sidebarMode = from.m_sidebarMode;
         applySidebarMode();

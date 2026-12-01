@@ -5,6 +5,8 @@
 #include <QIcon>
 #include <QHash>
 #include <QPalette>
+#include <QImage>
+#include <QPixmap>
 #include <QPointer>
 
 #include <deque>
@@ -101,6 +103,7 @@ public:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
     bool eventFilter(QObject *watched, QEvent *event) override;
 
@@ -153,6 +156,20 @@ private:
     void applySidebarMode();
     void updateSidebarButton();
     QString m_sidebarMode = QStringLiteral("auto");
+    // The corner ornament in the colour of the GPU's vendor, and the line
+    // under the header that runs out from it; off by the Settings page.
+    void setOrnament(bool on);
+public:
+    // Scales the original now (again if the device pixel ratio changed),
+    // so a switch to this view shows it without a pause.
+    void prepareOrnament();
+private:
+    bool m_ornament = true;
+    QImage m_ornamentImage;     // the original; null for a GPU of no known vendor
+    QPixmap m_ornamentScaled;   // at its height and the device pixel ratio
+    static constexpr int kOrnamentHeight = 280;    // logical px, whatever the window's size
+    QColor m_vendorColor;
+    QColor m_vendorAccent;      // a lighter neighbour, in the line under the header
     QToolButton *m_sidebarButton = nullptr;
     KeepAbove *m_keepAbove = nullptr;
     QIcon tinted(const QIcon &icon, bool checkable = false) const;

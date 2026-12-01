@@ -661,6 +661,16 @@ void Sidebar::paintEvent(QPaintEvent *)
     const QColor frame = Theme::fromPalette(palette()).frame;
     p.fillRect(QRect(x, y0, 1, y1 - y0), frame);
     // And on the first row, under the header that spans the window.
-    const int x0 = int(std::ceil(r.left() - 1e-6));
-    p.fillRect(QRect(x0, y0, x - x0, 1), frame);
+    if (m_topDivider) {
+        const int x0 = int(std::ceil(r.left() - 1e-6));
+        p.fillRect(QRect(x0, y0, x - x0, 1), frame);
+    }
+}
+
+void Sidebar::setTopDivider(bool on)
+{
+    if (m_topDivider == on)
+        return;
+    m_topDivider = on;
+    update();
 }
