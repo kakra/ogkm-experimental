@@ -3,7 +3,7 @@ project('gpuwatch', 'cpp',
   version : '0.1.0',
   license : 'MIT',
   meson_version : '>= 0.63',
-  default_options : ['cpp_std=c++17', 'warning_level=3', 'buildtype=debugoptimized'])
+  default_options : ['cpp_std=c++17', 'warning_level=3', 'buildtype=debugoptimized', 'b_ndebug=if-release'])
 
 qt6 = import('qt6')
 qt6_dep = dependency('qt6', modules : ['Core', 'DBus', 'Gui', 'Widgets'], include_type : 'system')
