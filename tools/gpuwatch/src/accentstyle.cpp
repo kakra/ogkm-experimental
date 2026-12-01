@@ -2,6 +2,7 @@
 #include "accentstyle.h"
 
 #include <QPainter>
+#include <QPainterPath>
 #include <QStyleFactory>
 #include <QStyleOption>
 #include <QToolButton>
@@ -65,9 +66,19 @@ void AccentStyle::drawComplexControl(ComplexControl control, const QStyleOptionC
     QStyleOptionToolButton opt = *qstyleoption_cast<const QStyleOptionToolButton *>(option);
     const Theme theme = Theme::fromPalette(opt.palette);
     if (button->isCheckable()) {
-        const QColor text = (opt.state & State_On) ? theme.color(Category::Clock) : theme.muted;
+        // Off in the text colour on the header's plates, else muted; the
+        // accent's fill and outline tell on from off.
+        const QColor off = button->property("gpuwatchPlate").toBool() ? opt.palette.color(QPalette::ButtonText)
+                                                                      : theme.muted;
+        const QColor text = (opt.state & State_On) ? theme.color(Category::Clock) : off;
         opt.palette.setColor(QPalette::ButtonText, text);
         opt.palette.setColor(QPalette::WindowText, text);
+    }
+    if (button->property("gpuwatchPlate").toBool()) {
+        // Frosted over the ornament, also when off.
+        QPainterPath plate;
+        plate.addRoundedRect(QRectF(subControlRect(CC_ToolButton, &opt, SC_ToolButton, widget)), 5, 5);
+        paintPlate(*painter, widget, plate);
     }
     if (opt.state & (State_On | State_Sunken | State_MouseOver)) {
         QStyleOption panel(opt);

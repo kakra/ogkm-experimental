@@ -2,9 +2,12 @@
 #include "theme.h"
 
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
 #include <QVariant>
 #include <QWidget>
+
+#include <algorithm>
 
 QColor Theme::color(Category c) const
 {
@@ -78,7 +81,7 @@ QColor tinted(const QColor &c, const QColor &tint, double strength)
                             float(c.blueF() + (tint.blueF() - c.blueF()) * t), c.alphaF());
 }
 
-void paintGlass(QPainter &p, const QWidget *widget, const QRectF &area)
+void paintGlass(QPainter &p, const QWidget *widget, const QRectF &area, double strength)
 {
     const QWidget *view = widget;
     QVariant glass;
@@ -97,7 +100,20 @@ void paintGlass(QPainter &p, const QWidget *widget, const QRectF &area)
         return;
     p.save();
     p.setClipRect(area, Qt::IntersectClip);
-    p.setOpacity(p.opacity() * view->property("gpuwatchGlassOpacity").toDouble());
+    p.setOpacity(std::min(1.0, p.opacity() * view->property("gpuwatchGlassOpacity").toDouble() * strength));
     p.drawPixmap(at.topLeft(), pixmap);
+    p.restore();
+}
+
+void paintPlate(QPainter &p, const QWidget *widget, const QPainterPath &shape)
+{
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(Qt::NoPen);
+    p.setBrush(tinted(widget->palette().color(QPalette::Window), tintOf(widget)));
+    p.drawPath(shape);
+    p.setClipPath(shape, Qt::IntersectClip);
+    // Weaker than the sharp ornament around it, so the label stands out.
+    paintGlass(p, widget, shape.boundingRect(), 0.8);
     p.restore();
 }

@@ -172,6 +172,12 @@ void WindowButton::paintEvent(QPaintEvent *)
     const QRectF r = QRectF(rect()).adjusted(2, 2, -2, -2);
     const double side = std::min(r.width(), r.height());
     const QRectF circle(r.center().x() - side / 2, r.center().y() - side / 2, side, side);
+    {
+        // Frosted over the ornament, as the header's other buttons.
+        QPainterPath plate;
+        plate.addEllipse(circle);
+        paintPlate(p, this, plate);
+    }
     if (m_hover || isDown() || hasFocus()) {
         QColor fill;
         if (m_kind == Kind::Close) {
@@ -185,7 +191,7 @@ void WindowButton::paintEvent(QPaintEvent *)
         p.setBrush(fill);
         p.drawEllipse(circle);
     }
-    p.setPen(QPen(glyph, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setPen(QPen(glyph, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.setBrush(Qt::NoBrush);
     const QPointF c = circle.center();
     const double g = 4.5;   // half size of the glyph

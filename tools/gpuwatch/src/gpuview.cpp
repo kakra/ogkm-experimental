@@ -510,6 +510,18 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
     header->addWidget(m_pin);
     updatePinButton();
 
+    // The buttons a little larger and heavier, on a frosted plate where
+    // they lie over the ornament (AccentStyle), so they read clearly.
+    for (QToolButton *button : {m_rateButton, m_smoothButton, m_pause, m_shotButton, m_themeButton,
+                                m_fullScreen, m_pin}) {
+        button->setProperty("gpuwatchPlate", true);
+        button->setIconSize(QSize(20, 20));
+        QFont font = button->font();
+        font.setWeight(QFont::DemiBold);
+        button->setFont(font);
+        button->setMinimumHeight(30);
+    }
+
     if (m_clientDecorations) {
         // A thin separator, then the window buttons.
         auto *separator = new Separator(this);
@@ -843,15 +855,15 @@ QIcon schemeIcon(int scheme, const QColor &color, qreal dpr)
 QIcon GpuView::tinted(const QIcon &icon, bool checkable) const
 {
     // The icon theme's monochrome icons in our colours, so they read on a
-    // dark palette too: for a checkable button muted when off and in the
-    // accent colour when on, as AccentStyle draws its text.
+    // dark palette too: for a checkable button in the text colour when off
+    // and in the accent colour when on, as AccentStyle draws the header's.
     if (icon.isNull())
         return icon;
     const Theme theme = Theme::fromPalette(palette());
     const qreal dpr = devicePixelRatioF();
     QIcon result;
     auto add = [&](const QColor &color, QIcon::State state) {
-        for (int size : {16, 22, 24, 32}) {
+        for (int size : {16, 20, 22, 24, 32}) {
             QPixmap pm = icon.pixmap(QSize(size, size), dpr);
             QPainter p(&pm);
             p.setCompositionMode(QPainter::CompositionMode_SourceIn);
@@ -861,7 +873,7 @@ QIcon GpuView::tinted(const QIcon &icon, bool checkable) const
         }
     };
     if (checkable) {
-        add(theme.muted, QIcon::Off);
+        add(palette().color(QPalette::ButtonText), QIcon::Off);
         add(theme.color(Category::Clock), QIcon::On);
     } else {
         add(palette().color(QPalette::ButtonText), QIcon::Off);

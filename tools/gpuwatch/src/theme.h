@@ -29,6 +29,7 @@ struct Theme
 };
 
 class QPainter;
+class QPainterPath;
 class QRectF;
 class QWidget;
 
@@ -45,4 +46,8 @@ QColor tinted(const QColor &c, const QColor &tint, double strength = 1.0);
 // right corner, and "gpuwatchGlassOpacity") lends it to all below it;
 // paintGlass() draws its part of it into area (in widget's coordinates),
 // nothing where none is set or the glass doesn't reach.
-void paintGlass(QPainter &p, const QWidget *widget, const QRectF &area);
+void paintGlass(QPainter &p, const QWidget *widget, const QRectF &area, double strength = 1.0);
+// A frosted plate behind a control that lies over the ornament (the
+// header's buttons): the window's background, tinted, with the glass in
+// it, so the control reads clearly over the sharp ornament.
+void paintPlate(QPainter &p, const QWidget *widget, const QPainterPath &shape);
