@@ -201,6 +201,7 @@ SettingsUndo::Values GpuView::settingsValues(bool files) const
         v["app/smooth"] = settings.value(QStringLiteral("smooth"), false).toBool() ? "1" : "0";
         v["app/average"] = settings.value(QStringLiteral("average"), true).toBool() ? "1" : "0";
         v["app/keepAbove"] = settings.value(QStringLiteral("keepAbove"), false).toBool() ? "1" : "0";
+        v["app/sidebar"] = settings.value(QStringLiteral("sidebar")).toString() == QLatin1String("expanded") ? "1" : "0";
     } else {
         // What runs: the header's buttons set it too.
         v["app/scheme"] = kSchemes[int(m_scheme)];
@@ -211,6 +212,7 @@ SettingsUndo::Values GpuView::settingsValues(bool files) const
         v["app/smooth"] = m_smoothButton->isChecked() ? "1" : "0";
         v["app/average"] = m_averageButton->isChecked() ? "1" : "0";
         v["app/keepAbove"] = m_pin->isChecked() ? "1" : "0";
+        v["app/sidebar"] = m_sidebarMode == QLatin1String("expanded") ? "1" : "0";
     }
     v["app/decorations"] =
         settings.value(QStringLiteral("decorations")).toString() == QLatin1String("server") ? "server" : "client";
@@ -242,6 +244,8 @@ void GpuView::writeSetting(const std::string &key, const std::string &value, boo
                 m_averageButton->setChecked(value == "1");
             else if (name == "keepAbove")
                 m_pin->setChecked(value == "1");
+            else if (name == "sidebar")
+                setSidebarMode(value == "1" ? QStringLiteral("expanded") : QStringLiteral("auto"));
         }
         QSettings settings;
         if (name == "scheme")
@@ -250,6 +254,8 @@ void GpuView::writeSetting(const std::string &key, const std::string &value, boo
             settings.setValue(QStringLiteral("redrawRate"), std::atoi(value.c_str()));
         else if (name == "decorations")
             settings.setValue(QStringLiteral("decorations"), QString::fromStdString(value));
+        else if (name == "sidebar")
+            settings.setValue(QStringLiteral("sidebar"), value == "1" ? QStringLiteral("expanded") : QStringLiteral("auto"));
         else
             settings.setValue(QString::fromStdString(name), value == "1");
         settings.sync();
@@ -629,6 +635,7 @@ QWidget *GpuView::buildSettingsPage()
     QWidget *above = check("app/keepAbove", tr("Keep the window above others"));
     above->setEnabled(m_keepAbove->isAvailable());
     row(tr("Keep above"), above);
+    row(tr("Sidebar"), check("app/sidebar", tr("Keep expanded, also in a narrow window")));
     row(tr("Window frame"),
         segments(block, "app/decorations",
                  {{"client", tr("Own title bar"), nullptr, tr("gpuwatch's own title bar with rounded corners")},

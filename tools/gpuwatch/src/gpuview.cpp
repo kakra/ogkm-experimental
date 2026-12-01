@@ -329,6 +329,15 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
 
     auto *header = new QHBoxLayout;
     header->setSpacing(8);
+    // The sidebar's menu button, a toggle: down keeps it expanded, up
+    // leaves it to the window's width.
+    m_sidebarButton = new QToolButton(this);
+    m_sidebarButton->setAutoRaise(true);
+    m_sidebarButton->setCheckable(true);
+    connect(m_sidebarButton, &QToolButton::clicked, this, [this](bool on) {
+        setSidebarMode(on ? QStringLiteral("expanded") : QStringLiteral("auto"));
+    });
+    header->addWidget(m_sidebarButton);
     header->addWidget(m_device);
     buildGpuChoice();
     if (m_gpuChoice)
@@ -633,6 +642,8 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
     setRedrawRate(settings.value(QStringLiteral("redrawRate"), 4).toInt());
     smooth->setChecked(settings.value(QStringLiteral("smooth"), false).toBool());
     average->setChecked(settings.value(QStringLiteral("average"), true).toBool());
+    m_sidebarMode = settings.value(QStringLiteral("sidebar"), QStringLiteral("auto")).toString();
+    applySidebarMode();
     if (m_keepAbove->isAvailable() && settings.value(QStringLiteral("keepAbove"), false).toBool()) {
         // KWin needs the window to exist; set it once it is shown.
         QTimer::singleShot(500, this, [this]() { m_pin->setChecked(true); });
@@ -983,6 +994,7 @@ void GpuView::changeEvent(QEvent *event)
         updateFullScreenButton();
         updatePauseIcon();
         updatePinButton();
+        updateSidebarButton();
         retintSettings();
     }
     QWidget::changeEvent(event);
@@ -1018,8 +1030,36 @@ void GpuView::updateFullScreenButton()
 void GpuView::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
-    // Below this the sidebar shows its colour squares only.
-    m_sidebar->setCollapsed(width() < 1000);
+    applySidebarMode();
+}
+
+void GpuView::setSidebarMode(const QString &mode)
+{
+    m_sidebarMode = mode == QLatin1String("expanded") ? mode : QStringLiteral("auto");
+    QSettings().setValue(QStringLiteral("sidebar"), m_sidebarMode);
+    applySidebarMode();
+    syncSettingsPage();
+}
+
+void GpuView::applySidebarMode()
+{
+    // Automatic: below this the sidebar shows its colour squares only.
+    const bool collapsed = m_sidebarMode != QLatin1String("expanded") && width() < 1000;
+    if (m_sidebar->isCollapsed() != collapsed)
+        m_sidebar->setCollapsed(collapsed);
+    updateSidebarButton();
+}
+
+void GpuView::updateSidebarButton()
+{
+    if (!m_sidebarButton)
+        return;
+    const bool on = m_sidebarMode == QLatin1String("expanded");
+    const QIcon icon = tinted(QIcon::fromTheme(QStringLiteral("application-menu")), true);
+    m_sidebarButton->setChecked(on);
+    m_sidebarButton->setIcon(icon);
+    m_sidebarButton->setText(icon.isNull() ? QStringLiteral("☰") : QString());
+    m_sidebarButton->setToolTip(tr("Keep the sidebar expanded, also in a narrow window"));
 }
 
 int GpuView::gridColumns() const
@@ -1749,6 +1789,11 @@ void GpuView::reloadConfig()
     const bool average = settings.value(QStringLiteral("average"), true).toBool();
     if (m_averageButton->isChecked() != average)
         m_averageButton->setChecked(average);
+    if (const QString sidebar = settings.value(QStringLiteral("sidebar"), QStringLiteral("auto")).toString();
+        sidebar != m_sidebarMode) {
+        m_sidebarMode = sidebar;
+        applySidebarMode();
+    }
     if (m_keepAbove->isAvailable()) {
         const bool above = settings.value(QStringLiteral("keepAbove"), false).toBool();
         if (m_pin->isChecked() != above)
@@ -2777,6 +2822,10 @@ void GpuView::takeOver(const GpuView &from)
     }
     updatePinButton();
     followScheme(int(from.m_scheme));
+    if (m_sidebarMode != from.m_sidebarMode) {
+        m_sidebarMode = from.m_sidebarMode;
+        applySidebarMode();
+    }
     const int page = pageNamed(from.pageName(from.m_pages->currentIndex()));
     if (page >= 0 && page != m_pages->currentIndex())
         showPage(page);

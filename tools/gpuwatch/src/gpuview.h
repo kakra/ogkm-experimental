@@ -147,6 +147,13 @@ private:
     void updatePauseIcon();
     void updatePinButton();
     QToolButton *m_pin = nullptr;
+    // The sidebar: "auto" (collapsed in a narrow window) or "expanded",
+    // set by the header's menu button or the Settings page.
+    void setSidebarMode(const QString &mode);
+    void applySidebarMode();
+    void updateSidebarButton();
+    QString m_sidebarMode = QStringLiteral("auto");
+    QToolButton *m_sidebarButton = nullptr;
     KeepAbove *m_keepAbove = nullptr;
     QIcon tinted(const QIcon &icon, bool checkable = false) const;
     void updateMinimumWidth();
