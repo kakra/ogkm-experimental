@@ -1494,9 +1494,14 @@ bool GpuView::eventFilter(QObject *watched, QEvent *event)
 {
     // Three columns of cards on a wide overview, so a Full HD screen shows
     // all of them, the Frames card included, without scrolling.
-    if (watched == m_overviewScroll && event->type() == QEvent::Resize && m_detailsBuilt
-        && gridColumns() != m_gridColumns)
-        QTimer::singleShot(0, this, [this]() { relayoutGrid(); });
+    // Decided once the layout has settled: the viewport may not have its
+    // new size yet when the scroll area gets the event, e.g. while the
+    // sidebar beside it collapses or expands.
+    if (watched == m_overviewScroll && event->type() == QEvent::Resize && m_detailsBuilt)
+        QTimer::singleShot(0, this, [this]() {
+            if (gridColumns() != m_gridColumns)
+                relayoutGrid();
+        });
     if (watched == m_status && event->type() == QEvent::Resize)
         updateStatusLayout();
     return QWidget::eventFilter(watched, event);
