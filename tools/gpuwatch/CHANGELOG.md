@@ -30,7 +30,7 @@ Unreleased.
   PCIe link; a README section on the clock event reasons.
 - A corner ornament in the window's top right and a line under the
   header in the colour of the shown GPU's vendor, behind the header and
-  the cards, with a slight cast of it over the background and the cards'
+  the cards (through which it shines faintly, blurred as frosted glass), with a slight cast of it over the background and the cards'
   frames; it fades into the next GPU's on a switch and can be turned off.
 - Client-side window decorations, light and dark colour schemes, a
   keep-above button, page screenshots with a footer (also copied to the

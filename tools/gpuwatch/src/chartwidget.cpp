@@ -337,6 +337,8 @@ void ChartWidget::paintEvent(QPaintEvent *)
                         * p.deviceTransform().inverted());
     p.drawImage(0, 0, m_staticView);
     p.restore();
+    // The card's frosted ornament, over the plot too, under the lines.
+    paintGlass(p, this, QRectF(rect()));
 
     const QRectF plot(0, 0, width(), height() - kTickHeight);
     const double w = plot.width(), h = plot.height();

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "theme.h"
 
+#include <QPainter>
+#include <QPixmap>
 #include <QVariant>
 #include <QWidget>
 
@@ -74,4 +76,28 @@ QColor tinted(const QColor &c, const QColor &tint, double strength)
     return QColor::fromRgbF(float(c.redF() + (tint.redF() - c.redF()) * t),
                             float(c.greenF() + (tint.greenF() - c.greenF()) * t),
                             float(c.blueF() + (tint.blueF() - c.blueF()) * t), c.alphaF());
+}
+
+void paintGlass(QPainter &p, const QWidget *widget, const QRectF &area)
+{
+    const QWidget *view = widget;
+    QVariant glass;
+    for (; view; view = view->parentWidget()) {
+        glass = view->property("gpuwatchGlass");
+        if (glass.isValid())
+            break;
+    }
+    if (!view)
+        return;
+    const QPixmap pixmap = glass.value<QPixmap>();
+    const QPoint offset = widget->mapTo(view, QPoint(0, 0));
+    const QSizeF size = pixmap.deviceIndependentSize();
+    const QRectF at(view->width() - size.width() - offset.x(), -offset.y(), size.width(), size.height());
+    if (!at.intersects(area))
+        return;
+    p.save();
+    p.setClipRect(area, Qt::IntersectClip);
+    p.setOpacity(p.opacity() * view->property("gpuwatchGlassOpacity").toDouble());
+    p.drawPixmap(at.topLeft(), pixmap);
+    p.restore();
 }

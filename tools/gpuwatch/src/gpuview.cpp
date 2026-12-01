@@ -1077,6 +1077,7 @@ void GpuView::changeEvent(QEvent *event)
         updatePinButton();
         updateSidebarButton();
         applyTint();
+        applyGlass();
         retintSettings();
     }
     QWidget::changeEvent(event);
@@ -1139,6 +1140,7 @@ void GpuView::setOrnament(bool on)
     // The ornament's line replaces the sidebar's top divider.
     m_sidebar->setTopDivider(!m_ornament || m_ornamentImage.isNull());
     applyTint();
+    applyGlass();
     update();
 }
 
@@ -1186,9 +1188,53 @@ void GpuView::prepareOrnament()
     // of the pixels it covers, so the fine lines neither alias nor blur.
     const int h = int(std::round(height * dpr));
     const int w = int(std::round(double(h) * m_ornamentImage.width() / m_ornamentImage.height()));
-    m_ornamentScaled = QPixmap::fromImage(
-        m_ornamentImage.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
+    const QImage scaled = m_ornamentImage.scaled(w, h, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    m_ornamentScaled = QPixmap::fromImage(scaled);
     m_ornamentScaled.setDevicePixelRatio(dpr);
+    // The frosted glass: the same, with room for the blur to the left and
+    // below, blurred by scaling down to a tenth and up again, twice. Once
+    // per size; the cards and charts only copy their part of it.
+    const int pad = int(std::round(kGlassBlur * dpr));
+    QImage glass(w + pad, h + pad, QImage::Format_ARGB32_Premultiplied);
+    glass.fill(Qt::transparent);
+    {
+        QPainter p(&glass);
+        p.drawImage(pad, 0, scaled);
+    }
+    const QSize full = glass.size();
+    for (int i = 0; i < 2; ++i)
+        glass = glass.scaled(std::max(1, full.width() / 10), std::max(1, full.height() / 10), Qt::IgnoreAspectRatio,
+                             Qt::SmoothTransformation)
+                    .scaled(full, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    m_glass = QPixmap::fromImage(glass);
+    m_glass.setDevicePixelRatio(dpr);
+    applyGlass();
+}
+
+void GpuView::applyGlass()
+{
+    // For paintGlass(): the cards and charts over the corner.
+    if (!m_ornament || m_glass.isNull()) {
+        if (property("gpuwatchGlass").isValid()) {
+            setProperty("gpuwatchGlass", QVariant());
+            update();
+        }
+        return;
+    }
+    setProperty("gpuwatchGlass", QVariant::fromValue(m_glass));
+    setProperty("gpuwatchGlassOpacity", Theme::fromPalette(QApplication::palette()).dark ? kGlassDark : kGlassLight);
+    // The glass stays with the window while the pages scroll: what moves
+    // must be drawn anew, not copied.
+    for (QScrollArea *scroll : findChildren<QScrollArea *>()) {
+        if (scroll->property("gpuwatchGlassScroll").toBool())
+            continue;
+        scroll->setProperty("gpuwatchGlassScroll", true);
+        connect(scroll->verticalScrollBar(), &QScrollBar::valueChanged, scroll->viewport(), [this, scroll]() {
+            if (property("gpuwatchGlass").isValid())
+                scroll->viewport()->update();
+        });
+    }
+    update();
 }
 
 void GpuView::paintEvent(QPaintEvent *event)
@@ -1336,6 +1382,8 @@ void GpuView::relayoutGrid()
 
 void GpuView::showPage(int page)
 {
+    // A page built since takes the glass too.
+    applyGlass();
     m_pages->setCurrentIndex(page);
     m_sidebar->setCurrent(page);
     if (m_settingsPage >= 0)

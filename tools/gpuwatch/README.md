@@ -96,7 +96,8 @@ and the RAM still show. What changed is listed in the
   high, scaled from the drawn original) in the
   window's top right and a line under the header in the colour of the
   shown GPU's vendor (green, red or blue; no vendor's marks), behind the
-  header and the cards, with a slight cast of that colour over the
+  header and the cards (through which it shines faintly, blurred as
+  frosted glass), with a slight cast of that colour over the
   window's background and the cards' frames (not the sidebar and the
   charts); it fades into the next GPU's on a switch; off on the Settings
   page.

@@ -9,6 +9,7 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
+#include <QPainterPath>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -354,11 +355,23 @@ void paintCard(QPainter &p, const QWidget *widget)
     const double x1 = std::floor(r.right() + 1e-6), y1 = std::floor(r.bottom() + 1e-6);
     const QRectF card(x0, y0, x1 - x0, y1 - y0);
     const double radius = std::round(kRadius * device.m11());
+    const QTransform world = p.worldTransform();
     p.setWorldTransform(device.inverted());
     p.setRenderHint(QPainter::Antialiasing);
     p.setPen(Qt::NoPen);
     p.setBrush(palette.color(QPalette::Base));
     p.drawRoundedRect(card, radius, radius);
+    {
+        // The frosted ornament where it lies under the card, inside the
+        // frame drawn next.
+        p.save();
+        QPainterPath inside;
+        inside.addRoundedRect(card, radius, radius);
+        p.setClipPath(inside);
+        p.setWorldTransform(world);
+        paintGlass(p, widget, QRectF(rect));
+        p.restore();
+    }
     // The frame takes the tint more strongly than the background.
     p.setPen(QPen(tinted(Theme::fromPalette(palette).frame, tint, 3.0), 1.0));
     p.setBrush(Qt::NoBrush);

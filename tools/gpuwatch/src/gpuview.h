@@ -169,6 +169,13 @@ private:
     QImage m_ornamentImage;     // the original; null for a GPU of no known vendor
     QPixmap m_ornamentScaled;   // at its height and the device pixel ratio
     static constexpr int kOrnamentHeight = 280;    // logical px, whatever the window's size
+    // The ornament frosted for the cards and charts over it (paintGlass()),
+    // blurred over kGlassBlur logical px; how strongly it shows through.
+    QPixmap m_glass;
+    static constexpr int kGlassBlur = 40;
+    static constexpr double kGlassDark = 0.3;
+    static constexpr double kGlassLight = 0.2;
+    void applyGlass();
     // After a switch from another GPU's view: its ornament and colour fade
     // into this one's over kCrossfadeMs.
     static constexpr int kCrossfadeMs = 500;

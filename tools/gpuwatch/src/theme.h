@@ -28,6 +28,8 @@ struct Theme
     static Theme fromPalette(const QPalette &palette);
 };
 
+class QPainter;
+class QRectF;
 class QWidget;
 
 // A slight cast of a colour over the window's background and the cards'
@@ -37,3 +39,10 @@ class QWidget;
 QColor tintOf(const QWidget *widget);
 // c with the tint mixed in by the tint's alpha times strength.
 QColor tinted(const QColor &c, const QColor &tint, double strength = 1.0);
+// Frosted glass: the corner ornament, strongly blurred, shining faintly
+// through the cards and charts that lie over it. A widget set as the
+// view (with the property "gpuwatchGlass", a QPixmap for the window's top
+// right corner, and "gpuwatchGlassOpacity") lends it to all below it;
+// paintGlass() draws its part of it into area (in widget's coordinates),
+// nothing where none is set or the glass doesn't reach.
+void paintGlass(QPainter &p, const QWidget *widget, const QRectF &area);
