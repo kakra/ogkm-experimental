@@ -58,6 +58,7 @@
 #include "keepabove.h"
 #include "gpuinfo.h"
 #include "gridcolumns.h"
+#include "emblembutton.h"
 #include "headerbadges.h"
 #include "statestrip.h"
 #include "nvmlworker.h"
@@ -349,12 +350,10 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
 
     auto *header = new QHBoxLayout;
     header->setSpacing(8);
-    // The sidebar's menu button, a toggle: down keeps it expanded, up
-    // leaves it to the window's width.
-    m_sidebarButton = new QToolButton(this);
-    m_sidebarButton->setAutoRaise(true);
-    m_sidebarButton->setCheckable(true);
-    connect(m_sidebarButton, &QToolButton::clicked, this, [this](bool on) {
+    // The emblem, the sidebar's button, a toggle: down keeps it expanded,
+    // up leaves it to the window's width.
+    m_sidebarButton = new EmblemButton(this);
+    connect(m_sidebarButton, &QAbstractButton::clicked, this, [this](bool on) {
         setSidebarMode(on ? QStringLiteral("expanded") : QStringLiteral("auto"));
     });
     header->addWidget(m_sidebarButton);
@@ -403,6 +402,11 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
         cpu->setFullText(name);
         names->addWidget(cpu);
     }
+    // The emblem as high as both lines, its top with the GPU's line; the
+    // glow's room around it is taken from the header's margins.
+    m_sidebarButton->setSide(names->sizeHint().height());
+    header->setAlignment(m_sidebarButton, Qt::AlignTop);
+    names->setContentsMargins(0, EmblemButton::kGlow, 0, 0);
     header->addLayout(names, 0);
     {
         // The product's name, centred in the room that is left; it gives
@@ -560,9 +564,11 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
     m_sidebar->setCurrent(0);
     m_sidebar->onSelect = [this](int page) { showPage(page); };
     m_header = new QWidget(this);
-    // The menu button over the collapsed sidebar's squares.
-    header->setContentsMargins(12, m_clientDecorations ? 12 : 16,
-                               m_clientDecorations ? 12 : 20, 10);
+    // The emblem's left edge with the sidebar's colour squares', as far
+    // from the window's top as from its left.
+    const int emblemInset = int(std::round(Sidebar::squareLeft()));
+    header->setContentsMargins(emblemInset - EmblemButton::kGlow, emblemInset - EmblemButton::kGlow,
+                               m_clientDecorations ? 12 : 20, 10 - EmblemButton::kGlow);
     m_header->setLayout(header);
     // The header across the window, so its buttons stay where they are
     // when the sidebar collapses; the sidebar under it, left of the pages
@@ -714,6 +720,8 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
             m_vendorAccent = QColor(QLatin1String(std::string(vendor) == "nvidia" ? "#D4C21A"
                                                   : std::string(vendor) == "amd" ? "#F59A23"
                                                                                  : "#2BC0E4"));
+            m_sidebarButton->setEmblem(QImage(QStringLiteral(":/emblem-%1.png").arg(QLatin1String(vendor))),
+                                       m_vendorColor);
         }
         setOrnament(settings.value(QStringLiteral("ornament"), true).toBool());
     }
@@ -1266,10 +1274,9 @@ void GpuView::updateSidebarButton()
     if (!m_sidebarButton)
         return;
     const bool on = m_sidebarMode == QLatin1String("expanded");
-    const QIcon icon = tinted(QIcon::fromTheme(QStringLiteral("application-menu")), true);
     m_sidebarButton->setChecked(on);
-    m_sidebarButton->setIcon(icon);
-    m_sidebarButton->setText(icon.isNull() ? QStringLiteral("☰") : QString());
+    // Without the vendor's emblem.
+    m_sidebarButton->setFallbackIcon(tinted(QIcon::fromTheme(QStringLiteral("application-menu")), true));
     m_sidebarButton->setToolTip(tr("Keep the sidebar expanded, also in a narrow window"));
 }
 

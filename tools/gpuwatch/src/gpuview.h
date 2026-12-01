@@ -44,6 +44,7 @@ class KpiTile;
 class MainWindow;
 class QComboBox;
 class StateStrip;
+class EmblemButton;
 class HeaderBadges;
 class KeepAbove;
 class QActionGroup;
@@ -151,7 +152,7 @@ private:
     void updatePinButton();
     QToolButton *m_pin = nullptr;
     // The sidebar: "auto" (collapsed in a narrow window) or "expanded",
-    // set by the header's menu button or the Settings page.
+    // set by the header's emblem or the Settings page.
     void setSidebarMode(const QString &mode);
     void applySidebarMode();
     void updateSidebarButton();
@@ -183,7 +184,7 @@ private:
     void applyTint();
     QColor m_vendorColor;
     QColor m_vendorAccent;      // a lighter neighbour, in the line under the header
-    QToolButton *m_sidebarButton = nullptr;
+    EmblemButton *m_sidebarButton = nullptr;
     KeepAbove *m_keepAbove = nullptr;
     QIcon tinted(const QIcon &icon, bool checkable = false) const;
     void updateMinimumWidth();

@@ -82,6 +82,8 @@ public:
 
     // Width when collapsed, for the window's minimum width.
     static int collapsedWidth();
+    // The x of the colour squares' left edge while expanded.
+    static double squareLeft();
 
 protected:
     void paintEvent(QPaintEvent *event) override;

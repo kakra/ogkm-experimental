@@ -474,6 +474,12 @@ int Sidebar::collapsedWidth()
     return kCollapsed;
 }
 
+double Sidebar::squareLeft()
+{
+    // The entry's box is inset by 8, the square by 10 in it.
+    return 8 + 10;
+}
+
 int Sidebar::addEntry(const QString &name, int category)
 {
     auto *item = new QListWidgetItem(name, m_list);

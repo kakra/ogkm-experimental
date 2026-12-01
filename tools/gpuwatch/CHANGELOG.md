@@ -99,8 +99,9 @@ Unreleased.
   memory controller busy, VRAM and the fans' duty, from the hwmon device
   and the PCI device directory; AMD CPUs' temperatures from k10temp or
   zenpower.
-- A menu button in the header, a toggle that keeps the sidebar expanded
-  while down, also on the Settings page; `-Dtests=false` builds without
+- An emblem in the header in the colour of the GPU's vendor, a toggle
+  that keeps the sidebar expanded while down (with a glow of that colour
+  around it then), also on the Settings page; `-Dtests=false` builds without
   the tests.
 - Intel GPUs on the i915 and xe drivers: the GPU clock, the share of
   time out of RC6 and, for integrated GPUs, the power of RAPL's uncore
