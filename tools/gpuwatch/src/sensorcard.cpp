@@ -340,7 +340,8 @@ void paintCard(QPainter &p, const QWidget *widget)
     const QPalette palette = widget->palette();
     // Outside the rounded corners: the window background.
     const QWidget *behind = widget->parentWidget() ? widget->parentWidget() : widget;
-    p.fillRect(rect, behind->palette().color(behind->backgroundRole()));
+    const QColor tint = tintOf(widget);
+    p.fillRect(rect, tinted(behind->palette().color(behind->backgroundRole()), tint));
 
     // At a fractional scale the card covers a fractional rectangle of
     // device pixels, and Qt's own frames come out 0 or 2 pixels wide on
@@ -358,7 +359,8 @@ void paintCard(QPainter &p, const QWidget *widget)
     p.setPen(Qt::NoPen);
     p.setBrush(palette.color(QPalette::Base));
     p.drawRoundedRect(card, radius, radius);
-    p.setPen(QPen(Theme::fromPalette(palette).frame, 1.0));
+    // The frame takes the tint more strongly than the background.
+    p.setPen(QPen(tinted(Theme::fromPalette(palette).frame, tint, 3.0), 1.0));
     p.setBrush(Qt::NoBrush);
     p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), radius - 0.5, radius - 0.5);
 }

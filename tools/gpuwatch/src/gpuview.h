@@ -178,6 +178,9 @@ private:
     QTimer *m_fadeTimer = nullptr;
     // How far the crossfade is, 0..1; 1 without one.
     double crossfade() const;
+    // The vendor's slight cast over the background and the cards' frames.
+    QColor tintColor() const;
+    void applyTint();
     QColor m_vendorColor;
     QColor m_vendorAccent;      // a lighter neighbour, in the line under the header
     QToolButton *m_sidebarButton = nullptr;

@@ -1038,6 +1038,7 @@ void GpuView::changeEvent(QEvent *event)
         updatePauseIcon();
         updatePinButton();
         updateSidebarButton();
+        applyTint();
         retintSettings();
     }
     QWidget::changeEvent(event);
@@ -1088,6 +1089,31 @@ void GpuView::setOrnament(bool on)
     m_ornament = on;
     // The ornament's line replaces the sidebar's top divider.
     m_sidebar->setTopDivider(!m_ornament || m_ornamentImage.isNull());
+    applyTint();
+    update();
+}
+
+QColor GpuView::tintColor() const
+{
+    // A slight cast of the vendor's colour on a dark palette, fainter on a
+    // light one; none without the ornament.
+    if (!m_ornament || !m_vendorColor.isValid())
+        return QColor();
+    QColor tint = m_vendorColor;
+    tint.setAlphaF(Theme::fromPalette(QApplication::palette()).dark ? 0.04 : 0.02);
+    return tint;
+}
+
+void GpuView::applyTint()
+{
+    // For the cards' corners and frames (paintCard()), and this view's
+    // background (paintEvent()).
+    const QColor tint = tintColor();
+    if (property("gpuwatchTint").value<QColor>() == tint && property("gpuwatchTint").isValid() == tint.isValid())
+        return;
+    setProperty("gpuwatchTint", tint.isValid() ? QVariant(tint) : QVariant());
+    for (QWidget *w : findChildren<QWidget *>())
+        w->update();
     update();
 }
 
@@ -1121,7 +1147,23 @@ void GpuView::paintEvent(QPaintEvent *event)
     if (!m_ornament || m_ornamentImage.isNull())
         return;
     QPainter p(this);
+    // The window's background with the vendor's cast; the sidebar and the
+    // cards paint their own. Not faded after a switch: only the corner and
+    // the line are repainted while fading, and whatever else repaints then
+    // (a table, the status bar) would keep a cast between the two.
+    const double fade = crossfade();
+    const QColor tint = tintColor();
     p.setRenderHint(QPainter::Antialiasing);
+    if (m_window.isFramed()) {
+        // The window's rounded top corners stay clear.
+        const double r = WindowFrame::kRadius;
+        QPainterPath shape;
+        shape.setFillRule(Qt::WindingFill);
+        shape.addRoundedRect(QRectF(rect()).adjusted(0, 0, 0, r), r, r);
+        shape.addRect(QRectF(rect()).adjusted(0, r, 0, 0));
+        p.setClipPath(shape.simplified());
+    }
+    p.fillRect(event->rect(), ::tinted(palette().color(QPalette::Window), tint));
     // The corner in the window's top right, behind the header and the
     // pages: it shows where nothing opaque lies over it, around the header's
     // buttons and between the cards.
@@ -1129,7 +1171,6 @@ void GpuView::paintEvent(QPaintEvent *event)
     const QSize size = m_ornamentScaled.deviceIndependentSize().toSize();
     const QRect corner(width() - size.width(), 0, size.width(), size.height());
     const double opacity = Theme::fromPalette(palette()).dark ? 0.42 : 0.32;
-    const double fade = crossfade();
     if (fade < 1) {
         // The other GPU's ornament fading out under this one's.
         const QSizeF from = m_fadeFrom.deviceIndependentSize();
@@ -1592,6 +1633,15 @@ void GpuView::buildDetails()
         m_sidebar->addBottomEntry(tr("Settings"), gear);
     }
     buildSidebarStatus(pageOf);
+    // The pages transparent, so the window's background with its cast shows
+    // between their cards (setWidget() made the contents fill it).
+    for (int i = 0; i < m_pages->count(); ++i) {
+        if (auto *scroll = qobject_cast<QScrollArea *>(m_pages->widget(i))) {
+            scroll->viewport()->setAutoFillBackground(false);
+            if (scroll->widget())
+                scroll->widget()->setAutoFillBackground(false);
+        }
+    }
     relayoutGrid();
     // Once the dynamic lines (the system's fans) had time to show.
     QTimer::singleShot(5000, this, [this]() { checkHeadValues(); });

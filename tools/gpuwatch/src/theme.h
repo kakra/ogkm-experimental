@@ -27,3 +27,13 @@ struct Theme
     // From the window color of the active palette (Breeze, Breeze Dark, ...).
     static Theme fromPalette(const QPalette &palette);
 };
+
+class QWidget;
+
+// A slight cast of a colour over the window's background and the cards'
+// frames, e.g. the GPU vendor's: set as the property "gpuwatchTint"
+// (a QColor, with its alpha the strength) on a widget, it applies to
+// everything below it that asks. Invalid where none is set.
+QColor tintOf(const QWidget *widget);
+// c with the tint mixed in by the tint's alpha times strength.
+QColor tinted(const QColor &c, const QColor &tint, double strength = 1.0);

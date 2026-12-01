@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 #include "theme.h"
 
+#include <QVariant>
+#include <QWidget>
+
 QColor Theme::color(Category c) const
 {
     //                               dark        light
@@ -51,4 +54,24 @@ Theme Theme::fromPalette(const QPalette &palette)
         t.bandAlpha = 0.16;
     }
     return t;
+}
+
+QColor tintOf(const QWidget *widget)
+{
+    for (const QWidget *w = widget; w; w = w->parentWidget()) {
+        const QVariant v = w->property("gpuwatchTint");
+        if (v.isValid())
+            return v.value<QColor>();
+    }
+    return QColor();
+}
+
+QColor tinted(const QColor &c, const QColor &tint, double strength)
+{
+    if (!tint.isValid())
+        return c;
+    const double t = tint.alphaF() * strength;
+    return QColor::fromRgbF(float(c.redF() + (tint.redF() - c.redF()) * t),
+                            float(c.greenF() + (tint.greenF() - c.greenF()) * t),
+                            float(c.blueF() + (tint.blueF() - c.blueF()) * t), c.alphaF());
 }

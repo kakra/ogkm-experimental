@@ -95,7 +95,10 @@ and the RAM still show. What changed is listed in the
   high, scaled from the drawn original) in the
   window's top right and a line under the header in the colour of the
   shown GPU's vendor (green, red or blue; no vendor's marks), behind the
-  header and the cards; off on the Settings page.
+  header and the cards, with a slight cast of that colour over the
+  window's background and the cards' frames (not the sidebar and the
+  charts); it fades into the next GPU's on a switch; off on the Settings
+  page.
 - **Screenshot button.** Saves the current page as PNG at full resolution,
   with a footer naming GPU, driver and time, and copies it to the clipboard.
 - **Frames.** With the gpuwatch Vulkan layer loaded, a Frames card shows
