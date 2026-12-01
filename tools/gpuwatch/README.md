@@ -84,7 +84,7 @@ and the RAM still show. What changed is listed in the
   (line swatch and name), the sources per device under the title and
   limits or totals in a small line under a value (power cap, PL1, "of 31 ·
   cache 16 · swap 9.9"). Pointing at a value dims the other series. Each
-  series has a 10 s average line (the "Avg" button switches them), the
+  series has a 10 s average line (switched on the Settings page), the
   figure is in the value's tooltip. Where a chart has two axes, their
   labels take the colours of their lines. Shown
   numbers are smoothed over about a second; charts and statistics use the

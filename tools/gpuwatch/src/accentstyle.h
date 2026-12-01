@@ -4,7 +4,7 @@
 #include <QProxyStyle>
 
 // The platform style with flat tool buttons and a clear "on" state for
-// checkable ones (Avg, Smooth, pause, pin, reference chips): on is a
+// checkable ones (Smooth, pause, pin, reference chips): on is a
 // rounded fill at about 25 % and a 1 px outline in the accent colour with
 // the text in it too; off is transparent with muted text; under the mouse
 // a subtle fill. The platform's slightly darker "on" button is hard to

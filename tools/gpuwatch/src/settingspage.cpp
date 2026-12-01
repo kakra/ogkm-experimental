@@ -211,7 +211,7 @@ SettingsUndo::Values GpuView::settingsValues(bool files) const
                 v["app/rate"] = std::to_string(a->data().toInt());
         }
         v["app/smooth"] = m_smoothButton->isChecked() ? "1" : "0";
-        v["app/average"] = m_averageButton->isChecked() ? "1" : "0";
+        v["app/average"] = m_showAverage ? "1" : "0";
         v["app/keepAbove"] = m_pin->isChecked() ? "1" : "0";
         v["app/sidebar"] = m_sidebarMode == QLatin1String("expanded") ? "1" : "0";
         v["app/ornament"] = m_ornament ? "1" : "0";
@@ -243,7 +243,7 @@ void GpuView::writeSetting(const std::string &key, const std::string &value, boo
             else if (name == "smooth")
                 m_smoothButton->setChecked(value == "1");
             else if (name == "average")
-                m_averageButton->setChecked(value == "1");
+                setShowAverage(value == "1");
             else if (name == "keepAbove")
                 m_pin->setChecked(value == "1");
             else if (name == "sidebar")
@@ -647,7 +647,7 @@ QWidget *GpuView::buildSettingsPage()
                   {"server", tr("Window manager's"), nullptr, tr("The window manager's title bar and frame")}}));
     m_frameHint = makeHint(block);
     page->addWidget(formRow(block, nullptr, m_frameHint));
-    for (QToolButton *b : {m_smoothButton, m_averageButton, m_pin})
+    for (QToolButton *b : {m_smoothButton, m_pin})
         connect(b, &QToolButton::toggled, this, [this]() { syncSettingsPage(); });
 
     // The system's sensors: fans and temperatures, named and shown.

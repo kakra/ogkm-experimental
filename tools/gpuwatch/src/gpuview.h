@@ -426,7 +426,7 @@ private:
     void reloadConfig();
     class QFileSystemWatcher *m_configWatcher = nullptr;
     QTimer *m_configTimer = nullptr;
-    QToolButton *m_smoothButton = nullptr, *m_averageButton = nullptr;
+    QToolButton *m_smoothButton = nullptr;
     QByteArray m_sensorsConfig;
     // The Settings page (settingspage.cpp): one scrolling page of headed
     // sections, each change written and applied at once; the header's
@@ -516,6 +516,8 @@ private:
         std::function<QString(int)> extra;
     };
     std::vector<AverageSource> m_averages;
+    // The 10 s average lines in the charts, set on the Settings page.
+    void setShowAverage(bool on);
     bool m_showAverage = true;
     bool m_paused = false;
     bool m_active = true;

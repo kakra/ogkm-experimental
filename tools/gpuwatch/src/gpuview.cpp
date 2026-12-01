@@ -450,23 +450,6 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
     header->addSpacing(8);
     header->addWidget(smooth);
 
-    auto *average = m_averageButton = new QToolButton(this);
-    average->setText(tr("Avg"));
-    average->setCheckable(true);
-    average->setChecked(true);
-    average->setToolTip(tr("Dashed line at the mean of the last 10 s"));
-    connect(average, &QToolButton::toggled, this, [this](bool on) {
-        m_showAverage = on;
-        for (auto *card : m_cards)
-            card->chart()->setShowAverage(on);
-        if (m_framesPageCard)
-            m_framesPageCard->chart()->setShowAverage(on);
-        if (m_cpuPageCard)
-            m_cpuPageCard->chart()->setShowAverage(on);
-        QSettings().setValue(QStringLiteral("average"), on);
-    });
-    header->addWidget(average);
-
     auto *pause = m_pause = new QToolButton(this);
     if (QIcon::fromTheme(QStringLiteral("media-playback-pause")).isNull())
         pause->setText(tr("Pause"));
@@ -707,7 +690,7 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
     connect(m_redrawTimer, &QTimer::timeout, this, &GpuView::redraw);
     setRedrawRate(settings.value(QStringLiteral("redrawRate"), 4).toInt());
     smooth->setChecked(settings.value(QStringLiteral("smooth"), false).toBool());
-    average->setChecked(settings.value(QStringLiteral("average"), true).toBool());
+    setShowAverage(settings.value(QStringLiteral("average"), true).toBool());
     m_sidebarMode = settings.value(QStringLiteral("sidebar"), QStringLiteral("auto")).toString();
     applySidebarMode();
     {
@@ -1121,6 +1104,17 @@ void GpuView::resizeEvent(QResizeEvent *event)
 {
     QWidget::resizeEvent(event);
     applySidebarMode();
+}
+
+void GpuView::setShowAverage(bool on)
+{
+    m_showAverage = on;
+    for (auto *card : m_cards)
+        card->chart()->setShowAverage(on);
+    if (m_framesPageCard)
+        m_framesPageCard->chart()->setShowAverage(on);
+    if (m_cpuPageCard)
+        m_cpuPageCard->chart()->setShowAverage(on);
 }
 
 void GpuView::setSidebarMode(const QString &mode)
@@ -1851,7 +1845,7 @@ void GpuView::buildLeds()
 
 void GpuView::addNvmlCards()
 {
-    // New cards follow the Avg button.
+    // New cards follow the average setting.
     auto addCard = [this](const QString &title, const QString &source, Category color) {
         SensorCard *card = GpuView::addCard(title, source, color);
         card->chart()->setShowAverage(m_showAverage);
@@ -2027,9 +2021,8 @@ void GpuView::reloadConfig()
     const bool smooth = settings.value(QStringLiteral("smooth"), false).toBool();
     if (m_smoothButton->isChecked() != smooth)
         m_smoothButton->setChecked(smooth);
-    const bool average = settings.value(QStringLiteral("average"), true).toBool();
-    if (m_averageButton->isChecked() != average)
-        m_averageButton->setChecked(average);
+    if (const bool average = settings.value(QStringLiteral("average"), true).toBool(); average != m_showAverage)
+        setShowAverage(average);
     if (const bool ornament = settings.value(QStringLiteral("ornament"), true).toBool(); ornament != m_ornament)
         setOrnament(ornament);
     if (const QString sidebar = settings.value(QStringLiteral("sidebar"), QStringLiteral("auto")).toString();
@@ -3066,7 +3059,8 @@ void GpuView::takeOver(const GpuView &from)
     if (const int hz = from.redrawRate(); hz != redrawRate())
         setRedrawRate(hz);
     m_smoothButton->setChecked(from.m_smoothButton->isChecked());
-    m_averageButton->setChecked(from.m_averageButton->isChecked());
+    if (m_showAverage != from.m_showAverage)
+        setShowAverage(from.m_showAverage);
     m_pause->setChecked(from.m_pause->isChecked());
     {
         // The window is kept above already.

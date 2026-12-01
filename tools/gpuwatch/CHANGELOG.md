@@ -117,6 +117,8 @@ Unreleased.
 
 ### Changed
 
+- The 10 s average lines are switched on the Settings page only; the
+  header's Avg button is gone.
 - The Fragmentation tile measures the free memory below 32 KiB (the
   kernel's costly order) instead of below 2 MiB, turns yellow while the
   Normal zone is below its low watermark and red below min or without a
