@@ -54,6 +54,7 @@
 #include "kpitiles.h"
 #include "keepabove.h"
 #include "gpuinfo.h"
+#include "gridcolumns.h"
 #include "headerbadges.h"
 #include "statestrip.h"
 #include "nvmlworker.h"
@@ -70,6 +71,8 @@ namespace {
 // Sampling stays at 4 Hz, the interval the store's tiers are sized for;
 // the rate buttons only change how often the charts are redrawn.
 constexpr int kSampleMs = 250;
+// The most columns of cards on the overview, where its height is short.
+constexpr int kMaxGridColumns = 5;
 // Below this window width the sidebar collapses to its squares, unless
 // it is kept expanded, and leaves the room to the pages.
 constexpr int kSidebarCollapseBelow = 1200;
@@ -1074,20 +1077,28 @@ void GpuView::updateSidebarButton()
 
 int GpuView::gridColumns() const
 {
-    // As many columns as the widest card's minimum fits beside
-    // each other, with the spacing and margins, and room for the vertical
-    // scroll bar whether it shows or not, so the switch doesn't toggle it.
-    int card = 0;
-    for (const SensorCard *c : m_cards)
-        card = std::max(card, c->minimumSizeHint().width());
+    // How many columns of the widest card's minimum fit beside each other,
+    // with the spacing and margins, and room for the vertical scroll bar
+    // whether it shows or not, so the switch doesn't toggle it; how many
+    // rows of the highest card's minimum fit the height. Up to 3 columns,
+    // balanced, more where the height is short (see gridcolumns.h).
+    int width = 0, height = 0, shown = 0;
+    for (const SensorCard *c : m_cards) {
+        if (c->isHidden())
+            continue;
+        ++shown;
+        width = std::max(width, c->minimumSizeHint().width());
+        height = std::max(height, c->minimumSizeHint().height());
+    }
     const QMargins margins = m_overviewScroll->widget()->layout()->contentsMargins();
     const int bar = m_overviewScroll->verticalScrollBar()->isVisible() ? 0 : m_overviewScroll->verticalScrollBar()->sizeHint().width();
     const int room = m_overviewScroll->viewport()->width() - bar - margins.left() - margins.right();
-    for (int columns = 3; columns > 1; --columns) {
-        if (room >= columns * card + (columns - 1) * m_grid->horizontalSpacing())
-            return columns;
-    }
-    return 1;
+    const int spacing = m_grid->horizontalSpacing();
+    const int widthFit = width > 0 ? std::max(1, (room + spacing) / (width + spacing)) : 1;
+    const int vroom = m_overviewScroll->viewport()->height() - margins.top() - margins.bottom();
+    const int vspacing = m_grid->verticalSpacing();
+    const int rowsFit = height > 0 ? std::max(1, (vroom + vspacing) / (height + vspacing)) : 1;
+    return ::gridColumns(shown, std::min(widthFit, kMaxGridColumns), 3, rowsFit);
 }
 
 void GpuView::relayoutGrid()
@@ -1107,11 +1118,13 @@ void GpuView::relayoutGrid()
             order.push_back(card);
         m_grid->removeWidget(card);
     }
+    // The shown cards in their order, the hidden ones after them.
+    std::stable_partition(order.begin(), order.end(), [](const SensorCard *c) { return !c->isHidden(); });
     m_gridColumns = gridColumns();
     const size_t columns = size_t(m_gridColumns);
     for (size_t n = 0; n < order.size(); ++n)
         m_grid->addWidget(order[n], int(n / columns), int(n % columns));
-    for (int c = 0; c < 3; ++c)
+    for (int c = 0; c < kMaxGridColumns; ++c)
         m_grid->setColumnStretch(c, c < m_gridColumns ? 1 : 0);
     m_overviewScroll->widget()->updateGeometry();
 }
@@ -3057,7 +3070,13 @@ void GpuView::updateClients()
         clientChanged();
 
     if (m_framesCard) {
-        m_framesCard->setVisible(m_frames->activeCount() > 0);
+        // The Frames card counts for the columns while it shows.
+        const bool frames = m_frames->activeCount() > 0;
+        if (frames != !m_framesCard->isHidden()) {
+            m_framesCard->setVisible(frames);
+            if (m_detailsBuilt)
+                relayoutGrid();
+        }
         m_framesCard->setSource(selected ? QString::fromStdString(selected->name()) : tr("Vulkan layer"));
         m_framesPageCard->setSource(selected ? QString::fromStdString(selected->name()) : tr("Vulkan layer"));
         m_framesCard->setToolTip(selected ? QString::fromStdString(selected->label()) : QString());
