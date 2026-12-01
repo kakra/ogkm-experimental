@@ -154,6 +154,8 @@ private:
     // The Fans card: the GPU's fans from NVML and the system's from hwmon,
     // once it is known whether NVML has any.
     void addFansCard();
+    // The GPU's fans' figures on the Fans card, in %.
+    void showGpuFans(const std::vector<double> &percent, int64_t now);
     void sampleSystemFans(int64_t now);
     void showSystemFan(size_t fan);
     void sampleCpu(int64_t now);

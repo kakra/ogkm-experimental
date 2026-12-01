@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "gpuchannel.h"
+#include "seriesstore.h"
 
 namespace {
 
@@ -39,7 +40,7 @@ private slots:
         const QString hwmon = pci + QStringLiteral("/hwmon/hwmon2");
         const std::pair<const char *, const char *> hw[] = {
             {"name", "amdgpu"},
-            {"fan1_input", "1508"}, {"fan1_max", "3600"}, {"pwm1", "114"},
+            {"fan1_input", "1508"}, {"fan1_max", "3600"}, {"pwm1", "114"}, {"pwm1_max", "255"},
             {"freq1_input", "3123000000"}, {"freq1_label", "sclk"},
             {"freq2_input", "1258000000"}, {"freq2_label", "mclk"},
             {"in0_input", "1006"}, {"in0_label", "vddgfx"},
@@ -79,6 +80,10 @@ private slots:
         QVERIFY(near(gpu.value(GpuQuantity::MemBusy), 37.0));
         QVERIFY(near(gpu.value(GpuQuantity::VramUsed), 7314137088.0 / (1u << 30)));
         QVERIFY(near(gpu.value(GpuQuantity::VramTotal), 17095983104.0 / (1u << 30)));
+        // The fan's duty as NVML gives it, in %.
+        QCOMPARE(gpu.gpuFans(), 1);
+        QVERIFY(near(gpu.fanPercent().front(), 100.0 * 114 / 255));
+        QCOMPARE(gpu.fanStore(0)->tier(0).size(), size_t(1));
     }
 
     void withoutHwmonItSaysWhy()

@@ -43,7 +43,7 @@ public:
 
     // Fans of the hwmon devices below root, except those named in skip.
     explicit SystemFans(const std::string &root = "/sys/class/hwmon", const std::string &config = std::string(),
-                        const std::vector<std::string> &skip = {"nvidia"});
+                        const std::vector<std::string> &skip = {"nvidia", "amdgpu"});
 
     const std::vector<Fan> &fans() const { return m_fans; }
     // A changed configuration: names, fans shown from the start and hidden
@@ -81,7 +81,7 @@ public:
     // Sensors of the hwmon devices below root, except those named in skip
     // (the GPU and the CPU's cores have their own charts).
     explicit SystemTemps(const std::string &root = "/sys/class/hwmon", const std::string &config = std::string(),
-                         const std::vector<std::string> &skip = {"nvidia", "coretemp"});
+                         const std::vector<std::string> &skip = {"nvidia", "amdgpu", "coretemp"});
     const std::vector<Sensor> &sensors() const { return m_sensors; }
     // In °C, NaN if unreadable; the first call decides which show.
     void read(std::vector<double> &celsius);

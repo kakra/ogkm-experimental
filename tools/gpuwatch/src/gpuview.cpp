@@ -1590,11 +1590,20 @@ void GpuView::addNvmlCards()
                               Category::Clock, tr("Sent by the GPU"));
 }
 
+void GpuView::showGpuFans(const std::vector<double> &percent, int64_t now)
+{
+    if (!m_fanCard || percent.empty() || int(percent.size()) != m_channel->gpuFans())
+        return;
+    m_fanCard->setValue(number(smooth("fan1", percent.front(), now), 1), tr("%"));
+    if (percent.size() > 1)
+        m_fanCard->setSecondValue(number(smooth("fan2", percent[1], now), 1), tr("%"));
+}
+
 void GpuView::addFansCard()
 {
     const bool system = std::any_of(m_recorder->fans().fans().fans().begin(), m_recorder->fans().fans().fans().end(),
                                     [](const SystemFans::Fan &f) { return !f.hidden; });
-    const int gpuFans = m_channel->nvmlFans();
+    const int gpuFans = m_channel->gpuFans();
     if (gpuFans == 0 && !system)
         return;
     QStringList chips;
@@ -1602,9 +1611,13 @@ void GpuView::addFansCard()
         if (!f.hidden && !chips.contains(QString::fromStdString(f.chip)))
             chips << QString::fromStdString(f.chip);
     }
-    const QString source = gpuFans && system ? tr("GPU: NVML · System: %1").arg(chips.join(QStringLiteral(", ")))
-                           : gpuFans         ? QStringLiteral("NVML")
-                                                : chips.join(QStringLiteral(", "));
+    // NVML's fans for NVIDIA, the hwmon device's pwm duty for amdgpu.
+    const QString gpuSource = m_channel->nvmlStatus() == GpuChannel::NvmlStatus::Ok
+                                  ? QStringLiteral("NVML")
+                                  : QString::fromStdString(m_gpuDevice.driver);
+    const QString source = gpuFans && system ? tr("GPU: %1 · System: %2").arg(gpuSource, chips.join(QStringLiteral(", ")))
+                           : gpuFans         ? gpuSource
+                                             : chips.join(QStringLiteral(", "));
     // The card's colour is that of the first fan, whose value it shows.
     const Category colors[] = {Category::Temperature, Category::FanAlt};
     m_fanCard = addCard(tr("Fans"), source, colors[0]);
@@ -1639,9 +1652,9 @@ void GpuView::showSystemFan(size_t fan)
                                       Category::Memory, Category::Clock};
     const size_t n = size_t(std::count(m_systemFanShown.begin(), m_systemFanShown.end(), true)) - 1;
     // Without GPU fans the first takes the card's colour.
-    const Category color = !m_channel->nvmlFans() && n == 0 ? Category::Temperature : colors[n % 5];
+    const Category color = !m_channel->gpuFans() && n == 0 ? Category::Temperature : colors[n % 5];
     m_systemFanColors[fan] = color;
-    m_fanCard->chart()->addSeries({m_recorder->fans().fanStore(fan), color, ChartSeries::Kind::Gauge, m_channel->nvmlFans() > 0});
+    m_fanCard->chart()->addSeries({m_recorder->fans().fanStore(fan), color, ChartSeries::Kind::Gauge, m_channel->gpuFans() > 0});
 }
 
 void GpuView::sampleSystemFans(int64_t now)
@@ -1672,9 +1685,9 @@ void GpuView::sampleSystemFans(int64_t now)
         const QString name = QString::fromStdString(f.name);
         const QString key = QStringLiteral("sysfan-") + QString::fromStdString(f.chip + f.channel);
         const QString value = number(smooth(key.toLatin1().constData(), m_recorder->fans().rpm()[i], now), 1);
-        if (first && m_channel->nvmlFans() == 0) {
+        if (first && m_channel->gpuFans() == 0) {
             m_fanCard->setValue(value, tr("rpm"));
-        } else if (first && m_channel->nvmlFans() >= 2) {
+        } else if (first && m_channel->gpuFans() >= 2) {
             if (!m_systemFanThird) {
                 m_fanCard->setThirdKey(name, m_systemFanColors[i], tr("A fan of the system (hwmon)"));
                 m_systemFanThird = true;
@@ -1819,7 +1832,7 @@ void GpuView::buildCpuPage()
         m_cpuDetail->addReference(tr("Power"), m_cpuPowerCard, {0}, m_cpuDetail->series()[4]);
     if (m_fanCard && !m_fanCard->chart()->series().empty()) {
         // The first line: the GPU's first fan in %, else a system fan in rpm.
-        const QString unit = m_channel->nvmlFans() > 0 ? tr("%") : tr("rpm");
+        const QString unit = m_channel->gpuFans() > 0 ? tr("%") : tr("rpm");
         m_cpuDetail->addReference(tr("Fans"), m_fanCard, {},
                                   {tr("Fans"), m_fanCard->chart()->series().front().store, unit, 0});
     }
@@ -2001,12 +2014,8 @@ void GpuView::nvmlSampled(GpuChannel &channel, const NvmlSample &s)
         m_pcieCard->setSecondValue(megabytesPerSec(smooth("tx", s.txBytesPerSec, s.t_ns)),
                                    tr("MB/s"));
     }
-    if (m_fanCard && !s.fanPercent.empty() && int(s.fanPercent.size()) == m_channel->nvmlFans()) {
-        // Fans are read once a second.
-        m_fanCard->setValue(number(smooth("fan1", s.fanPercent.front(), s.t_ns), 1), tr("%"));
-        if (s.fanPercent.size() > 1)
-            m_fanCard->setSecondValue(number(smooth("fan2", s.fanPercent[1], s.t_ns), 1), tr("%"));
-    }
+    if (!s.fanPercent.empty())     // fans are read once a second
+        showGpuFans(s.fanPercent, s.t_ns);
     if (s.pstate != m_pstate) {
         m_pstate = s.pstate;
         m_badges->setValue(m_pstateBadge, m_pstate >= 0 ? QStringLiteral("P%1").arg(m_pstate) : QString(),
@@ -2660,6 +2669,9 @@ void GpuView::sample(int64_t now)
     m_sampleNs = now;
     sampleCpu(now);
     sampleSystemFans(now);
+    // The GPU's fans without NVML (amdgpu): with every sample.
+    if (m_channel->nvmlStatus() != GpuChannel::NvmlStatus::Ok)
+        showGpuFans(m_channel->fanPercent(), now);
     sampleMemory(now);
     // Also without the GPU: the cards then show the CPU and the RAM.
     for (const auto &update : m_valueUpdaters)

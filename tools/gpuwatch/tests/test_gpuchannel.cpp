@@ -116,7 +116,7 @@ private slots:
         QVERIFY(!gpu.rxStore());
         QVERIFY(gpu.pstateStore());
         gpu.setNvml(GpuChannel::NvmlStatus::Ok, "fan speed: OK", 2);
-        QCOMPARE(gpu.nvmlFans(), 2);
+        QCOMPARE(gpu.gpuFans(), 2);
         QVERIFY(gpu.rxStore() && gpu.txStore());
 
         NvmlSample s;
@@ -154,7 +154,7 @@ private slots:
         GpuChannel gpu(nvidia(), m_root.path().toStdString());
         gpu.setNvml(GpuChannel::NvmlStatus::Unavailable, "no NVML");
         QCOMPARE(gpu.nvmlInfo(), std::string("no NVML"));
-        QCOMPARE(gpu.nvmlFans(), 0);
+        QCOMPARE(gpu.gpuFans(), 0);
         QVERIFY(!gpu.rxStore());
     }
 

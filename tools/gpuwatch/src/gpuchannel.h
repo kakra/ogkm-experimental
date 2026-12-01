@@ -61,7 +61,11 @@ public:
     void setNvml(NvmlStatus status, const std::string &info, int fans = 0);
     NvmlStatus nvmlStatus() const { return m_nvmlStatus; }
     const std::string &nvmlInfo() const { return m_nvmlInfo; }
-    int nvmlFans() const { return int(m_fanStores.size()); }
+    // The GPU's own fans, in %: from NVML once it is Ok, from the pwm
+    // duty of the hwmon device for amdgpu.
+    int gpuFans() const { return int(m_fanStores.size()); }
+    // Their latest values, empty before the first.
+    const std::vector<double> &fanPercent() const { return m_fanPercent; }
     // Adds a sample of this GPU; fans come every fourth interval.
     void addNvml(const NvmlSample &sample, int64_t interval_ns);
     // The latest sample, with no values before the first.
@@ -70,7 +74,7 @@ public:
     SeriesStore *pstateStore() const { return m_pstateStore.get(); }
     SeriesStore *reasonStore(uint64_t bit) const;
     const Activity &reasonActivity(uint64_t bit) const;
-    // PCIe traffic in MB/s and the fans in %, once NVML is Ok.
+    // PCIe traffic in MB/s, once NVML is Ok; the fans in %.
     SeriesStore *rxStore() const { return m_rxStore.get(); }
     SeriesStore *txStore() const { return m_txStore.get(); }
     SeriesStore *fanStore(int fan) const { return m_fanStores[size_t(fan)].get(); }
@@ -101,6 +105,14 @@ private:
     Activity m_reasonActivity[kNvmlReasons];
     std::unique_ptr<SeriesStore> m_rxStore, m_txStore;
     std::vector<std::unique_ptr<SeriesStore>> m_fanStores;
+    std::vector<double> m_fanPercent;
+    // amdgpu: pwmN of its hwmon device and its maximum.
+    struct Pwm
+    {
+        std::string path;
+        double max = 255;
+    };
+    std::vector<Pwm> m_pwms;
 
     bool m_hasLink = false;
     PciLink m_link;

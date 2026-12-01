@@ -6,8 +6,21 @@
 #include "seriesstore.h"
 
 #include <cmath>
+#include <fstream>
+
+#include <unistd.h>
 
 namespace {
+
+// A number in a sysfs file, NaN if unreadable.
+double readNumber(const std::string &path)
+{
+    std::ifstream f(path);
+    double v = NAN;
+    if (!(f >> v))
+        return NAN;
+    return v;
+}
 
 int reasonIndex(uint64_t bit)
 {
@@ -36,6 +49,17 @@ GpuChannel::GpuChannel(const GpuDevice &device, const std::string &sys)
             error = "no hwmon device of amdgpu";
         else if (amd->open(m_device.hwmon, m_device.pciDir, error))
             m_sensors = std::move(amd);
+        // The fans' duty, pwm1 of 255, as NVML gives it in %.
+        for (int n = 1; n <= 8 && m_sensors; ++n) {
+            const std::string pwm = m_device.hwmon + "/pwm" + std::to_string(n);
+            if (access(pwm.c_str(), R_OK) != 0)
+                continue;
+            Pwm p{pwm};
+            if (const double max = readNumber(pwm + "_max"); max > 0)
+                p.max = max;
+            m_pwms.push_back(p);
+            m_fanStores.push_back(std::make_unique<SeriesStore>());
+        }
     } else if (!m_device.hwmon.empty()) {
         auto hwmon = std::make_unique<HwmonGpu>();
         if (hwmon->open(m_device.hwmon, error))
@@ -79,6 +103,13 @@ void GpuChannel::sample(int64_t now_ns, int64_t interval_ns)
         m_value[q] = raw * gpuQuantityInfo(GpuQuantity(q)).scale;
         m_stores[q]->add(now_ns, m_value[q], interval_ns);
     }
+    if (!m_pwms.empty()) {
+        m_fanPercent.resize(m_pwms.size());
+        for (size_t i = 0; i < m_pwms.size(); ++i) {
+            m_fanPercent[i] = 100.0 * readNumber(m_pwms[i].path) / m_pwms[i].max;
+            m_fanStores[i]->add(now_ns, m_fanPercent[i], interval_ns);
+        }
+    }
 }
 
 void GpuChannel::setNvml(NvmlStatus status, const std::string &info, int fans)
@@ -101,6 +132,7 @@ void GpuChannel::addNvml(const NvmlSample &s, int64_t interval_ns)
         m_txStore->add(s.t_ns, s.txBytesPerSec / 1e6, interval_ns);
     }
     if (!s.fanPercent.empty() && s.fanPercent.size() == m_fanStores.size()) {
+        m_fanPercent = s.fanPercent;
         for (size_t i = 0; i < m_fanStores.size(); ++i)
             m_fanStores[i]->add(s.t_ns, s.fanPercent[i], 4 * interval_ns);
     }
