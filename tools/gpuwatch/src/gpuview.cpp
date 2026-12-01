@@ -23,6 +23,8 @@
 #include <QStyleHints>
 #include <QApplication>
 #include <QComboBox>
+#include <QStyle>
+#include <QStyleOptionComboBox>
 #include <QStandardItemModel>
 #include <QMenu>
 #include <QMouseEvent>
@@ -143,13 +145,23 @@ public:
         m_alignment = alignment;
         update();
     }
+    // In the muted colour of secondary text.
+    void setMuted(bool muted)
+    {
+        m_muted = muted;
+        update();
+    }
 
 protected:
     void paintEvent(QPaintEvent *) override
     {
         QPainter p(this);
-        p.setPen(palette().color(QPalette::WindowText));
-        p.drawText(rect(), m_alignment | Qt::AlignVCenter, fontMetrics().elidedText(m_text, Qt::ElideRight, width()));
+        QColor color = palette().color(QPalette::WindowText);
+        if (m_muted)
+            color.setAlphaF(0.65f);
+        p.setPen(color);
+        const QRect r = contentsRect();
+        p.drawText(r, m_alignment | Qt::AlignVCenter, fontMetrics().elidedText(m_text, Qt::ElideRight, r.width()));
     }
     QSize sizeHint() const override { return {0, fontMetrics().height()}; }
     QSize minimumSizeHint() const override { return sizeHint(); }
@@ -157,6 +169,7 @@ protected:
 private:
     QString m_text;
     Qt::Alignment m_alignment = Qt::AlignLeft;
+    bool m_muted = false;
 };
 
 // A note in a card of its own, e.g. the Frames page without an
@@ -345,24 +358,42 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
         setSidebarMode(on ? QStringLiteral("expanded") : QStringLiteral("auto"));
     });
     header->addWidget(m_sidebarButton);
-    header->addWidget(m_device);
+    // The GPU over the CPU: the GPU's name (or the choice of GPUs) with
+    // performance state and PCIe link, under it the CPU's name, smaller
+    // and muted.
+    auto *gpuRow = new QHBoxLayout;
+    gpuRow->setSpacing(8);
+    gpuRow->addWidget(m_device);
     buildGpuChoice();
     if (m_gpuChoice)
-        header->addWidget(m_gpuChoice);
-    // Performance state and PCIe link next to the name; they take the
-    // room that is left and shrink first.
+        gpuRow->addWidget(m_gpuChoice);
+    // The badges take the room that is left and shrink first.
     m_badges = new HeaderBadges(this);
     m_pstateBadge = m_badges->addBadge(tr("Perf"));
     m_linkBadge = m_badges->addBadge(tr("PCIe"));
-    // At their full width; the CPU's name beside them gives way first.
     m_badges->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    header->addWidget(m_badges);
-    // The CPU, centred in the room that is left: a plain label that lets
-    // the mouse through, so the header still moves the window.
+    gpuRow->addWidget(m_badges);
+    gpuRow->addStretch(1);
+    auto *names = new QVBoxLayout;
+    names->setSpacing(1);
+    names->addLayout(gpuRow);
     {
+        // A plain label that lets the mouse through, so the header still
+        // moves the window.
         auto *cpu = new ElidedLabel(this);
-        cpu->setTextAlignment(Qt::AlignHCenter);
+        cpu->setMuted(true);
         cpu->setAttribute(Qt::WA_TransparentForMouseEvents);
+        QFont small = cpu->font();
+        small.setPointSizeF(small.pointSizeF() * 0.85);
+        cpu->setFont(small);
+        if (m_gpuChoice) {
+            // Under the text in the choice's box.
+            QStyleOptionComboBox option;
+            option.initFrom(m_gpuChoice);
+            const QRect field = m_gpuChoice->style()->subControlRect(QStyle::CC_ComboBox, &option,
+                                                                     QStyle::SC_ComboBoxEditField, m_gpuChoice);
+            cpu->setContentsMargins(field.left(), 0, 0, 0);
+        }
         QFile info(QStringLiteral("/proc/cpuinfo"));
         QString name = info.open(QIODevice::ReadOnly)
                            ? QString::fromStdString(CpuSensors::modelName(info.read(1 << 16).toStdString()))
@@ -370,7 +401,22 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
         if (!name.isEmpty() && m_recorder->cpu().sensors().hybrid())
             name += QStringLiteral(" · %1P+%2E").arg(m_recorder->cpu().sensors().performanceCores()).arg(m_recorder->cpu().sensors().efficientCores());
         cpu->setFullText(name);
-        header->addWidget(cpu, 1);
+        names->addWidget(cpu);
+    }
+    header->addLayout(names, 0);
+    {
+        // The product's name, centred in the room that is left; it gives
+        // way first.
+        auto *title = new ElidedLabel(this);
+        title->setTextAlignment(Qt::AlignHCenter);
+        title->setAttribute(Qt::WA_TransparentForMouseEvents);
+        QFont font = title->font();
+        font.setPointSizeF(font.pointSizeF() * 1.15);
+        font.setBold(true);
+        font.setLetterSpacing(QFont::PercentageSpacing, 104);
+        title->setFont(font);
+        title->setFullText(QStringLiteral("gpuwatch"));
+        header->addWidget(title, 1);
     }
 
     // One button for the redraw rate, with the rates in its menu.
@@ -532,7 +578,8 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
     m_sidebar->onSelect = [this](int page) { showPage(page); };
     m_header = new QWidget(this);
     // The menu button over the collapsed sidebar's squares.
-    header->setContentsMargins(12, m_clientDecorations ? 10 : 16, m_clientDecorations ? 12 : 20, 8);
+    header->setContentsMargins(12, m_clientDecorations ? 12 : 16,
+                               m_clientDecorations ? 12 : 20, 10);
     m_header->setLayout(header);
     // The header across the window, so its buttons stay where they are
     // when the sidebar collapses; the sidebar under it, left of the pages

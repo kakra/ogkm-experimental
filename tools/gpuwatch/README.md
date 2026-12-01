@@ -29,7 +29,7 @@ and the RAM still show. What changed is listed in the
   rows (four cards 2 + 2, not 3 + 1), and more than three where the rows
   don't fit the height and the width allows it; so a maximized Full HD
   window shows them all and the overview never scrolls sideways. The header names the GPU
-  and, centred, the CPU (with P- and E-cores). A detail page shows the card's
+  and under it, smaller, the CPU (with P- and E-cores); the product's name in the middle. A detail page shows the card's
   chart in large, a table of min, max and mean over the last 10 s, minute
   and quarter hour (a row turns green while its quantity gets better, red
   while it gets worse: the 10 s and 1 min means on the same side of the
