@@ -60,7 +60,7 @@ and the RAM still show. What changed is listed in the
   The layout waits while the mouse is over the sidebar and changes at most
   every 3 s. A chip "+N active" above Settings points to lit LEDs out of
   sight; a click scrolls there. The sidebar collapses to its icons in a
-  window narrower than 1000 px; the menu button left in the header is a
+  window narrower than 1200 px; the menu button left in the header is a
   toggle that keeps it expanded while down (also under Settings →
   Appearance). With
   the sidebar collapsed, each icon

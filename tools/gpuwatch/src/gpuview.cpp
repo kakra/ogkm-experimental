@@ -70,6 +70,9 @@ namespace {
 // Sampling stays at 4 Hz, the interval the store's tiers are sized for;
 // the rate buttons only change how often the charts are redrawn.
 constexpr int kSampleMs = 250;
+// Below this window width the sidebar collapses to its squares, unless
+// it is kept expanded, and leaves the room to the pages.
+constexpr int kSidebarCollapseBelow = 1200;
 
 } // namespace
 
@@ -1044,7 +1047,7 @@ void GpuView::setSidebarMode(const QString &mode)
 void GpuView::applySidebarMode()
 {
     // Automatic: below this the sidebar shows its colour squares only.
-    const bool collapsed = m_sidebarMode != QLatin1String("expanded") && width() < 1000;
+    const bool collapsed = m_sidebarMode != QLatin1String("expanded") && width() < kSidebarCollapseBelow;
     if (m_sidebar->isCollapsed() != collapsed)
         m_sidebar->setCollapsed(collapsed);
     updateSidebarButton();
