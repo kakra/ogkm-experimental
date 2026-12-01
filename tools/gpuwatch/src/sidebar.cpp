@@ -647,35 +647,20 @@ void Sidebar::setCollapsed(bool collapsed)
     m_bottom->viewport()->update();
 }
 
-void Sidebar::setTopLeftRadius(double radius)
-{
-    if (m_radius == radius)
-        return;
-    m_radius = radius;
-    update();
-}
-
 void Sidebar::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
-    if (m_radius > 0) {
-        // The window's rounded corner: leave the outside transparent.
-        QPainterPath path;
-        path.setFillRule(Qt::WindingFill);
-        path.addRoundedRect(QRectF(rect()).adjusted(0, 0, 0, m_radius), m_radius, m_radius);
-        path.addRect(QRectF(rect()).adjusted(m_radius, 0, 0, 0));
-        path.addRect(QRectF(rect()).adjusted(0, m_radius, 0, 0));
-        p.setRenderHint(QPainter::Antialiasing);
-        p.fillPath(path.simplified(), sidebarBackground(palette()));
-        p.setRenderHint(QPainter::Antialiasing, false);
-    } else {
-        p.fillRect(rect(), sidebarBackground(palette()));
-    }
-    // The divider on the last device pixel column inside the widget.
+    p.fillRect(rect(), sidebarBackground(palette()));
+    // The dividers on the last device pixel column inside the widget and
+    // on its first row.
     const QTransform device = p.deviceTransform();
     const QRectF r = device.mapRect(QRectF(rect()));
     const int x = int(std::floor(r.right() + 1e-6)) - 1;
     const int y0 = int(std::ceil(r.top() - 1e-6)), y1 = int(std::floor(r.bottom() + 1e-6));
     p.setWorldTransform(device.inverted());
-    p.fillRect(QRect(x, y0, 1, y1 - y0), Theme::fromPalette(palette()).frame);
+    const QColor frame = Theme::fromPalette(palette()).frame;
+    p.fillRect(QRect(x, y0, 1, y1 - y0), frame);
+    // And on the first row, under the header that spans the window.
+    const int x0 = int(std::ceil(r.left() - 1e-6));
+    p.fillRect(QRect(x0, y0, x - x0, 1), frame);
 }

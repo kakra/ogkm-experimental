@@ -73,9 +73,6 @@ public:
     int current() const;
     QString entryName(int index) const;
     void setCollapsed(bool collapsed);
-    // Rounds the top left corner of the background (logical px), for a
-    // window without server-side decorations.
-    void setTopLeftRadius(double radius);
     bool isCollapsed() const { return m_collapsed; }
     // Called with the index when the user picks an entry.
     std::function<void(int)> onSelect;
@@ -99,5 +96,4 @@ private:
     class OverflowChip *m_overflow = nullptr;
     int m_overflowEntry = -1;       // the first lit LED out of sight
     bool m_collapsed = false;
-    double m_radius = 0;
 };

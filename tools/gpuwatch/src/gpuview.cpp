@@ -523,18 +523,26 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
     m_sidebar->setCurrent(0);
     m_sidebar->onSelect = [this](int page) { showPage(page); };
     m_header = new QWidget(this);
-    header->setContentsMargins(20, m_clientDecorations ? 10 : 16, m_clientDecorations ? 12 : 20, 0);
+    // The menu button over the collapsed sidebar's squares.
+    header->setContentsMargins(12, m_clientDecorations ? 10 : 16, m_clientDecorations ? 12 : 20, 8);
     m_header->setLayout(header);
+    // The header across the window, so its buttons stay where they are
+    // when the sidebar collapses; the sidebar under it, left of the pages
+    // and the status bar.
     auto *right = new QVBoxLayout;
     right->setContentsMargins(0, 0, 0, 0);
     right->setSpacing(0);
-    right->addWidget(m_header);
     right->addWidget(m_pages, 1);
-    auto *columns = new QHBoxLayout(this);
+    auto *columns = new QHBoxLayout;
     columns->setContentsMargins(0, 0, 0, 0);
     columns->setSpacing(0);
     columns->addWidget(m_sidebar);
     columns->addLayout(right, 1);
+    auto *rows = new QVBoxLayout(this);
+    rows->setContentsMargins(0, 0, 0, 0);
+    rows->setSpacing(0);
+    rows->addWidget(m_header);
+    rows->addLayout(columns, 1);
 
     // Status bar with the margins of the content; fixed widths so the 1 Hz
     // text updates don't relayout the window.
@@ -1011,7 +1019,6 @@ void GpuView::windowStateChanged()
     const bool full = m_window.isFullScreen(), maximized = m_window.isMaximized();
     m_maximize->setKind(full || maximized ? WindowButton::Kind::Restore : WindowButton::Kind::Maximize);
     m_maximize->setToolTip(full ? tr("Leave fullscreen") : maximized ? tr("Restore") : tr("Maximise (F11: fullscreen)"));
-    m_sidebar->setTopLeftRadius(m_window.isFramed() ? WindowFrame::kRadius : 0);
 }
 
 std::vector<QWidget *> GpuView::dragAreas() const
