@@ -122,7 +122,7 @@ void FrameRecorder::sample(int64_t now, int64_t interval, const CpuSensors::Samp
     if (m_endedAt)
         return;
     // CPU time of the chosen client's threads, only of that one.
-    m_cpu = c ? m_threadCpu.sample(now) : ThreadCpu::Result();
+    m_cpu = c ? m_threadCpu.sample() : ThreadCpu::Result();
     m_busiest.add(now, m_cpu.busiest, interval);
     m_processCpu.add(now, m_cpu.process, interval);
     judge(c, now, interval, cpu);

@@ -67,7 +67,14 @@ public:
         std::vector<Use> top;       // the busiest threads, own and foreign
     };
     static constexpr size_t kTop = 16;
-    Result sample(int64_t now_ns);
+    // The shortest time a thread's share is taken over (see sample()).
+    static constexpr int64_t kMinWindow = 150'000'000LL;
+    // The use since the last sample, each thread over the time between
+    // its own two reads (not between the callers' sample times, which may
+    // lie a while before the read, nor between two reads of the whole
+    // process: either would make a share of a core above 100 %), at
+    // least kMinWindow long and at most one core.
+    Result sample();
     // Whether block I/O waits per thread are counted (kernel.task_delayacct).
     bool hasIoWait() const { return m_delayacct; }
 
@@ -81,6 +88,9 @@ private:
         int processor = -1;
         std::string comm;
         uint64_t generation = 0;
+        int64_t readNs = 0;         // when cpu_ns was read, CLOCK_MONOTONIC
+        Use use;                    // its share over the last window
+        bool haveUse = false;
     };
     // CPU time of a thread in ns: schedstat when the kernel has it (ns
     // resolution), else utime + stime of stat (clock ticks).
@@ -90,7 +100,6 @@ private:
     std::string m_proc;
     int m_pid = 0;
     uint64_t m_startTime = 0;
-    int64_t m_lastNs = 0;
     uint64_t m_generation = 0;
     std::map<int, Thread> m_threads;
     bool m_delayacct = false;   // kernel.task_delayacct

@@ -150,6 +150,9 @@ Unreleased.
 
 ### Fixed
 
+- The Frames page's busiest thread no longer shows more than 100 % of a
+  core (up to 221.7 % in Euro Truck Simulator 2), nor the application
+  more cores than its threads could use.
 - gpuwatch no longer crashes at start on systems without the ogkm hwmon
   device.
 - Without a GPU source the overview shows the CPU's and the RAM's cards

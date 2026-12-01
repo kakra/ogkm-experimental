@@ -10,10 +10,18 @@
 #include <utility>
 
 #include <dirent.h>
+#include <time.h>
 #include <fcntl.h>
 #include <unistd.h>
 
 namespace {
+
+int64_t monotonicNs()
+{
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return int64_t(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+}
 
 bool readSmall(const std::string &path, std::string &out)
 {
@@ -101,7 +109,6 @@ void ThreadCpu::reset(int pid, uint64_t startTime)
     m_delayacct = readSmall("/proc/sys/kernel/task_delayacct", text) && !text.empty() && text[0] == '1';
     m_pid = pid;
     m_startTime = startTime;
-    m_lastNs = 0;
     m_threads.clear();
 }
 
@@ -116,6 +123,7 @@ bool ThreadCpu::readThread(int tid, Thread &t) const
         t.cpu_ns = std::strtoull(text.c_str(), &end, 10);
         t.delay_ns = std::strtoull(end, nullptr, 10);
         t.haveDelay = true;
+        t.readNs = monotonicNs();
     }
     // stat for the name and the major faults and block I/O waits.
     if (!readSmall(dir + "/stat", text))
@@ -132,11 +140,12 @@ bool ThreadCpu::readThread(int tid, Thread &t) const
     if (!t.haveDelay) {
         static const long hz = sysconf(_SC_CLK_TCK);
         t.cpu_ns = (stat.utime + stat.stime) * uint64_t(1'000'000'000 / (hz > 0 ? hz : 100));
+        t.readNs = monotonicNs();
     }
     return true;
 }
 
-ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
+ThreadCpu::Result ThreadCpu::sample()
 {
     Result r;
     if (m_pid <= 0)
@@ -147,12 +156,24 @@ ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
     if (!readSmall(m_proc + "/" + std::to_string(m_pid) + "/stat", text) || !parseTaskStat(text, process)
         || process.startTime != m_startTime) {
         m_threads.clear();
-        m_lastNs = 0;
         return r;
     }
 
     const uint64_t generation = ++m_generation;
-    const double elapsed = m_lastNs ? double(now_ns - m_lastNs) : 0;
+    // Each thread over the time between its own two reads: gpuwatch can be
+    // held up between reading one thread and the next (a stall of the
+    // whole system), and a share over another interval could exceed a
+    // core.
+    //
+    // schedstat's run time is the kernel's sum_exec_runtime as it stands:
+    // for a thread on a CPU it lags until the scheduler next accounts it,
+    // at the latest on the CPU's next tick, and after a stall in which the
+    // tick was held off it comes in one piece. Over two reads only a few
+    // ms apart (a late sample followed by one on time) that lag alone
+    // exceeds the interval. So a thread's share is taken over at least
+    // kMinWindow; a sample sooner after its last read shows the previous
+    // share again. And no thread is shown above one core: run time
+    // accounted late belongs to an earlier interval, which we can't tell.
     double total = 0;
     std::vector<Use> uses;
     if (DIR *dir = opendir((m_proc + "/" + std::to_string(m_pid) + "/task").c_str())) {
@@ -166,18 +187,34 @@ ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
             if (!readThread(tid, t) || (!known && t.comm.empty()))
                 continue;
             if (known) {
-                const Thread &last = it->second;
+                Thread &last = it->second;
                 if (t.comm.empty())     // stat unreadable this time
                     t.comm = last.comm;
+                const double elapsed = double(t.readNs - last.readNs);
+                if (elapsed < double(kMinWindow) && t.cpu_ns >= last.cpu_ns) {
+                    // Too soon: the last share again, the last read stays.
+                    if (last.haveUse) {
+                        Use u = last.use;
+                        u.name = t.comm;
+                        u.foreign = isForeignThread(t.comm);
+                        u.processor = t.processor;
+                        total += u.cpu / 100.0;
+                        uses.push_back(std::move(u));
+                    }
+                    last.comm = t.comm;
+                    last.processor = t.processor;
+                    last.generation = generation;
+                    continue;
+                }
                 if (elapsed > 0 && t.cpu_ns >= last.cpu_ns) {
                     const double delta = double(t.cpu_ns - last.cpu_ns);
-                    total += delta;
                     Use u;
                     u.tid = tid;
                     u.name = t.comm;
-                    u.cpu = 100.0 * delta / elapsed;
+                    u.cpu = std::min(100.0, 100.0 * delta / elapsed);
+                    total += u.cpu / 100.0;
                     if (t.haveDelay && last.haveDelay && t.delay_ns >= last.delay_ns)
-                        u.delay = 100.0 * double(t.delay_ns - last.delay_ns) / elapsed;
+                        u.delay = std::min(100.0, 100.0 * double(t.delay_ns - last.delay_ns) / elapsed);
                     if (t.majorFaults >= last.majorFaults)
                         u.majorFaults = double(t.majorFaults - last.majorFaults) * 1e9 / elapsed;
                     if (m_delayacct && t.blkioTicks >= last.blkioTicks) {
@@ -187,6 +224,8 @@ ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
                     }
                     u.foreign = isForeignThread(t.comm);
                     u.processor = t.processor;
+                    t.use = u;
+                    t.haveUse = true;
                     uses.push_back(std::move(u));
                 }
             }
@@ -202,10 +241,10 @@ ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
         else
             ++it;
     }
-    if (elapsed > 0 && !uses.empty()) {
+    if (!uses.empty()) {
         std::sort(uses.begin(), uses.end(), [](const Use &a, const Use &b) { return a.cpu > b.cpu; });
         r.ok = true;
-        r.process = total / elapsed;
+        r.process = total;
         for (const Use &u : uses) {
             if (!u.foreign && u.cpu >= 75.0)
                 ++r.busyThreads;
@@ -223,7 +262,6 @@ ThreadCpu::Result ThreadCpu::sample(int64_t now_ns)
         uses.resize(std::min(uses.size(), kTop));
         r.top = std::move(uses);
     }
-    m_lastNs = now_ns;
     return r;
 }
 

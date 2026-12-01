@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+#include <QDir>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -17,16 +18,6 @@
 #include "frameclients.h"
 #include "threadcpu.h"
 
-namespace {
-
-int64_t now()
-{
-    timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return int64_t(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
-}
-
-} // namespace
 
 class TestThreadCpu : public QObject
 {
@@ -81,7 +72,7 @@ private slots:
         const int pid = int(getpid());
         ThreadCpu cpu;
         cpu.reset(pid, processStartTime(pid));
-        QVERIFY(!cpu.sample(now()).ok);     // the first sample has no delta
+        QVERIFY(!cpu.sample().ok);     // the first sample has no delta
 
         std::atomic<bool> stop{false};
         std::thread spin([&] {
@@ -90,9 +81,9 @@ private slots:
             }
         });
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        cpu.sample(now());
+        cpu.sample();
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        const auto r = cpu.sample(now());
+        const auto r = cpu.sample();
         stop = true;
         spin.join();
         QVERIFY(r.ok);
@@ -119,9 +110,9 @@ private slots:
             }
         });
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        cpu.sample(now());
+        cpu.sample();
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
-        const auto r = cpu.sample(now());
+        const auto r = cpu.sample();
         stop = true;
         spin.join();
         QVERIFY(r.ok);
@@ -152,10 +143,10 @@ private slots:
             }
         });
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
-        cpu.sample(now());
+        cpu.sample();
         renamed = true;
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        const auto r = cpu.sample(now());
+        const auto r = cpu.sample();
         stop = true;
         spin.join();
         QVERIFY(r.ok);
@@ -298,13 +289,57 @@ private slots:
         QVERIFY(std::abs(groups[2].cores - 0.1) < 0.01);
     }
 
+    void keepsAThreadWithinOneCoreAndAMinimumWindow()
+    {
+        // A fake /proc with one process of one thread, whose schedstat
+        // run time is set by hand.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const std::string root = dir.path().toStdString();
+        const std::string task = root + "/42/task/43";
+        QVERIFY(QDir().mkpath(QString::fromStdString(task)));
+        auto writeText = [](const std::string &path, const std::string &text) {
+            FILE *f = fopen(path.c_str(), "w");
+            fputs(text.c_str(), f);
+            fclose(f);
+        };
+        const std::string stat = "S 1 0 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 777\n";
+        writeText(root + "/42/stat", "42 (game) " + stat);
+        writeText(task + "/stat", "43 (render) " + stat);
+        auto setRun = [&](uint64_t ns) { writeText(task + "/schedstat", std::to_string(ns) + " 0 1\n"); };
+
+        ThreadCpu cpu(root);
+        cpu.reset(42, 777);
+        setRun(0);
+        QVERIFY(!cpu.sample().ok);
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        // Run time accounted late, after a stall: two seconds at once.
+        setRun(2'000'000'000);
+        auto r = cpu.sample();
+        QVERIFY(r.ok);
+        QCOMPARE(r.busiest, 100.0);
+        QCOMPARE(r.process, 1.0);
+        // A sample right after: too soon for a share of its own, the last
+        // one again, whatever the run time read meanwhile.
+        setRun(2'010'000'000);
+        r = cpu.sample();
+        QVERIFY(r.ok);
+        QCOMPARE(r.busiest, 100.0);
+        // Over the minimum window from the last counted read: 10 ms of
+        // 200+ ms, a few %.
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        r = cpu.sample();
+        QVERIFY(r.ok);
+        QVERIFY2(r.busiest > 0 && r.busiest < 10, std::to_string(r.busiest).c_str());
+    }
+
     void dropsAnotherProcessWithTheSamePid()
     {
         const int pid = int(getpid());
         ThreadCpu cpu;
         cpu.reset(pid, processStartTime(pid) + 1);
-        cpu.sample(now());
-        QVERIFY(!cpu.sample(now() + 1'000'000).ok);
+        cpu.sample();
+        QVERIFY(!cpu.sample().ok);
     }
 };
 
