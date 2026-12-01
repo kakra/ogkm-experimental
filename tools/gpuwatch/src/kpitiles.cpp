@@ -88,6 +88,8 @@ void KpiTile::setDetails(const QString &text)
 
 void KpiTile::setWarnColor(Category color)
 {
+    if (color == m_warnColor)
+        return;
     m_warnColor = color;
     applyColors();
 }

@@ -58,8 +58,17 @@ private slots:
                   "some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n"
                   "full avg10=0.00 avg60=0.00 avg300=0.00 total=0\n");
 
+        // The Normal zone's free pages between min and low: kswapd's range.
+        writeFile(root + QStringLiteral("/zoneinfo"),
+                  "Node 0, zone      DMA\n  pages free     100\n        min      30\n        low      37\n"
+                  "Node 0, zone   Normal\n  pages free     1200\n        min      600\n        low      1500\n"
+                  "        high     2000\n");
         MemoryChannel memory(root.toStdString());
         memory.sample(kSecond, kSecond);
+        QVERIFY(memory.hugeBlocks());
+        QCOMPARE(memory.costlyFreePages(), uint64_t(1024));
+        QCOMPARE(memory.watermarks().low, uint64_t(1500));
+        QCOMPARE(memory.level(), MemoryChannel::Level::Low);
         QCOMPARE(memory.info().total, 32.0);
         QCOMPARE(memory.info().used(), 16.0);
         QVERIFY(std::isnan(memory.refaults()));     // a rate needs two readings
@@ -86,6 +95,14 @@ private slots:
         QCOMPARE(memory.compactStalls()->tier(0).back().last, 2.0);
         QCOMPARE(memory.fragmentationStore()->tier(0).back().last, 50.0);
         QVERIFY(std::abs(memory.pressureSome()->tier(0).back().last - 25.0) < 1e-6);
+
+        // No block of 32 KiB or more left, however much is free.
+        writeFile(root + QStringLiteral("/buddyinfo"),
+                  "Node 0, zone   Normal   1024  512  256    0    0    0    0    0    0    0    0\n");
+        memory.sample(3 * kSecond, kSecond);
+        QCOMPARE(memory.fragmentation(), 100.0);
+        QVERIFY(!memory.hugeBlocks());
+        QCOMPARE(memory.level(), MemoryChannel::Level::Min);
     }
 };
 

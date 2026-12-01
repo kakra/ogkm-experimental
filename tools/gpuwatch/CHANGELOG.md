@@ -113,6 +113,11 @@ Unreleased.
 
 ### Changed
 
+- The Fragmentation tile measures the free memory below 32 KiB (the
+  kernel's costly order) instead of below 2 MiB, turns yellow while the
+  Normal zone is below its low watermark and red below min or without a
+  free block of 32 KiB; a missing 2 MiB block is a note, not a colour.
+
 - The detail pages' tables colour a row green while its quantity gets
   better and red while it gets worse (lower temperatures, frame times,
   pressure and throttling, higher frame rates and available memory) and

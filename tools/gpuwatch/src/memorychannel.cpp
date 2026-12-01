@@ -50,7 +50,14 @@ void MemoryChannel::sample(int64_t now, int64_t interval)
     m_swap->add(now, m_info.swapUsed(), interval);
     m_refaultStore->add(now, m_refaults, interval);
     m_majorFaults->add(now, rate(vm.majorFaults, m_lastVm.majorFaults), interval);
-    m_fragmentation = 100 - fragmentationHealth(m_buddy);
+    m_fragmentation = 100 - fragmentationHealth(m_buddy, kCostlyOrder);
+    m_hugeBlocks = freePagesFrom(m_buddy, kHealthyOrder) > 0;
+    m_costlyFree = freePagesFrom(m_buddy, kCostlyOrder);
+    m_watermarks = parseZoneWatermarks(readFile(m_proc + "/zoneinfo"));
+    m_level = !m_watermarks.ok || m_buddy.empty()                ? Level::Ok
+              : m_watermarks.free < m_watermarks.min || !m_costlyFree ? Level::Min
+              : m_watermarks.free < m_watermarks.low                 ? Level::Low
+                                                                     : Level::Ok;
     m_fragStore->add(now, m_fragmentation, interval);
     m_compactStalls->add(now, rate(vm.compactStall, m_lastVm.compactStall), interval);
     m_thpFallbacks->add(now, rate(vm.thpFallback, m_lastVm.thpFallback), interval);

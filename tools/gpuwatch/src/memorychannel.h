@@ -33,8 +33,18 @@ public:
     const std::vector<uint64_t> &buddy() const { return m_buddy; }
     // Cache refaults per second since the last sample, NaN on the first.
     double refaults() const { return m_refaults; }
-    // Free memory not in blocks of 2 MiB or more, %; high is bad.
+    // Free memory not in blocks of the costly order (32 KiB) or more, %;
+    // high is bad. Whether any 2 MiB block is free, for huge pages.
     double fragmentation() const { return m_fragmentation; }
+    bool hugeBlocks() const { return m_hugeBlocks; }
+    // The Normal zone as its allocations see it: Low with its free pages
+    // below the low watermark (kswapd reclaims), Min below min
+    // (allocations reclaim themselves) or without a free block of the
+    // costly order (allocations up to 32 KiB compact themselves).
+    enum class Level { Ok, Low, Min };
+    Level level() const { return m_level; }
+    const memstats::Watermarks &watermarks() const { return m_watermarks; }
+    uint64_t costlyFreePages() const { return m_costlyFree; }
     // Share of the time stalled on memory since the last sample, 0..1.
     const PressureSource::Share &pressure() const { return m_pressure; }
     // Over the last 10 s: compaction stalls and THP fallbacks per second,
@@ -71,6 +81,10 @@ private:
     PressureSource m_pressureSource;
     PressureSource::Share m_pressure;
     double m_refaults = NAN, m_fragmentation = NAN;
+    bool m_hugeBlocks = false;
+    Level m_level = Level::Ok;
+    memstats::Watermarks m_watermarks;
+    uint64_t m_costlyFree = 0;
     double m_compactRate = 0, m_thpRate = 0;
     bool m_swapGrows = false;
     // (time, swap used GiB, compact stalls, THP fallbacks), the last 10 s

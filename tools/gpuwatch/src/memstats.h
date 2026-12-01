@@ -49,4 +49,25 @@ std::vector<uint64_t> parseBuddyInfo(const std::string &text, const std::string 
 constexpr int kHealthyOrder = 9;
 double fragmentationHealth(const std::vector<uint64_t> &blocks, int minOrder = kHealthyOrder);
 
+// PAGE_ALLOC_COSTLY_ORDER: up to 8 pages (32 KiB) the kernel tries hard
+// to allocate, with reclaim and compaction; driver and network buffers
+// and kernel stacks are there. Free memory in blocks of this order and
+// above is what such allocations find.
+constexpr int kCostlyOrder = 3;
+// Free pages in blocks of at least minOrder.
+uint64_t freePagesFrom(const std::vector<uint64_t> &blocks, int minOrder);
+
+// The free pages and watermarks of one zone in /proc/zoneinfo, summed
+// over the nodes: with its free pages below low kswapd reclaims in the
+// background, below min an allocation reclaims itself. An allocation of
+// a higher order also needs a free block of that order (since Linux 4.4
+// the watermark check looks for one rather than subtracting the smaller
+// blocks); without, it compacts. ok false if the zone is missing.
+struct Watermarks
+{
+    uint64_t free = 0, min = 0, low = 0, high = 0;
+    bool ok = false;
+};
+Watermarks parseZoneWatermarks(const std::string &text, const std::string &zone = "Normal");
+
 } // namespace memstats

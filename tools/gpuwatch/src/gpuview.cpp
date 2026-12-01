@@ -1904,11 +1904,6 @@ namespace {
 // pages evicted from it come back soon after, about 4 MiB/s with 4 KiB
 // pages.
 constexpr double kRefaultsPerSecond = 1000;
-// Above this fragmentation (free memory not in 2 MiB blocks, %) huge
-// pages and large allocations wait for compaction. After a long uptime
-// with the memory in use it stays there, so the tile is yellow only
-// while that costs: compaction stalls or THP fallbacks at the same time.
-constexpr double kFragmentedAbove = 90;
 
 } // namespace
 
@@ -1944,10 +1939,13 @@ QWidget *GpuView::buildMemoryPage(DetailView *detail)
     flow->setContentsMargins(20, 12, 20, 0);
     const std::pair<QString, QString> health[] = {
         {tr("Fragmentation"),
-         tr("The share of free memory not available as 2 MiB blocks (below order 9, Normal zone of "
-            "/proc/buddyinfo). High: free memory is in small pieces, and huge pages and large "
-            "allocations wait for compaction. Yellow above 90 % while compaction stalls or THP "
-            "fallbacks occur; without them it costs nothing.")},
+         tr("The share of free memory in blocks smaller than 32 KiB (below order 3, the kernel's costly "
+            "order; Normal zone of /proc/buddyinfo). Up to 32 KiB the kernel tries hard to allocate, "
+            "with reclaim and compaction: driver and network buffers and kernel stacks live there. "
+            "Yellow while the zone's free memory is below its low watermark (kswapd reclaims), red "
+            "below min (allocations reclaim themselves) or without any free block of 32 KiB or "
+            "more (allocations up to 32 KiB compact themselves); both stall them. Below, whether "
+            "any 2 MiB block is left for huge pages: without, the system runs, a little slower.")},
         {tr("Compaction stalls"),
          tr("Allocations that had to compact memory before they got it (compact_stall of "
             "/proc/vmstat), per second over 10 s. Yellow above 0.")},
@@ -2028,11 +2026,23 @@ void GpuView::sampleMemory(int64_t now)
     const double compactS = smooth("mem-compact", compact, now);
     const double thpS = smooth("mem-thp", thp, now);
     const double psiS = smooth("mem-psi", psi, now);
-    const bool fragCosts = compactS >= 0.05 || thpS >= 0.05;
-    m_memoryTiles[0]->setValue(number(fragS, 1), tr("%"), tr("free in < 2 MiB"),
-                               !std::isnan(fragS) && fragS > kFragmentedAbove && fragCosts ? 1.0 : 0.0);
+    // Yellow and red by the watermarks of the free memory in blocks of
+    // 32 KiB or more; the huge pages only as a note.
+    const MemoryChannel::Level level = m_recorder->memory().level();
+    m_memoryTiles[0]->setWarnColor(level == MemoryChannel::Level::Min ? Category::Pressure : Category::Power);
+    m_memoryTiles[0]->setValue(number(fragS, 1), tr("%"),
+                               m_recorder->memory().hugeBlocks() ? tr("free in < 32 KiB")
+                                                                 : tr("no 2 MiB block left"),
+                               level == MemoryChannel::Level::Ok ? 0.0 : 1.0);
+    const memstats::Watermarks &wm = m_recorder->memory().watermarks();
+    const auto mib = [](uint64_t pages) { return number(double(pages) * 4096 / (1 << 20), 0); };
+    const QString marks = wm.ok ? tr("<p>Normal zone: %1 MiB free, %2 MiB of it in blocks of 32 KiB or more; "
+                                     "watermarks min %3, low %4, high %5 MiB.</p>")
+                                      .arg(mib(wm.free), mib(m_recorder->memory().costlyFreePages()), mib(wm.min),
+                                           mib(wm.low), mib(wm.high))
+                                : QString();
     m_memoryTiles[0]->setDetails(
-        tr("<p>Free memory per block size:</p><table cellspacing=\"2\" cellpadding=\"1\">%1</table>").arg(rows));
+        marks + tr("<p>Free memory per block size:</p><table cellspacing=\"2\" cellpadding=\"1\">%1</table>").arg(rows));
     m_memoryTiles[1]->setValue(number(compactS, 1), tr("/s"), tr("over 10 s"), compactS >= 0.05 ? 1.0 : 0.0);
     m_memoryTiles[2]->setValue(number(thpS, 1), tr("/s"), tr("over 10 s"), thpS >= 0.05 ? 1.0 : 0.0);
     m_memoryTiles[3]->setValue(number(refaultsS, 1), tr("/s"), tr("cache %1 GiB").arg(number(mem.cache(), 1)),

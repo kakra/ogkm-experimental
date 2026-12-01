@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "memstats.h"
 
+#include <algorithm>
+
 #include <cstdlib>
 #include <sstream>
 
@@ -90,6 +92,56 @@ double fragmentationHealth(const std::vector<uint64_t> &blocks, int minOrder)
             large += pages;
     }
     return all > 0 ? 100.0 * large / all : NAN;
+}
+
+uint64_t freePagesFrom(const std::vector<uint64_t> &blocks, int minOrder)
+{
+    uint64_t pages = 0;
+    for (size_t order = size_t(std::max(minOrder, 0)); order < blocks.size(); ++order)
+        pages += blocks[order] << order;
+    return pages;
+}
+
+Watermarks parseZoneWatermarks(const std::string &text, const std::string &zone)
+{
+    // "Node 0, zone   Normal" heads a zone's block, whose lines include
+    // "        min      62456", "low" and "high".
+    Watermarks w;
+    std::istringstream lines(text);
+    std::string line;
+    bool in = false;
+    while (std::getline(lines, line)) {
+        std::istringstream words(line);
+        std::string first, second, third, name;
+        words >> first;
+        if (first == "Node") {
+            words >> second >> third >> name;
+            in = third == "zone" && name == zone;
+            if (in)
+                w.ok = true;
+            continue;
+        }
+        if (!in)
+            continue;
+        if (first == "pages") {
+            // "  pages free     2048"
+            std::string what;
+            uint64_t value = 0;
+            if (words >> what >> value && what == "free")
+                w.free += value;
+            continue;
+        }
+        uint64_t value = 0;
+        if (!(words >> value))
+            continue;
+        if (first == "min")
+            w.min += value;
+        else if (first == "low")
+            w.low += value;
+        else if (first == "high")
+            w.high += value;
+    }
+    return w;
 }
 
 } // namespace memstats

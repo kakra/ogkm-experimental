@@ -56,6 +56,20 @@ private slots:
         // All in small pieces: 0 %.
         QCOMPARE(fragmentationHealth({1000, 500, 10}), 0.0);
     }
+    void parsesWatermarksAndCostlyBlocks()
+    {
+        const auto w = parseZoneWatermarks("Node 0, zone   Normal\n  pages free     5\n        min      62456\n"
+                                           "        low      78070\n        high     93684\n"
+                                           "Node 0, zone  Movable\n        min      1\n");
+        QVERIFY(w.ok);
+        QCOMPARE(w.free, uint64_t(5));
+        QCOMPARE(w.min, uint64_t(62456));
+        QCOMPARE(w.high, uint64_t(93684));
+        QVERIFY(!parseZoneWatermarks("", "Normal").ok);
+        // Orders 0..3: 10, 4, 2, 1 blocks; from order 3: 8 pages.
+        QCOMPARE(freePagesFrom({10, 4, 2, 1}, kCostlyOrder), uint64_t(8));
+        QCOMPARE(freePagesFrom({10, 4, 2, 1}, 0), uint64_t(10 + 8 + 8 + 8));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestMemStats)

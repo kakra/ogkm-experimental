@@ -203,12 +203,13 @@ while evicted cache pages come back at 1000 a second or more
 its swap note while swap grew over the last 10 s. The Memory page charts
 used, page cache, dirty and writeback, free, swap, refaults, memory
 pressure and major faults, one quantity per chart, with health tiles:
-fragmentation (the share of free memory not available as blocks of 2 MiB
-in the Normal zone of `/proc/buddyinfo`; high means huge pages and large
-allocations wait for compaction, yellow above 90 % while compaction
-stalls or THP fallbacks occur, as after a long uptime it often stays
-high without costing anything; the block sizes as
-bars in the tooltip),
+fragmentation (the share of free memory in blocks smaller than 32 KiB,
+the kernel's costly order 3, in the Normal zone of `/proc/buddyinfo`;
+yellow while the zone's free memory is below its low watermark in
+`/proc/zoneinfo`, red below min or without any free block of 32 KiB or
+more, when allocations reclaim or compact themselves; a note when no
+2 MiB block is left for huge pages; the block sizes and watermarks in
+the tooltip),
 compaction stalls and THP fallbacks per second (yellow above 0), refaults
 and memory pressure.
 
