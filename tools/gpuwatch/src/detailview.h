@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "statestrip.h"
+#include "trend.h"
 
 class ChartWidget;
 class QGridLayout;
@@ -37,6 +38,9 @@ public:
         bool counter = false;   // counts per sample: shown as rate per second
         double scale = 1.0;     // stored value * scale = shown value
         QString group = QString();  // the table it goes in, with this heading
+        // Which way is better, for the row's colour when its means show a
+        // trend (see trend::judge); °C rows are lower-is-better unless set.
+        trend::Direction direction = trend::Direction::Neutral;
     };
 
     DetailView(SensorCard *overview, std::vector<Series> series, QWidget *parent = nullptr);
@@ -77,6 +81,16 @@ private:
     SensorCard *m_card;
     std::vector<Series> m_series;
     std::vector<std::vector<QLabel *>> m_cells;  // per series: 9 values
+    std::vector<QLabel *> m_names;                // per series
+    // Per series: the colour's verdict, and since when it is steady again
+    // (0 while it holds): the colour fades back to the text's over
+    // kTrendFade then; the other colour replaces it at once.
+    std::vector<trend::Verdict> m_verdicts;
+    std::vector<int64_t> m_steadySince;
+    // Colours the row of series i for its verdict, faded at now_ns.
+    void colorRow(size_t i, int64_t now_ns);
+    // Cells whose shown value changed light up and fade out.
+    QTimer *m_flashTimer = nullptr;
     std::vector<QLabel *> m_mutedLabels;          // table headings
 
     struct Reference

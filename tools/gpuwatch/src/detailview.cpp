@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 
 #include "chartwidget.h"
 #include "sensorcard.h"
@@ -115,12 +116,96 @@ private:
     bool m_beside = false;
 };
 
+// A table cell that lights up when its value changes and fades back
+// over kFade, so a change catches the eye without a lasting mark; at
+// most once per kCooldown, so a value that changes all the time doesn't
+// blink with every update.
+class FlashLabel : public QLabel
+{
+public:
+    static constexpr int64_t kFade = 1'500'000'000LL;
+    static constexpr int64_t kCooldown = 5'000'000'000LL;
+
+    using QLabel::QLabel;
+    // False within the cooldown, where it doesn't light up.
+    bool flash(int64_t now_ns)
+    {
+        if (m_last && now_ns - m_last < kCooldown)
+            return false;
+        m_at = m_last = now_ns;
+        update();
+        return true;
+    }
+    // Repaints while fading; false once it is done.
+    bool fade(int64_t now_ns)
+    {
+        if (!m_at)
+            return false;
+        update();
+        if (now_ns - m_at >= kFade)
+            m_at = 0;
+        return m_at != 0;
+    }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        if (m_at) {
+            timespec ts;
+            clock_gettime(CLOCK_MONOTONIC, &ts);
+            const int64_t now = int64_t(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+            const double t = std::clamp(double(now - m_at) / double(kFade), 0.0, 1.0);
+            QColor c = palette().color(QPalette::Highlight);
+            c.setAlphaF(0.35 * (1 - t) * (1 - t));     // eases out
+            QPainter p(this);
+            p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(Qt::NoPen);
+            p.setBrush(c);
+            p.drawRoundedRect(QRectF(rect()).adjusted(-4, 0, 2, 0), 3, 3);
+        }
+        QLabel::paintEvent(event);
+    }
+
+private:
+    int64_t m_at = 0;
+    int64_t m_last = 0;     // when it last lit up
+};
+
+// A trend's colour fades back to the text's over this once it ended.
+constexpr int64_t kTrendFade = 30'000'000'000LL;
+
+int64_t monotonicNow()
+{
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return int64_t(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+}
+
 } // namespace
 
 DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget *parent)
     : QWidget(parent)
     , m_series(std::move(series))
 {
+    for (Series &s : m_series) {
+        if (s.direction == trend::Direction::Neutral && s.unit == QStringLiteral("°C"))
+            s.direction = trend::Direction::LowerBetter;
+    }
+    m_names.resize(m_series.size());
+    m_verdicts.assign(m_series.size(), trend::Verdict::Steady);
+    m_steadySince.assign(m_series.size(), 0);
+    m_flashTimer = new QTimer(this);
+    m_flashTimer->setInterval(33);
+    connect(m_flashTimer, &QTimer::timeout, this, [this]() {
+        const int64_t now = monotonicNow();
+        bool any = false;
+        for (auto &row : m_cells) {
+            for (QLabel *cell : row)
+                any = static_cast<FlashLabel *>(cell)->fade(now) || any;
+        }
+        if (!any)
+            m_flashTimer->stop();
+    });
     m_card = new SensorCard(overview->title(), overview->source(), overview->category(), this);
     overview->addMirror(m_card);
 
@@ -180,9 +265,10 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
                                     table);
             name->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
             grid->addWidget(name, row, 0);
+            m_names[i] = name;
             std::vector<QLabel *> cells;
             for (int c = 0; c < 9; ++c) {
-                auto *cell = new QLabel(QStringLiteral("–"), table);
+                auto *cell = new FlashLabel(QStringLiteral("–"), table);
                 cell->setFont(figures);
                 cell->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
                 grid->addWidget(cell, row, 1 + c);
@@ -384,6 +470,8 @@ void DetailView::changeEvent(QEvent *event)
             p.setColor(QPalette::WindowText, theme.muted);
             l->setPalette(p);
         }
+        for (size_t i = 0; i < m_series.size(); ++i)
+            colorRow(i, monotonicNow());
         if (m_ref >= 0) {
             QPalette p = m_refValue->palette();
             p.setColor(QPalette::WindowText, theme.color(m_refs[size_t(m_ref)].color));
@@ -463,18 +551,75 @@ void DetailView::refresh(int64_t now_ns)
         return;
     if (m_frozen)
         now_ns = m_frozen;
+    const int64_t now = monotonicNow();
+    bool flashed = false;
     for (size_t i = 0; i < m_series.size(); ++i) {
         const Series &s = m_series[i];
+        double mean[3];
         for (int w = 0; w < 3; ++w) {
             auto st = s.store->windowStats(now_ns, kWindows[w]);
             const double scale = s.counter ? kSamplesPerSecond : s.scale;
             const double v[] = {st.min * scale, st.max * scale, st.avg * scale};
+            mean[w] = v[2];
             for (int c = 0; c < 3; ++c) {
                 QLabel *cell = m_cells[i][size_t(3 * w + c)];
                 const QString text = format(v[c], s.counter ? 1 : s.decimals);
-                if (cell->text() != text)
-                    cell->setText(text);
+                if (cell->text() == text)
+                    continue;
+                // A shown number that changed lights up; not the first one.
+                const bool first = cell->text() == QStringLiteral("–");
+                cell->setText(text);
+                if (!first && !m_frozen && static_cast<FlashLabel *>(cell)->flash(now))
+                    flashed = true;
             }
         }
+        const auto verdict = trend::judge(mean[0], mean[1], mean[2], s.direction,
+                                          trend::minimumChange(s.counter ? "/s" : s.unit.toStdString()));
+        if (verdict != trend::Verdict::Steady) {
+            // Green or red at once, also in place of the other.
+            if (verdict != m_verdicts[i] || m_steadySince[i]) {
+                m_verdicts[i] = verdict;
+                m_steadySince[i] = 0;
+                colorRow(i, now);
+            }
+        } else if (m_verdicts[i] != trend::Verdict::Steady) {
+            // Back to steady: the colour fades out slowly.
+            if (!m_steadySince[i])
+                m_steadySince[i] = now;
+            colorRow(i, now);
+        }
+    }
+    if (flashed && !m_flashTimer->isActive())
+        m_flashTimer->start();
+}
+
+void DetailView::colorRow(size_t i, int64_t now)
+{
+    // Green while it gets better, red while worse, else the text colour;
+    // after a trend, between them as it fades.
+    const Theme theme = Theme::fromPalette(palette());
+    const QColor text = palette().color(QPalette::WindowText);
+    double fade = 0;
+    if (m_steadySince[i]) {
+        fade = std::clamp(double(now - m_steadySince[i]) / double(kTrendFade), 0.0, 1.0);
+        if (fade >= 1) {
+            m_verdicts[i] = trend::Verdict::Steady;
+            m_steadySince[i] = 0;
+        }
+    }
+    const QColor colour = m_verdicts[i] == trend::Verdict::Better  ? theme.color(Category::Utilization)
+                         : m_verdicts[i] == trend::Verdict::Worse ? theme.color(Category::Pressure)
+                                                                  : text;
+    const auto mix = [fade](double a, double b) { return a + (b - a) * fade; };
+    const QColor color = QColor::fromRgbF(float(mix(colour.redF(), text.redF())), float(mix(colour.greenF(), text.greenF())),
+                                          float(mix(colour.blueF(), text.blueF())));
+    std::vector<QLabel *> labels = m_cells[i];
+    labels.push_back(m_names[i]);
+    for (QLabel *l : labels) {
+        if (!l)
+            continue;
+        QPalette p = l->palette();
+        p.setColor(QPalette::WindowText, color);
+        l->setPalette(p);
     }
 }

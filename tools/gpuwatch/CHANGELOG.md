@@ -106,6 +106,12 @@ Unreleased.
 
 ### Changed
 
+- The detail pages' tables colour a row green while its quantity gets
+  better and red while it gets worse (lower temperatures, frame times,
+  pressure and throttling, higher frame rates and available memory) and
+  fade it back over 30 s once the trend ended, and
+  a figure that changes lights up and fades back, at most every 5 s.
+
 - The overview's cards go by category, one quantity per chart with the
   GPU and the CPU side by side (Clocks in GHz, Utilization with the CPU,
   Memory instead of Video memory), with sources per device, limits in a

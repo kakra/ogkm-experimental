@@ -1129,6 +1129,30 @@ void GpuView::buildDetails()
             series.insert(series.begin(), {{tr("VRAM used"), m_vramStore, tr("GiB"), 2, false, 1.0, usage},
                                            {tr("VRAM total"), m_vramTotalStore, tr("GiB"), 1, false, 1.0, usage}});
         }
+        // Which way is better, for the rows' trend colours; the
+        // temperatures are lower-is-better by their unit.
+        {
+            using trend::Direction;
+            const std::pair<QString, Direction> directions[] = {
+                {tr("Available"), Direction::HigherBetter},
+                {tr("Swap used"), Direction::LowerBetter},
+                {tr("Cache refaults"), Direction::LowerBetter},
+                {tr("Memory pressure, some"), Direction::LowerBetter},
+                {tr("Memory pressure, full"), Direction::LowerBetter},
+                {tr("Major faults"), Direction::LowerBetter},
+                {tr("Compaction stalls"), Direction::LowerBetter},
+                {tr("THP fallbacks"), Direction::LowerBetter},
+                {tr("Fragmentation"), Direction::LowerBetter},
+            };
+            for (DetailView::Series &s : series) {
+                if (s.counter)
+                    s.direction = Direction::LowerBetter;     // driver events
+                for (const auto &[name, direction] : directions) {
+                    if (s.name == name)
+                        s.direction = direction;
+                }
+            }
+        }
         auto *detail = new DetailView(a.card, std::move(series), this);
         detail->card()->chart()->setShowAverage(m_showAverage);
         auto *scroll = new QScrollArea(this);
@@ -1144,10 +1168,10 @@ void GpuView::buildDetails()
 
     {
         std::vector<DetailView::Series> series = {
-            {tr("FPS"), m_fpsView, tr("fps"), 0},
-            {tr("Frame time"), m_frameTimeView, tr("ms"), 1},
+            {tr("FPS"), m_fpsView, tr("fps"), 0, false, 1.0, QString(), trend::Direction::HigherBetter},
+            {tr("Frame time"), m_frameTimeView, tr("ms"), 1, false, 1.0, QString(), trend::Direction::LowerBetter},
             {tr("GPU time"), m_gpuView, tr("ms"), 2},
-            {tr("Busiest thread"), m_busiestView, tr("%"), 1},
+            {tr("Busiest thread"), m_busiestView, tr("%"), 1, false, 1.0, QString(), trend::Direction::LowerBetter},
             {tr("Application CPU"), m_processCpuView, tr("cores"), 2},
         };
         m_framesDetail = new DetailView(m_framesPageCard, std::move(series), this);
@@ -1783,8 +1807,10 @@ void GpuView::buildCpuPage()
         {tr("Mean clock"), m_recorder->cpu().clockMean(), tr("MHz"), 0},
         {tr("Highest clock"), m_recorder->cpu().clockMax(), tr("MHz"), 0},
         {tr("Package power"), m_recorder->cpu().power(), tr("W"), 1},
-        {tr("Package throttled"), m_recorder->cpu().packageThrottle(), tr("%"), 1, false, 100.0},
-        {tr("Core throttled"), m_recorder->cpu().coreThrottle(), tr("%"), 1, false, 100.0},
+        {tr("Package throttled"), m_recorder->cpu().packageThrottle(), tr("%"), 1, false, 100.0, QString(),
+         trend::Direction::LowerBetter},
+        {tr("Core throttled"), m_recorder->cpu().coreThrottle(), tr("%"), 1, false, 100.0, QString(),
+         trend::Direction::LowerBetter},
     };
     m_cpuDetail = new DetailView(m_cpuPageCard, std::move(series), this);
     m_cpuDetail->card()->chart()->setShowAverage(m_showAverage);

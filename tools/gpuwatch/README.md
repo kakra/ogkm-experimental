@@ -29,7 +29,11 @@ and the RAM still show. What changed is listed in the
   all and the overview never scrolls sideways. The header names the GPU
   and, centred, the CPU (with P- and E-cores). A detail page shows the card's
   chart in large, a table of min, max and mean over the last 10 s, minute
-  and quarter hour, and a reference chart of a related sensor on exactly the
+  and quarter hour (a row turns green while its quantity gets better, red
+  while it gets worse: the 10 s and 1 min means on the same side of the
+  15 min mean, by more than 10 % and a least change per unit; after a
+  trend its colour fades back over 30 s, the other colour comes at once; a figure
+  that changes lights up briefly, at most every 5 s), and a reference chart of a related sensor on exactly the
   same time axis (for example GPU clock under Power); chips switch between
   the reference options.
 - **State strips.** Under the main chart of a detail page, thin bands show
