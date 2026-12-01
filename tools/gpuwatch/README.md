@@ -461,7 +461,7 @@ The thresholds are constants in `src/bottleneck.h`.
 
 Needs Qt 6 (Core, DBus, Gui, Widgets; Test for the tests), meson and ninja;
 the Vulkan headers for the layer (`-Dvulkan_layer=disabled` builds without
-it).
+it). `-Dtests=false` leaves the tests out, e.g. for a package build.
 
 ```sh
 cd tools/gpuwatch

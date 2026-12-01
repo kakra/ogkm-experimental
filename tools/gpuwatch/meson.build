@@ -63,4 +63,6 @@ if get_option('install_udev_rules')
 endif
 
 subdir('layer')
-subdir('tests')
+if get_option('tests')
+  subdir('tests')
+endif
