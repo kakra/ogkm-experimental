@@ -38,7 +38,7 @@ public:
     int bottomRowHeight() const { return m_bottomRowHeight; }
     // The least height of the bottom row: an entry's box with the same
     // room around it as the sides have.
-    static constexpr int kMinBottomRowHeight = 44;
+    static constexpr int kMinBottomRowHeight = 56;
 
     // Small status LEDs indented under an entry, in two columns from five
     // on: a dot in the colour while on, half way while it glows on, muted

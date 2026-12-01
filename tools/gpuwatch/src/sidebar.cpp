@@ -26,7 +26,10 @@ constexpr int kCollapsed = 52;
 constexpr int kSquare = 12;
 constexpr int kRowHeight = 32;
 constexpr int kInset = 8;          // of the selection box from the sidebar's edges
-static_assert(Sidebar::kMinBottomRowHeight == kRowHeight - 4 + 2 * kInset);
+// A bottom entry (Settings): its box a full row high and further in, as
+// far from the window's bottom as from the sides.
+constexpr int kBottomInset = 12;
+static_assert(Sidebar::kMinBottomRowHeight == kRowHeight + 2 * kBottomInset);
 constexpr int kColorRole = Qt::UserRole + 1;
 constexpr int kEntryRole = Qt::UserRole + 2;     // index for onSelect
 constexpr int kIconRole = Qt::UserRole + 3;      // an icon instead of the square
@@ -181,13 +184,13 @@ public:
         const Theme theme = Theme::fromPalette(palette);
         p->save();
         p->setRenderHint(QPainter::Antialiasing);
-        // A bottom entry (Settings) as high as the others, as far from the
-        // window's bottom as from the sides; the top one as far from the
-        // top through the layout's margin.
+        // A bottom entry (Settings) a little higher than the others, as far
+        // from the window's bottom as from the sides; the top one as far
+        // from the top through the layout's margin.
         QRectF r = QRectF(option.rect).adjusted(8, 2, -8, -2);
         if (index.data(kEntryRole).toInt() < 0) {
-            r = QRectF(option.rect).adjusted(8, 0, -8, -kInset);
-            r.setTop(r.bottom() - (kRowHeight - 4));
+            r = QRectF(option.rect).adjusted(kBottomInset, 0, -kBottomInset, -kBottomInset);
+            r.setTop(r.bottom() - kRowHeight);
         }
         const bool selected = option.state & QStyle::State_Selected;
         if (selected || (option.state & QStyle::State_MouseOver)) {
@@ -213,7 +216,7 @@ public:
         const QIcon icon = index.data(kIconRole).value<QIcon>();
         if (!icon.isNull()) {
             // In the text colour, a little larger than the square.
-            const int size = kSquare + (bottom ? 8 : 4);
+            const int size = kSquare + (bottom ? 10 : 4);
             const qreal dpr = p->device()->devicePixelRatioF();
             QPixmap pm = icon.pixmap(QSize(size, size), dpr);
             {
@@ -230,7 +233,7 @@ public:
         if (!*m_collapsed) {
             QFont f = option.font;
             if (bottom)
-                f.setPointSizeF(f.pointSizeF() * 1.1);
+                f.setPointSizeF(f.pointSizeF() * 1.25);
             if (selected)
                 f.setWeight(QFont::DemiBold);
             p->setFont(f);
