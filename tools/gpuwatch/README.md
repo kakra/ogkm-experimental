@@ -59,7 +59,11 @@ and the RAM still show. What changed is listed in the
   earliest; critical ones never do, and the sidebar scrolls only then.
   The layout waits while the mouse is over the sidebar and changes at most
   every 3 s. A chip "+N active" above Settings points to lit LEDs out of
-  sight; a click scrolls there. With the sidebar collapsed, each icon
+  sight; a click scrolls there. The sidebar collapses to its icons in a
+  window narrower than 1000 px; the menu button left in the header is a
+  toggle that keeps it expanded while down (also under Settings →
+  Appearance). With
+  the sidebar collapsed, each icon
   shows up to three small LEDs of its lit states (critical first) and
   lists all of them in its tooltip.
 - **Status bar.** Alarm pills only while something is critical, glowing
@@ -179,8 +183,10 @@ header's tooltip says why the GPU power is missing. An integrated GPU has
 no temperature and no memory of its own. NVML, the PCIe throughput and the
 clock event reasons are NVIDIA only.
 
-The CPU, Intel for now, comes from sysfs: the package and core
-temperatures from the `coretemp` hwmon device, thermal throttling from
+The CPU comes from sysfs: on Intel the package and core temperatures
+from the `coretemp` hwmon device, on AMD `Tdie` (else `Tctl`) and the
+hottest `TccdN` from `k10temp` or `zenpower`; thermal throttling (Intel
+only, AMD has no counters there) from
 `/sys/devices/system/cpu/cpu*/thermal_throttle` (the share of time the
 package and the most throttled core were held back), the clocks from
 cpufreq (`scaling_cur_freq`), the package power from the RAPL energy
@@ -568,15 +574,15 @@ gpuwatch has been tested on one system so far:
 
 ### Other GPUs
 
-Support for AMD and Intel GPUs is planned. What applies today, from the
-code:
+What applies to other GPUs, from the code:
 
 | Part | NVIDIA only? |
 |---|---|
 | Vulkan layer, Frames and Bottleneck pages, GPU time | No: plain Vulkan, timestamp queries as every driver offers them. Untested on other drivers. |
 | CPU time of an application's threads | No: `/proc/<pid>/task/*/schedstat` and `stat`. |
 | Intel GPUs (i915, xe) | Clock, time out of RC6 and, integrated, power from RAPL; see [Data sources](#data-sources). Tested on an i915 iGPU (UHD Graphics 630); xe only against a fake sysfs. Intel dGPUs' own hwmon device (power, temperature, fans) is not read yet. |
-| hwmon sensor cards | The nvidia device of the ogkm series only. `--hwmon DIR` can point at another device, but the cards look for the labels the nvidia device of the ogkm series uses (`gpu`, `mem` for clocks and temperatures), and for `gpu_busy_percent` and `mem_info_vram_*` in the hwmon directory, where amdgpu has them in the PCI device directory instead. So with amdgpu at most the power card would show; not supported yet. |
+| AMD GPUs (amdgpu) | Power (`power1_average`, the PPT, and its cap), the edge and memory temperatures, the GPU and memory clocks (`sclk`, `mclk`) and the fans' duty from the GPU's hwmon device; busy, memory controller busy and VRAM from its PCI device directory. Written from the sysfs dump of an RX 9060 XT and tested against it; not run on AMD hardware here. The junction (hotspot) temperature and the throttle status in `gpu_metrics` are not shown yet. |
+| hwmon sensor cards | The nvidia device of the ogkm series; `--hwmon DIR` can point at another device, whose sensors are read by the nvidia device's labels (`gpu`, `mem`). |
 | Clock event reasons, P-state, PCIe throughput, fans | Yes: NVML. |
 | GPU name, driver version | Name from `pci.ids` for all GPUs; the NVIDIA name, minor, VBIOS and driver version from `/proc/driver/nvidia`. |
 | Driver events (`vram_pressure`, `fix_hits`) | Yes: counters of the ogkm series. |
@@ -584,8 +590,9 @@ code:
 
 ## Limitations
 
-- GPU sensors only for NVIDIA with the hwmon device of the ogkm series and
-  for Intel GPUs; see [Other GPUs](#other-gpus).
+- GPU sensors for NVIDIA with the hwmon device of the ogkm series, Intel
+  and AMD GPUs; see [Other GPUs](#other-gpus). NVML's values (clock event
+  reasons, P-state, PCIe traffic) are NVIDIA only.
 - A view for each GPU: every GPU's cards and pages exist side by side.
 - No recording or export of the data yet; only screenshots.
 - Frame data only from Vulkan applications (which covers DXVK and

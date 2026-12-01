@@ -91,6 +91,13 @@ Unreleased.
 - A red "disabled" state for sources that are there but closed to
   gpuwatch: the RAPL LED in the status bar (a click opens its settings),
   the Power card and the Settings page say why.
+- AMD GPUs on the amdgpu driver: power, temperatures, clocks, busy,
+  memory controller busy, VRAM and the fans' duty, from the hwmon device
+  and the PCI device directory; AMD CPUs' temperatures from k10temp or
+  zenpower.
+- A menu button in the header, a toggle that keeps the sidebar expanded
+  while down, also on the Settings page; `-Dtests=false` builds without
+  the tests.
 - Intel GPUs on the i915 and xe drivers: the GPU clock, the share of
   time out of RC6 and, for integrated GPUs, the power of RAPL's uncore
   zone. The GPUs are found through their DRM cards and named from
