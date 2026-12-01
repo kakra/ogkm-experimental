@@ -19,7 +19,10 @@ struct GpuDevice
     std::string name;       // from pci.ids, "Intel UHD Graphics 630"; empty if unknown
 
     // gpuwatch reads this GPU's sensors.
-    bool supported() const { return driver == "nvidia" || driver == "i915" || driver == "xe"; }
+    bool supported() const
+    {
+        return driver == "nvidia" || driver == "i915" || driver == "xe" || driver == "amdgpu";
+    }
 };
 
 // The GPUs below sys (normally /sys): every DRM card (cardN, not the

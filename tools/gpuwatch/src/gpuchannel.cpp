@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "gpuchannel.h"
 
+#include "amdgpu.h"
 #include "intelgpu.h"
 #include "seriesstore.h"
 
@@ -29,6 +30,12 @@ GpuChannel::GpuChannel(const GpuDevice &device, const std::string &sys)
             m_powerProblem = intel->powerProblem();
             m_sensors = std::move(intel);
         }
+    } else if (m_device.driver == "amdgpu") {
+        auto amd = std::make_unique<AmdGpu>();
+        if (m_device.hwmon.empty())
+            error = "no hwmon device of amdgpu";
+        else if (amd->open(m_device.hwmon, m_device.pciDir, error))
+            m_sensors = std::move(amd);
     } else if (!m_device.hwmon.empty()) {
         auto hwmon = std::make_unique<HwmonGpu>();
         if (hwmon->open(m_device.hwmon, error))
