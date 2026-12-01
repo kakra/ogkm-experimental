@@ -95,13 +95,18 @@ std::vector<int> parseCpuList(const std::string &text)
 CpuSensors::CpuSensors(std::string sys)
     : m_sys(std::move(sys))
 {
-    // coretemp: "Package id 0" and "Core N" labels.
+    // coretemp: "Package id 0" and "Core N" labels. k10temp and
+    // zenpower: "Tctl" (the control temperature, with an offset on some
+    // older Ryzens), "Tdie" (without it, where there is one) and "TccdN"
+    // per core complex die.
     const std::string hwmon = m_sys + "/class/hwmon";
     for (const std::string &dev : listDir(hwmon)) {
         std::string name;
-        if (!readLine(hwmon + "/" + dev + "/name", name) || name != "coretemp")
+        if (!readLine(hwmon + "/" + dev + "/name", name)
+            || (name != "coretemp" && name != "k10temp" && name != "zenpower"))
             continue;
         const std::string dir = hwmon + "/" + dev;
+        std::string tctl;
         for (const std::string &file : listDir(dir)) {
             if (file.compare(0, 4, "temp") != 0 || file.size() < 7 || file.compare(file.size() - 6, 6, "_label") != 0)
                 continue;
@@ -109,13 +114,18 @@ CpuSensors::CpuSensors(std::string sys)
             if (!readLine(dir + "/" + file, label))
                 continue;
             const std::string input = dir + "/" + file.substr(0, file.size() - 6) + "_input";
-            if (label.compare(0, 8, "Package ") == 0) {
+            if (label.compare(0, 8, "Package ") == 0 || label == "Tdie") {
                 if (m_package.empty())
                     m_package = input;
-            } else if (label.compare(0, 5, "Core ") == 0) {
+            } else if (label == "Tctl") {
+                tctl = input;
+            } else if (label.compare(0, 5, "Core ") == 0 || label.compare(0, 4, "Tccd") == 0) {
                 m_cores.push_back(input);
             }
         }
+        if (m_package.empty())
+            m_package = tctl;
+        m_tempSource = name;
         break;      // the first package
     }
 

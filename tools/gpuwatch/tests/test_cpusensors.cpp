@@ -136,6 +136,30 @@ private slots:
         QCOMPARE(s.powerLimit, 125.0);
     }
 
+    // A Ryzen 5 7600X as a user's dump showed it: Tctl and one CCD.
+    void readsAmdsK10temp()
+    {
+        FakeSys sys;
+        sys.write("/class/hwmon/hwmon3/name", "k10temp\n");
+        sys.write("/class/hwmon/hwmon3/temp1_label", "Tctl\n");
+        sys.write("/class/hwmon/hwmon3/temp1_input", "50375\n");
+        sys.write("/class/hwmon/hwmon3/temp4_label", "Tccd2\n");
+        sys.write("/class/hwmon/hwmon3/temp4_input", "44500\n");
+        sys.write("/devices/system/cpu/online", "0\n");
+        CpuSensors cpu(sys.root());
+        QVERIFY(cpu.hasTemperature());
+        QCOMPARE(cpu.temperatureSource(), std::string("k10temp"));
+        const auto s = cpu.sample(kSecond);
+        QCOMPARE(s.packageTemp, 50.375);
+        QCOMPARE(s.maxCoreTemp, 44.5);
+
+        // Tdie, where there is one, rather than Tctl with its offset.
+        sys.write("/class/hwmon/hwmon3/temp2_label", "Tdie\n");
+        sys.write("/class/hwmon/hwmon3/temp2_input", "40375\n");
+        CpuSensors older(sys.root());
+        QCOMPARE(older.sample(kSecond).packageTemp, 40.375);
+    }
+
     void cleansTheModelName()
     {
         QCOMPARE(CpuSensors::modelName("processor\t: 0\nmodel name\t: 12th Gen Intel(R) Core(TM) i7-12700K\n"),

@@ -9,8 +9,10 @@
 // Parses a CPU list as sysfs writes it ("0-15,17,20-21").
 std::vector<int> parseCpuList(const std::string &text);
 
-// The CPU of the system as sysfs shows it, for now on Intel: temperatures
-// from the coretemp hwmon device, thermal throttling from
+// The CPU of the system as sysfs shows it: temperatures from the coretemp
+// hwmon device (Intel: the package and each core) or from k10temp or
+// zenpower (AMD: Tdie or Tctl as the package, the hottest CCD as the
+// hottest core), thermal throttling from
 // cpu*/thermal_throttle, clocks from cpufreq and the package power from
 // RAPL (powercap intel-rapl). What is missing stays NaN, and why() says
 // why.
@@ -45,6 +47,9 @@ public:
     Sample sample(int64_t now_ns);
 
     bool hasTemperature() const { return !m_package.empty() || !m_cores.empty(); }
+    // The hwmon driver of the temperatures: "coretemp", "k10temp",
+    // "zenpower"; empty without.
+    const std::string &temperatureSource() const { return m_tempSource; }
     bool hasThrottle() const { return !m_cpus.empty() && m_haveThrottle; }
     bool hasPower() const { return m_powerReadable; }
     // A RAPL package zone exists, readable or not.
@@ -76,6 +81,7 @@ private:
         bool have = false;
     };
     std::string m_sys;
+    std::string m_tempSource;
     std::string m_package;          // tempN_input of the package
     std::vector<std::string> m_cores;   // tempN_input of the cores
     std::vector<Cpu> m_cpus;

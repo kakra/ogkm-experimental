@@ -1793,7 +1793,8 @@ void GpuView::buildCpuPage()
     if (!m_recorder->cpu().sensors().hasTemperature() && !m_recorder->cpu().sensors().hasThrottle())
         return;
     // Hidden source cards: the page's chart and its references.
-    m_cpuPageCard = new SensorCard(tr("CPU"), tr("coretemp · cpufreq"), Category::Temperature, this);
+    const QString temps = QString::fromStdString(m_recorder->cpu().sensors().temperatureSource());
+    m_cpuPageCard = new SensorCard(tr("CPU"), tr("%1 · cpufreq").arg(temps), Category::Temperature, this);
     m_cpuPageCard->hide();
     m_cpuPageCard->chart()->setShowAverage(m_showAverage);
     // One quantity per chart: the temperatures here, the clocks, the
@@ -1802,8 +1803,8 @@ void GpuView::buildCpuPage()
     m_cpuPageCard->chart()->addSeries({m_recorder->cpu().maxCoreTemp(), Category::FanAlt, ChartSeries::Kind::Gauge, false});
     m_cpuPageCard->chart()->setRange(20, 100, tr("°C"));
     m_cpuPageCard->reserveValueWidth(QStringLiteral("100.0"));
-    m_cpuPageCard->setSeriesKeys(tr("Package"), tr("CPU package temperature (coretemp)"), tr("Hottest core"),
-                                 Category::FanAlt, tr("The hottest core (coretemp)"));
+    m_cpuPageCard->setSeriesKeys(tr("Package"), tr("CPU package temperature (%1)").arg(temps), tr("Hottest core"),
+                                 Category::FanAlt, tr("The hottest core, on AMD the hottest CCD (%1)").arg(temps));
     m_cpuPowerCard = new SensorCard(tr("CPU power"), tr("RAPL"), Category::Power, this);
     m_cpuPowerCard->hide();
     m_cpuPowerCard->chart()->addSeries({m_recorder->cpu().power(), Category::Power, ChartSeries::Kind::Gauge, false});
@@ -2458,22 +2459,25 @@ void GpuView::buildCards()
     if (gpuTemp || m_recorder->cpu().sensors().hasTemperature()) {
         const bool gpu = gpuTemp;
         const bool cpu = m_recorder->cpu().sensors().hasTemperature();
+        const QString cpuTemps = QString::fromStdString(m_recorder->cpu().sensors().temperatureSource());
         auto *card = addCard(tr("Temperature"),
-                             !gpu ? tr("CPU: coretemp") : cpu ? tr("GPU: %1 · CPU: coretemp").arg(gpuSource) : gpuSource,
+                             !gpu ? tr("CPU: %1").arg(cpuTemps)
+                             : cpu ? tr("GPU: %1 · CPU: %2").arg(gpuSource, cpuTemps)
+                                   : gpuSource,
                              Category::Temperature);
         if (gpu) {
             setAverageSource(card, {bind(card, GpuQuantity::Temp, Category::Temperature)}, tr("°C"), 0, false);
         } else {
             card->chart()->addSeries({m_recorder->cpu().packageTemp(), Category::Temperature, ChartSeries::Kind::Gauge, false});
             setAverageSource(card, {m_recorder->cpu().packageTemp()}, tr("°C"), 0, false);
-            card->setToolTip(tr("CPU package temperature (coretemp)"));
+            card->setToolTip(tr("CPU package temperature (%1)").arg(cpuTemps));
         }
         // The CPU package second, the GPU memory (if any) then third.
         if (gpu && cpu) {
             card->chart()->addSeries({m_recorder->cpu().packageTemp(), Category::Clock, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_recorder->cpu().packageTemp();
             card->setSeriesKeys(tr("GPU"), tr("GPU temperature"), tr("CPU"), Category::Clock,
-                                tr("CPU package temperature (coretemp)"));
+                                tr("CPU package temperature (%1)").arg(cpuTemps));
         }
         const bool mem = gpu && hasGpu(GpuQuantity::MemTemp);
         if (mem) {

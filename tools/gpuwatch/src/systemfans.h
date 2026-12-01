@@ -81,7 +81,8 @@ public:
     // Sensors of the hwmon devices below root, except those named in skip
     // (the GPU and the CPU's cores have their own charts).
     explicit SystemTemps(const std::string &root = "/sys/class/hwmon", const std::string &config = std::string(),
-                         const std::vector<std::string> &skip = {"nvidia", "amdgpu", "coretemp"});
+                         const std::vector<std::string> &skip = {"nvidia", "amdgpu", "coretemp", "k10temp",
+                                                                 "zenpower"});
     const std::vector<Sensor> &sensors() const { return m_sensors; }
     // In °C, NaN if unreadable; the first call decides which show.
     void read(std::vector<double> &celsius);
