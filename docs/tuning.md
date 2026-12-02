@@ -11,7 +11,7 @@ uptime.
 
 | Setting | Value | Why | Backed by |
 |---|---|---|---|
-| `vm.watermark_scale_factor` | 200 | kswapd starts earlier and keeps more free memory, fewer direct reclaim stalls in the driver's allocations | measured 2026-10-18: a game ran 2 h past its usual crash point with 0 failed sysmem allocations and flat `compact_stall` (together with the next line) |
+| `vm.watermark_scale_factor` | keep the default (10) | 200 made kswapd start earlier, but it also scales the watermark boost: with `watermark_boost_factor` 15000 the boosted watermarks reached about 2.1 GB, allocations without reclaim (BPF arena pages of scx_lavd) failed with 2.8 GB free, and most reclaim ran as direct reclaim. With 10 the boost is capped at about 450 MB | measured 2026-11-13: after going back to 10, direct reclaim dropped from about 208k to 1.9k pages in the same interval and `allocstall_movable` stayed flat. An earlier test on 2026-10-18 with 200 showed no failed sysmem allocations in one game session, but did not compare against 10 |
 | THP `shmem_enabled` | `advise` (not `within_size`/`always`) | Wine backs anonymous sections with memfd (shmem). With `within_size`, 354301 `thp_file_fallback` vs. 36753 `thp_file_alloc`, each fallback waking kswapd/kcompactd | measured 2026-10-18 |
 | THP `enabled` / `defrag` | `madvise` / `defer+madvise` | no synchronous compaction for applications that did not ask for it | in use, not compared |
 | `vm.compaction_proactiveness` | 40 to 80 | kcompactd keeps the order-9 fragmentation score lower in the background; only helps for movable pages | in use (60), effect not measured |
