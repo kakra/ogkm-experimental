@@ -3,6 +3,56 @@
 What changed in the series per driver release, and why. Newest first. Patch
 numbers refer to `patches/<release>/README.md`.
 
+## 620.85.02
+
+Fork branch `ogkm/620.85.02`, 172 patches on the upstream tag `620.85.02`.
+
+### 2026-12-02: move to 620.85.02 (172)
+
+Head `0b5d718a`. The changes in the kernel modules are described in
+[analysis/2026-12-02-620.85.02-upstream-changes.md](analysis/2026-12-02-620.85.02-upstream-changes.md):
+three fixes of the series upstream, runtime PM without the PCI sysfs
+config file, larger and non-contiguous GSP-RM log buffers, DP tunneling
+and MST message fixes, a dynamic UVM migration threshold for coherent
+systems, and nothing in the VA space, mapping, allocation or VRR paths.
+
+Dropped, as 620.85.02 carries the fix itself (numbers of the 174-patch
+series):
+
+- 52: the semaphore surface callback record is freed when the waiter is
+  already signalled (upstream PR [#1368][pr-1368]).
+- 92: `nvHsAllocDevice()` runs before the LUT surfaces are allocated, so
+  they get a GPU mapping for DIFR prefetch (Andy Ritger).
+- 94: the PMA region is not walked for filtered INFO logs (upstream PR
+  [#1428][pr-1428]).
+
+Changed in the rebase:
+
+- 133 (limit the DMA address array writes to the total page count, Tom
+  Englund): upstream turned `nv_load_dma_map_scatterlist()` into an
+  `NV_STATUS` function, still without a bound on the total page count.
+  The bound stays; the function now fails with `NV_ERR_INVALID_STATE`
+  when the table doesn't cover exactly the memdesc's page count. Commit
+  message adjusted.
+- 21 (let kernel clients release references during GPU removal): context
+  only.
+
+Added from [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches):
+
+- 171: a system suspend or resume no longer takes the console lock for a
+  GPU whose firmware console is gone. With `nvkms_pm_lock` held for
+  writing, that was a lock order inversion against the fbdev emulation,
+  which calls into NVKMS with the console lock held; a resume hung while
+  fbcon took over the console. From veldenb. Placed before the ISR event
+  broadcast, which stays the top patch (172).
+
+Not added: Tom Englund's five 2Heads1OR VRR patches. 2Heads1OR is only
+used for DSC modes whose pixel clock exceeds the maximum of one head; not
+checked whether a display of the test system runs such a mode.
+
+The series applies cleanly to 620.85.02 (`tools/check-series.sh`). All
+five modules build against Linux 7.3.6 on [the test system](docs/system.md). Built, not tested.
+
 ## 620.73.04
 
 Fork branch `ogkm/620.73.04`, 174 patches on the upstream tag `620.73.04`.
@@ -724,6 +774,7 @@ no longer logged as errors.
 [pr-1383]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1383
 [pr-1406]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1406
 [pr-1424]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1424
+[pr-1428]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1428
 [pr-1430]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1430
 [pr-1432]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1432
 [pr-1466]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1466

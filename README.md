@@ -49,7 +49,7 @@ risk. No backup, no mercy. ;-)
 
 | Driver release | Series | Fork branch |
 |---|---|---|
-| 620.73.04 | [`patches/620.73.04/`](patches/620.73.04/) | [`ogkm/620.73.04`](https://github.com/kakra/open-gpu-kernel-modules/tree/ogkm/620.73.04) |
+| 620.85.02 | [`patches/620.85.02/`](patches/620.85.02/) | [`ogkm/620.85.02`](https://github.com/kakra/open-gpu-kernel-modules/tree/ogkm/620.85.02) |
 
 ## Layout
 
@@ -68,8 +68,8 @@ risk. No backup, no mercy. ;-)
 On a clone of the upstream repository:
 
 ```sh
-git checkout -b ogkm 620.73.04
-git am /path/to/ogkm-experimental/patches/620.73.04/*.patch
+git checkout -b ogkm 620.85.02
+git am /path/to/ogkm-experimental/patches/620.85.02/*.patch
 make modules -j$(nproc)
 ```
 
