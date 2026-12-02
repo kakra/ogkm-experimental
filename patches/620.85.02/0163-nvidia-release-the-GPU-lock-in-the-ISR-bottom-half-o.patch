@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Sun, 22 Nov 2026 15:46:13 +0100
+Subject: [PATCH] nvidia: release the GPU lock in the ISR bottom half of an
+ inaccessible GPU
+
+When stall interrupts are pending the top half keeps the GPU lock and
+hands it to the bottom half, the only place that releases it. The bottom
+half skipped rm_isr_bh() for an inaccessible GPU, so the lock was never
+released: nvidia-smi, nv_queue and nv_pci_shutdown() then block forever.
+620 made this reachable for a GPU that still raises interrupts, by
+setting that state from its PCIe error handlers.
+
+Always run rm_isr_bh(), and have it only release the lock for such a GPU.
+As releasing unmasks interrupts that nothing will service, first turn
+them off on the host: disable the MSI/MSI-X vectors, or INTx at the
+device as that line can be shared. Such a GPU needs a rebind anyway.
+
+Found by reading, following upstream issue 1558. Not runtime tested.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit c200092fb97895fb8bf1e9b8994e4850e290ae6f)
+---
+ kernel-open/nvidia/nv.c                      | 47 +++++++++++++++++---
+ src/nvidia/arch/nvalloc/unix/src/unix_intr.c |  6 ++-
+ 2 files changed, 47 insertions(+), 6 deletions(-)
+
+diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
+index 63d93dd4..5f115c70 100644
+--- a/kernel-open/nvidia/nv.c
++++ b/kernel-open/nvidia/nv.c
+@@ -3329,6 +3329,40 @@ nvidia_isr_msix_kthread_bh(
+     return ret;
+ }
+ 
++/*
++ * Stop interrupts from a GPU that is marked inaccessible but may still raise
++ * them: nothing services them any more, and releasing the GPU lock unmasks
++ * them at the GPU. They stay off until the IRQs are freed.
++ */
++static void
++nv_quiesce_irqs(
++    nv_linux_state_t *nvl
++)
++{
++    nv_state_t *nv = NV_STATE_PTR(nvl);
++
++    if (nv->flags & NV_FLAG_SOC_DISPLAY)
++        return;
++
++#if defined(NV_LINUX_PCIE_MSI_SUPPORTED)
++    if (nv->flags & NV_FLAG_USES_MSIX)
++    {
++        NvU32 i;
++
++        for (i = 0; i < nvl->num_intr; i++)
++            disable_irq_nosync(nvl->msix_entries[i].vector);
++        return;
++    }
++#endif
++
++    if (nv->flags & NV_FLAG_USES_MSI)
++        disable_irq_nosync(nv->interrupt_line);
++#ifdef CONFIG_PCI
++    else if (nvl->pci_dev != NULL)
++        pci_intx(nvl->pci_dev, 0); /* the line can be shared */
++#endif
++}
++
+ static irqreturn_t
+ nvidia_isr_common_bh(
+     void *data
+@@ -3342,13 +3376,16 @@ nvidia_isr_common_bh(
+     status = nv_check_gpu_state(nv);
+     if (status == NV_ERR_GPU_IS_LOST)
+     {
+-        nv_printf(NV_DBG_INFO, "NVRM: GPU is lost, skipping ISR bottom half\n");
+-    }
+-    else
+-    {
+-        rm_isr_bh(sp, nv);
++        nv_printf(NV_DBG_INFO, "NVRM: GPU is lost, not servicing its interrupts\n");
++        nv_quiesce_irqs(nvl);
+     }
+ 
++    /*
++     * Always run this: the top half handed the GPU lock over to it. It doesn't
++     * service a GPU that is inaccessible, it only releases the lock then.
++     */
++    rm_isr_bh(sp, nv);
++
+     return IRQ_HANDLED;
+ }
+ 
+diff --git a/src/nvidia/arch/nvalloc/unix/src/unix_intr.c b/src/nvidia/arch/nvalloc/unix/src/unix_intr.c
+index 86a7f358..8b25659d 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/unix_intr.c
++++ b/src/nvidia/arch/nvalloc/unix/src/unix_intr.c
+@@ -659,7 +659,11 @@ static void RmIsrBottomHalf(
+         // TODO : with multi interrupt handling based on irq aux interrupts are serviced by dpAuxService
+         // See JIRA task TDS-4253.
+         //
+-        if (pGpu->getProperty(pGpu, PDB_PROP_GPU_TEGRA_SOC_NVDISPLAY))
++        if (NV_IS_DEVICE_INACCESSIBLE(nv))
++        {
++            // Nothing to service, but the GPU lock must still be released below
++        }
++        else if (pGpu->getProperty(pGpu, PDB_PROP_GPU_TEGRA_SOC_NVDISPLAY))
+         {
+             if (nv_get_current_irq_type(nv) == NV_SOC_IRQ_DISPLAY_TYPE)
+             {

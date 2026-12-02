@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Sun, 22 Nov 2026 15:02:57 +0100
+Subject: [PATCH] nvidia: don't send the OOB Xid RPC from atomic context or
+ another RPC's poll
+
+gpuLogOobXidMessage_KERNEL() sends a synchronous GSP RPC for an Xid. The
+vblank watchdog logs Xid 16 from the 1 Hz RC timer, a softirq: with a
+stuck GSP that CPU then spins until the RPC times out (seconds) with the
+GPU lock held. An Xid logged while polling for another RPC overwrites
+that RPC's message buffer before kgspRecvPoll() rejects the nested poll.
+
+Skip the RPC in both cases. The Xid is still logged to the OS, and the
+Xids that CPU-RM sends OOB itself still are; other Xids raised in those
+contexts no longer reach the OOB (BMC) log. Callers that can sleep but
+don't hold the GPU lock keep working, rpcRmApiControl_GSP() takes it.
+
+Problem found by upstream PR 1578 (Konrad Kozicki); much smaller fix,
+without that PR's deferral queue. Not runtime tested.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 11a891b241603d5bee44525e14b595047ecda95d)
+---
+ src/nvidia/src/kernel/gpu/gpu.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/src/nvidia/src/kernel/gpu/gpu.c b/src/nvidia/src/kernel/gpu/gpu.c
+index d1473ae3..922561b0 100644
+--- a/src/nvidia/src/kernel/gpu/gpu.c
++++ b/src/nvidia/src/kernel/gpu/gpu.c
+@@ -7816,6 +7816,18 @@ gpuLogOobXidMessage_KERNEL
+         return;
+     }
+ 
++    //
++    // The RPC is synchronous and only copies the Xid to OOB. Don't poll for it
++    // where we can't sleep (e.g. the 1 Hz RC timer softirq), nor from within
++    // another RPC's poll, whose message buffer it would overwrite. The Xid is
++    // still logged to the OS by the caller.
++    //
++    if (osIsRaisedIRQL() ||
++        ((pKernelGsp != NULL) && pKernelGsp->bPollingForRpcResponse))
++    {
++        return;
++    }
++
+     // Copy the message into the RPC params, truncated to max RPC size, but
+     // always include a tailing NULL terminator.
+     len = NV_MIN(len, NV2080_INTERNAL_OOB_XID_MESSAGE_BUFFER_SIZE - 1);

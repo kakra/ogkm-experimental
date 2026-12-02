@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Sun, 22 Nov 2026 15:09:11 +0100
+Subject: [PATCH] nvkms: clear the freed NISO surface's state, not always the
+ notifier's
+
+nvKmsKapiFreeNisoSurface() takes the surface to free, but clears
+device->notifier.hKmsHandle and .mapped whichever surface that is.
+KmsFreeDevice() frees the semaphore surface first, so the notifier then
+looks unregistered and unmapped: its RM memory was freed while still
+registered with NVKMS and mapped, leaving both to the device and client
+teardown.
+
+The semaphore's own fields stayed set. If registering it fails, the error
+paths unmap it again with a zero handle, and the notifier isn't unmapped.
+
+Clear the fields of the surface being freed. The notifier now gets the
+same unregister and unmap as the semaphore. Nothing reads its CPU mapping
+after initialization, and FREE_DEVICE already cleared its display usage
+the same way.
+
+The bug dates back to the first open source release. Not runtime tested.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 841721a5fb19055d505d2a09e6cac19528fd1ee6)
+---
+ src/nvidia-modeset/kapi/src/nvkms-kapi-notifiers.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/nvidia-modeset/kapi/src/nvkms-kapi-notifiers.c b/src/nvidia-modeset/kapi/src/nvkms-kapi-notifiers.c
+index 1eb04ce4..3a097913 100644
+--- a/src/nvidia-modeset/kapi/src/nvkms-kapi-notifiers.c
++++ b/src/nvidia-modeset/kapi/src/nvkms-kapi-notifiers.c
+@@ -53,7 +53,7 @@ void nvKmsKapiFreeNisoSurface(struct NvKmsKapiDevice *device,
+                 "NVKMS_IOCTL_UNREGISTER_SURFACE failed");
+         }
+ 
+-        device->notifier.hKmsHandle = 0;
++        surface->hKmsHandle = 0;
+     }
+ 
+     if (surface->mapped) {
+@@ -72,7 +72,7 @@ void nvKmsKapiFreeNisoSurface(struct NvKmsKapiDevice *device,
+                 status);
+         }
+ 
+-        device->notifier.mapped = NV_FALSE;
++        surface->mapped = NV_FALSE;
+     }
+ 
+     if (surface->hRmHandle != 0) {

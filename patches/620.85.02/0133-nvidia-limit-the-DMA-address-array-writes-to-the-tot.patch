@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Sun, 1 Nov 2026 03:18:37 +0100
+Subject: [PATCH] nvidia: limit the DMA address array writes to the total page
+ count
+
+nv_load_dma_map_scatterlist() limited pages per scatterlist entry only,
+so an imported sg table that covers more pages than the memdesc wrote
+past the end of the caller's IOVA array. If it covered fewer, the rest of
+the array silently kept the physical addresses (or zeroes) it was
+initialized with, and the GPU would be pointed at those.
+
+Stop at the total page count, which matches what nv_register_sgt()
+already does for the physical address array, and fail the mapping if the
+table covers too few pages. Also return an NV_STATUS rather than -EINVAL
+when a large import can't use a single submap on old kernels.
+
+Rebased onto 620.85.02: upstream turned nv_load_dma_map_scatterlist()
+into an NV_STATUS function that always returns NV_OK, without the page
+count bound. The bound stays; the function now returns
+NV_ERR_INVALID_STATE when the table doesn't cover exactly the memdesc's
+page count, and the caller logs that before unmapping.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/nvidia/nv-dma.c | 14 +++++++++++---
+ 1 file changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/kernel-open/nvidia/nv-dma.c b/kernel-open/nvidia/nv-dma.c
+index fe1f7d4f..ee15b19c 100644
+--- a/kernel-open/nvidia/nv-dma.c
++++ b/kernel-open/nvidia/nv-dma.c
+@@ -180,7 +180,7 @@ NV_STATUS nv_create_dma_map_scatterlist(nv_dma_map_t *dma_map)
+ 
+     if (dma_map->import_sgt && (num_submaps != 1))
+     {
+-        return -EINVAL;
++        return NV_ERR_NOT_SUPPORTED;
+     }
+ 
+     dma_map->mapping.discontig.submap_count = NvU64_LO32(num_submaps);
+@@ -324,6 +324,10 @@ void nv_destroy_dma_map_scatterlist(nv_dma_map_t *dma_map)
+     os_free_mem(dma_map->mapping.discontig.submaps);
+ }
+ 
++/*
++ * Fails with NV_ERR_INVALID_STATE if the scatterlist doesn't cover exactly
++ * dma_map->page_count pages; never writes more entries than that.
++ */
+ static NV_STATUS nv_load_dma_map_scatterlist(
+     nv_dma_map_t *dma_map,
+     NvU64 *va_array
+@@ -344,7 +348,8 @@ static NV_STATUS nv_load_dma_map_scatterlist(
+              */
+             for (sg_addr = sg_dma_address(sg), sg_len = sg_dma_len(sg),
+                     sg_off = 0, k = 0;
+-                 (sg_off < sg_len) && (k < submap->page_count);
++                 (sg_off < sg_len) && (k < submap->page_count) &&
++                     (l < dma_map->page_count);
+                  sg_off += PAGE_SIZE, l++, k++)
+             {
+                 va_array[l] = sg_addr + sg_off;
+@@ -352,7 +357,7 @@ static NV_STATUS nv_load_dma_map_scatterlist(
+         }
+     }
+ 
+-    return NV_OK;
++    return (l == dma_map->page_count) ? NV_OK : NV_ERR_INVALID_STATE;
+ }
+ 
+ static NV_STATUS nv_dma_map_scatterlist(
+@@ -384,6 +389,9 @@ static NV_STATUS nv_dma_map_scatterlist(
+     status = nv_load_dma_map_scatterlist(dma_map, va_array);
+     if (status != NV_OK)
+     {
++        NV_DMA_DEV_PRINTF(NV_DBG_ERRORS, dma_dev,
++                "DMA mapping doesn't cover the expected %llu pages\n",
++                dma_map->page_count);
+         nv_dma_unmap_scatterlist(dma_map);
+         return status;
+     }

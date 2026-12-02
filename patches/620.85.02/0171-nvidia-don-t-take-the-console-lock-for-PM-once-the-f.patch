@@ -1,0 +1,338 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: veldenb <062a2dfa2234@sinenomine.email>
+Date: Tue, 24 Nov 2026 20:27:24 +0100
+Subject: [PATCH] nvidia: don't take the console lock for PM once the firmware
+ console is gone
+
+rm_power_management() takes the console lock around a system suspend or
+resume of a GPU that drives the console, to keep console writes through
+the preserved BAR1 mapping of the firmware framebuffer away from RM's
+setup of BAR1.
+
+A system suspend or resume runs this with nvkms_pm_lock held for
+writing: nvkms_suspend() takes it before the GPUs are suspended and
+nvkms_resume() releases it after they are resumed. The fbdev emulation
+of nvidia-drm calls into NVKMS with the console lock held, and
+nvkms_ioctl_from_kapi() takes nvkms_pm_lock for reading. That is a lock
+order inversion. It was hit twice on resume, when fbcon did its deferred
+console takeover while the PM notifier was resuming the GPU:
+
+  systemd-sleep                      kworker (fbcon_register_existing_fbs)
+  nv_pm_notifier(PM_POST_SUSPEND)    [console lock held by fbcon]
+  [nvkms_pm_lock held for writing]   nv_drm_connector_detect()
+  nvidia_resume()                    GetDynamicDisplayInfo()
+  rm_power_management()              nvkms_ioctl_from_kapi()
+  os_disable_console_access()          down_read(&nvkms_pm_lock)  <- blocks
+    console_lock()  <- blocks
+
+The machine doesn't come back from the resume; every other user of the
+console lock and of NVKMS piles up behind these two. The same order
+exists on suspend (nvkms_suspend() runs before nvidia_suspend()).
+
+When nvidia-drm sets up its fbdev emulation it removes the firmware
+framebuffer and calls framebufferConsoleDisabled(). NVKMS forwards that
+to RM with NV0076_CTRL_CMD_NOTIFY_CONSOLE_DISABLED, which makes RM drop
+the preserved BAR1 mapping of the console. From then on there is no
+firmware console left to keep out of BAR1. Remember that in nv_state_t
+(fw_console_disabled) and don't take the console lock in
+rm_power_management() any more. client_managed_console can't be used
+for this: it is also set for a firmware console that is still there, and
+rm_init_adapter() recomputes it.
+
+This is limited to system suspend and resume, where nvidia-drm has
+suspended its fbdev emulation (nv_drm_suspend_resume() ->
+drm_fb_helper_set_suspend_unlocked()) before nvkms_pm_lock is taken, so
+fbcon doesn't draw while RM sets up BAR1. A runtime PM transition
+(rm_transition_dynamic_power()) doesn't suspend the fbdev, so it keeps
+taking the console lock.
+
+NVKMS only sent the notification for a console surface it had imported.
+nvRmImportFbConsoleMemory() skips depth 8 and other unsupported depths,
+and the import fails for an unaligned pitch; the firmware framebuffer is
+removed all the same. Without a surface, NVKMS now allocates a temporary
+NV01_MEMORY_FRAMEBUFFER_CONSOLE object, sends the notification on it and
+frees it. That is only done for a framebuffer console (vtFbInfo.width !=
+0): a VGA text console has no firmware framebuffer to remove, and RM
+keeps saving and restoring it as before. If RM has no reserved console
+memory the allocation fails (logged); there is then no preserved console
+mapping to drop, but the console lock is still taken when
+client_managed_console is set, so that case is not covered.
+
+rm_power_management(), rm_transition_dynamic_power(), rm_init_adapter(),
+rm_disable_adapter() and rm_shutdown_adapter() decided twice, outside the
+API lock, whether to take and whether to release the console lock.
+client_managed_console can be set in between by the notification
+(osDisableConsoleManagement() runs under the API lock in another
+thread), and the release would then unbalance console_sem. All of them
+now evaluate the condition once; outside rm_power_management() the
+condition itself is unchanged.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 4b39a665c5b60b84a74160176ba6344c3ac2f226)
+---
+ kernel-open/common/inc/nv.h                   |  3 ++
+ src/nvidia-modeset/src/nvkms-rm.c             | 49 +++++++++++++++++++
+ src/nvidia/arch/nvalloc/unix/include/nv.h     |  3 ++
+ .../arch/nvalloc/unix/src/dynamic-power.c     | 20 ++++++--
+ src/nvidia/arch/nvalloc/unix/src/os.c         |  1 +
+ src/nvidia/arch/nvalloc/unix/src/osapi.c      | 21 +++++---
+ 6 files changed, 87 insertions(+), 10 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv.h b/kernel-open/common/inc/nv.h
+index d16b86ef..e1d2871e 100644
+--- a/kernel-open/common/inc/nv.h
++++ b/kernel-open/common/inc/nv.h
+@@ -628,6 +628,9 @@ typedef struct nv_state_t
+     /* Console is mapped to sysmem instead of GPU PCIe BAR1 or BAR2 */
+     NvBool sysmem_mapped_console;
+ 
++    /* Firmware console was removed by a DRM driver; never cleared again */
++    NvBool fw_console_disabled;
++
+     /* Struct to cache the gpu info details */
+     nv_cached_gpu_info_t cached_gpu_info;
+ 
+diff --git a/src/nvidia-modeset/src/nvkms-rm.c b/src/nvidia-modeset/src/nvkms-rm.c
+index 3f7eb43e..7c4d7208 100644
+--- a/src/nvidia-modeset/src/nvkms-rm.c
++++ b/src/nvidia-modeset/src/nvkms-rm.c
+@@ -4876,6 +4876,52 @@ done:
+     nvFreeUnixRmHandle(&pDevEvo->handleAllocator, hMemory);
+ }
+ 
++/*
++ * No imported console surface for a framebuffer console: notify RM through a
++ * temporary console memory object. Without reserved console memory in RM the
++ * allocation fails.
++ */
++static void NotifyConsoleDisabledWithoutSurface(NVDevEvoPtr pDevEvo)
++{
++    NvHandle hMemory;
++    NvU32 ret;
++
++    if (pDevEvo->vtFbInfo.width == 0) {
++        // No framebuffer console.
++        return;
++    }
++
++    hMemory = nvGenerateUnixRmHandle(&pDevEvo->handleAllocator);
++    if (hMemory == 0) {
++        return;
++    }
++
++    ret = nvRmApiAlloc(nvEvoGlobal.clientHandle,
++                       pDevEvo->deviceHandle,
++                       hMemory,
++                       NV01_MEMORY_FRAMEBUFFER_CONSOLE,
++                       NULL);
++    if (ret == NVOS_STATUS_SUCCESS) {
++        ret = nvRmApiControl(nvEvoGlobal.clientHandle,
++                             hMemory,
++                             NV0076_CTRL_CMD_NOTIFY_CONSOLE_DISABLED,
++                             NULL, 0);
++        if (ret != NVOS_STATUS_SUCCESS) {
++            nvEvoLogDev(pDevEvo, EVO_LOG_WARN,
++                        "Failed to notify RM that the console is disabled");
++        }
++
++        nvRmApiFree(nvEvoGlobal.clientHandle,
++                    nvEvoGlobal.clientHandle,
++                    hMemory);
++    } else {
++        nvEvoLogDev(pDevEvo, EVO_LOG_WARN,
++                    "No console memory to notify RM that the console is disabled");
++    }
++
++    nvFreeUnixRmHandle(&pDevEvo->handleAllocator, hMemory);
++}
++
+ void nvRmUnmapFbConsoleMemory(NVDevEvoPtr pDevEvo)
+ {
+     struct NvKmsPerOpenDev *pOpenDev = pDevEvo->pNvKmsOpenDev;
+@@ -4890,6 +4936,9 @@ void nvRmUnmapFbConsoleMemory(NVDevEvoPtr pDevEvo)
+     NvU32 status;
+ 
+     if (!pSurfaceEvo) {
++        if (pDevEvo->fbConsoleSurfaceHandle == 0) {
++            NotifyConsoleDisabledWithoutSurface(pDevEvo);
++        }
+         return;
+     }
+ 
+diff --git a/src/nvidia/arch/nvalloc/unix/include/nv.h b/src/nvidia/arch/nvalloc/unix/include/nv.h
+index 15b59268..2bc08317 100644
+--- a/src/nvidia/arch/nvalloc/unix/include/nv.h
++++ b/src/nvidia/arch/nvalloc/unix/include/nv.h
+@@ -628,6 +628,9 @@ typedef struct nv_state_t
+     /* Console is mapped to sysmem instead of GPU PCIe BAR1 or BAR2 */
+     NvBool sysmem_mapped_console;
+ 
++    /* Firmware console was removed by a DRM driver; never cleared again */
++    NvBool fw_console_disabled;
++
+     /* Struct to cache the gpu info details */
+     nv_cached_gpu_info_t cached_gpu_info;
+ 
+diff --git a/src/nvidia/arch/nvalloc/unix/src/dynamic-power.c b/src/nvidia/arch/nvalloc/unix/src/dynamic-power.c
+index b993b01a..6007f8e7 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/dynamic-power.c
++++ b/src/nvidia/arch/nvalloc/unix/src/dynamic-power.c
+@@ -2645,6 +2645,7 @@ NV_STATUS NV_API_CALL rm_power_management(
+     NV_STATUS rmStatus = NV_OK;
+     void *fp;
+     NvBool bTryAgain = NV_FALSE;
++    NvBool bDisableConsoleAccess;
+ 
+     NV_ENTER_RM_RUNTIME(sp,fp);
+     threadStateInit(&threadState, THREAD_STATE_FLAGS_DEVICE_INIT);
+@@ -2654,7 +2655,14 @@ NV_STATUS NV_API_CALL rm_power_management(
+     // For GPU driving console, disable console access here, to ensure no console
+     // writes through BAR1 can interfere with physical RM's setup of BAR1
+     //
+-    if (pNv->client_managed_console && !pNv->sysmem_mapped_console)
++    // Not once the firmware console is gone: the console lock would invert
++    // against the NVKMS PM lock, which is held across a system suspend and
++    // resume. Sampled once, so that the unlock below matches.
++    //
++    bDisableConsoleAccess = pNv->client_managed_console &&
++                            !pNv->sysmem_mapped_console &&
++                            !pNv->fw_console_disabled;
++    if (bDisableConsoleAccess)
+     {
+         os_disable_console_access();
+     }
+@@ -2740,7 +2748,7 @@ NV_STATUS NV_API_CALL rm_power_management(
+         rmapiLockRelease();
+     }
+ 
+-    if (pNv->client_managed_console && !pNv->sysmem_mapped_console)
++    if (bDisableConsoleAccess)
+     {
+         os_enable_console_access();
+     }
+@@ -2808,6 +2816,7 @@ NV_STATUS NV_API_CALL rm_transition_dynamic_power(
+     NV_STATUS           status = NV_OK;
+     THREAD_STATE_NODE   threadState;
+     void               *fp;
++    NvBool              bDisableConsoleAccess;
+ 
+     if (NV_IS_SOC_DISPLAY_DEVICE(nv))
+     {
+@@ -2831,7 +2840,10 @@ NV_STATUS NV_API_CALL rm_transition_dynamic_power(
+         threadStateResetTimeout(pGpu);
+     }
+ 
+-    if (nv->client_managed_console && !nv->sysmem_mapped_console)
++    // Sampled once, so that the unlock below matches.
++    bDisableConsoleAccess = nv->client_managed_console &&
++                            !nv->sysmem_mapped_console;
++    if (bDisableConsoleAccess)
+     {
+         os_disable_console_access();
+     }
+@@ -2850,7 +2862,7 @@ NV_STATUS NV_API_CALL rm_transition_dynamic_power(
+         rmGpuLocksRelease(GPUS_LOCK_FLAGS_NONE, NULL);
+     }
+ 
+-    if (nv->client_managed_console && !nv->sysmem_mapped_console)
++    if (bDisableConsoleAccess)
+     {
+         os_enable_console_access();
+     }
+diff --git a/src/nvidia/arch/nvalloc/unix/src/os.c b/src/nvidia/arch/nvalloc/unix/src/os.c
+index fdc39510..6f5700aa 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/os.c
++++ b/src/nvidia/arch/nvalloc/unix/src/os.c
+@@ -6669,6 +6669,7 @@ osDisableConsoleManagement
+     nv_state_t *nv  = NV_GET_NV_STATE(pGpu);
+ 
+     nv->client_managed_console = NV_TRUE;
++    nv->fw_console_disabled = NV_TRUE;
+ }
+ 
+ /*
+diff --git a/src/nvidia/arch/nvalloc/unix/src/osapi.c b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+index 110438cc..6b246f93 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/osapi.c
++++ b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+@@ -1854,6 +1854,7 @@ NvBool NV_API_CALL rm_init_adapter(
+     NvBool     retval = NV_FALSE;
+     void      *fp;
+     NvBool     bEnabled;
++    NvBool     bDisableConsoleAccess;
+ 
+     NV_ENTER_RM_RUNTIME(sp,fp);
+     threadStateInit(&threadState, THREAD_STATE_FLAGS_DEVICE_INIT);
+@@ -1868,7 +1869,9 @@ NvBool NV_API_CALL rm_init_adapter(
+     // For GPU driving console, disable console access here, to ensure no console
+     // writes through BAR1 can interfere with physical RM's setup of BAR1
+     //
+-    if (pNv->client_managed_console && !pNv->sysmem_mapped_console)
++    bDisableConsoleAccess = pNv->client_managed_console &&
++                            !pNv->sysmem_mapped_console;
++    if (bDisableConsoleAccess)
+     {
+         os_disable_console_access();
+     }
+@@ -1893,7 +1896,7 @@ NvBool NV_API_CALL rm_init_adapter(
+         rmapiLockRelease();
+     }
+ 
+-    if (pNv->client_managed_console && !pNv->sysmem_mapped_console)
++    if (bDisableConsoleAccess)
+     {
+         os_enable_console_access();
+     }
+@@ -1911,13 +1914,16 @@ void NV_API_CALL rm_disable_adapter(
+ {
+     THREAD_STATE_NODE threadState;
+     void      *fp;
++    NvBool     bDisableConsoleAccess;
+ 
+     NV_ENTER_RM_RUNTIME(sp,fp);
+     threadStateInit(&threadState, THREAD_STATE_FLAGS_NONE);
+ 
+     NV_ASSERT_OK(os_flush_work_queue(pNv->queue, NV_TRUE));
+ 
+-    if (pNv->client_managed_console && !pNv->sysmem_mapped_console)
++    bDisableConsoleAccess = pNv->client_managed_console &&
++                            !pNv->sysmem_mapped_console;
++    if (bDisableConsoleAccess)
+     {
+         os_disable_console_access();
+     }
+@@ -1938,7 +1944,7 @@ void NV_API_CALL rm_disable_adapter(
+         rmapiLockRelease();
+     }
+ 
+-    if (pNv->client_managed_console && !pNv->sysmem_mapped_console)
++    if (bDisableConsoleAccess)
+     {
+         os_enable_console_access();
+     }
+@@ -1955,11 +1961,14 @@ void NV_API_CALL rm_shutdown_adapter(
+ {
+     THREAD_STATE_NODE threadState;
+     void      *fp;
++    NvBool     bDisableConsoleAccess;
+ 
+     NV_ENTER_RM_RUNTIME(sp,fp);
+     threadStateInit(&threadState, THREAD_STATE_FLAGS_NONE);
+ 
+-    if (pNv->client_managed_console && !pNv->sysmem_mapped_console)
++    bDisableConsoleAccess = pNv->client_managed_console &&
++                            !pNv->sysmem_mapped_console;
++    if (bDisableConsoleAccess)
+     {
+         os_disable_console_access();
+     }
+@@ -1973,7 +1982,7 @@ void NV_API_CALL rm_shutdown_adapter(
+         rmapiLockRelease();
+     }
+ 
+-    if (pNv->client_managed_console && !pNv->sysmem_mapped_console)
++    if (bDisableConsoleAccess)
+     {
+         os_enable_console_access();
+     }

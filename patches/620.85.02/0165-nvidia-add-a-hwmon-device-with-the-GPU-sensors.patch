@@ -1,0 +1,1289 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Wed, 28 Oct 2026 08:44:31 +0100
+Subject: [PATCH] nvidia: add a hwmon device with the GPU sensors
+
+Register a hwmon device ("nvidia") for each PCI GPU while its adapter is
+initialized, with:
+
+  temp1_input / temp1_label   GPU temperature ("gpu")
+  temp2_input / temp2_label   memory temperature ("mem"), if reported
+  power1_input                instantaneous GPU power
+  power1_average              average GPU power
+  power1_cap                  enforced power limit (read-only)
+  freq1_input / freq1_label   graphics clock ("gpu")
+  freq2_input / freq2_label   memory clock ("mem")
+  fan1_input, fan2_input      fan speed, if the board reports any
+
+The values come from the RM user shared data (RUSD) page that GSP fills
+and NVML reads. Reading it is a lockless seqlock copy out of CPU memory,
+so a read takes no RM lock and never touches the GPU.
+
+GSP only fills the page while some client asks it to poll. RM gets a
+kernel poll mask (kernelPolledDataMask) that is combined with the masks
+of the 00DE objects; rm_hwmon_set_polling() sets it under the API and
+GPU locks, and fails without touching the GPU if it is not at full power.
+Polling starts on the first read and stops 10 s after the last one.
+If no RUSD timestamp changed for 3 s while polling is on, the request
+is resent, since RM does not restore it after a power transition
+(gpuResumeRusdPollingOnLoad is a stub here).
+
+While the GPU is runtime suspended the sensors return -ENODATA instead of
+waking it. The device is registered after a first poll shows which
+sensors the board has, and unregistered before the adapter is shut down.
+
+nvidia.hwmon=0 disables the device.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 8700bdefcf0ad890a67b79917d8dafa8daf7d41e)
+---
+ kernel-open/common/inc/nv-linux.h             |  18 +
+ kernel-open/common/inc/nv-proto.h             |   4 +
+ kernel-open/common/inc/nv.h                   |  26 +
+ kernel-open/conftest.sh                       |  38 +
+ kernel-open/nvidia/nv-hwmon.c                 | 682 ++++++++++++++++++
+ kernel-open/nvidia/nv.c                       |   8 +
+ kernel-open/nvidia/nvidia-sources.Kbuild      |   1 +
+ kernel-open/nvidia/nvidia.Kbuild              |   2 +
+ src/nvidia/arch/nvalloc/unix/include/nv.h     |  26 +
+ src/nvidia/arch/nvalloc/unix/src/osapi.c      | 168 +++++
+ src/nvidia/exports_link_command.txt           |   2 +
+ .../inc/kernel/gpu/gpu_shared_data_map.h      |  11 +
+ .../src/kernel/gpu/gpu_user_shared_data.c     |  40 +
+ 13 files changed, 1026 insertions(+)
+ create mode 100644 kernel-open/nvidia/nv-hwmon.c
+
+diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
+index 912f166b..262cc9ce 100644
+--- a/kernel-open/common/inc/nv-linux.h
++++ b/kernel-open/common/inc/nv-linux.h
+@@ -1260,6 +1260,23 @@ struct nv_cxl {
+ };
+ #endif
+ 
++/* hwmon sensors read from the RUSD page, see nv-hwmon.c */
++typedef struct nv_hwmon_s
++{
++    struct device *dev;             /* hwmon device, NULL if not registered */
++    struct delayed_work work;       /* registration and idle polling stop */
++    struct mutex lock;              /* protects everything below */
++    NvBool stopping;
++    NvBool polling;                 /* GSP polls the RUSD sensors for us */
++    unsigned int probe_tries;
++    NvU32 visible;                  /* mask of nv_hwmon_sensor_t */
++    unsigned long last_read;        /* jiffies */
++    NvU64 heartbeat;                /* sum of the RUSD timestamps last seen */
++    unsigned long heartbeat_jiffies;
++    NvBool stale;                   /* GSP stopped updating, don't ask again before retry_jiffies */
++    unsigned long retry_jiffies;
++} nv_hwmon_t;
++
+ typedef struct nv_linux_state_s {
+     nv_state_t nv_state;
+ 
+@@ -1460,6 +1477,7 @@ typedef struct nv_linux_state_s {
+ 
+     /* The GPU was intact when the last non-fatal PCIe error was reported */
+     NvBool pcie_nonfatal_intact;
++    nv_hwmon_t hwmon;
+ } nv_linux_state_t;
+ 
+ extern nv_linux_state_t *nv_linux_devices;
+diff --git a/kernel-open/common/inc/nv-proto.h b/kernel-open/common/inc/nv-proto.h
+index 875cb6d2..f7bc9da8 100644
+--- a/kernel-open/common/inc/nv-proto.h
++++ b/kernel-open/common/inc/nv-proto.h
+@@ -40,6 +40,10 @@ void        nv_procfs_add_warning       (const char *, const char *);
+ int         nv_procfs_add_gpu           (nv_linux_state_t *);
+ void        nv_procfs_remove_gpu        (nv_linux_state_t *);
+ 
++void        nv_hwmon_init               (nv_linux_state_t *);
++void        nv_hwmon_start              (nv_linux_state_t *);
++void        nv_hwmon_stop               (nv_linux_state_t *, nvidia_stack_t *);
++
+ extern nv_pm_action_depth_t nv_procfs_pm_action_depth;
+ 
+ int         nvidia_mmap                 (struct file *, struct vm_area_struct *);
+diff --git a/kernel-open/common/inc/nv.h b/kernel-open/common/inc/nv.h
+index 3777c988..4c48631a 100644
+--- a/kernel-open/common/inc/nv.h
++++ b/kernel-open/common/inc/nv.h
+@@ -777,6 +777,30 @@ typedef struct
+     const char *db_support;
+ } nv_power_info_t;
+ 
++/*
++ * Sensors read from the RM user shared data (RUSD) page for hwmon.
++ * A reading with timestamp 0 has no valid data.
++ */
++typedef enum
++{
++    NV_HWMON_SENSOR_TEMP_GPU = 0,       /* millidegrees Celsius */
++    NV_HWMON_SENSOR_TEMP_MEMORY,        /* millidegrees Celsius */
++    NV_HWMON_SENSOR_POWER_INSTANT,      /* microwatts */
++    NV_HWMON_SENSOR_POWER_AVERAGE,      /* microwatts */
++    NV_HWMON_SENSOR_POWER_CAP,          /* microwatts */
++    NV_HWMON_SENSOR_CLOCK_GRAPHICS,     /* Hz */
++    NV_HWMON_SENSOR_CLOCK_MEMORY,       /* Hz */
++    NV_HWMON_SENSOR_FAN0,               /* RPM */
++    NV_HWMON_SENSOR_FAN1,               /* RPM */
++    NV_HWMON_SENSOR_COUNT
++} nv_hwmon_sensor_t;
++
++typedef struct
++{
++    NvU64 timestamp;
++    NvS64 value;
++} nv_hwmon_reading_t;
++
+ typedef enum
+ {
+     NV_MEMORY_TYPE_SYSTEM,      /* Memory mapped for ROM, SBIOS and physical RAM. */
+@@ -1304,6 +1328,8 @@ NV_STATUS  NV_API_CALL rm_ref_dynamic_power(nvidia_stack_t *, nv_state_t *, nv_d
+ void       NV_API_CALL rm_unref_dynamic_power(nvidia_stack_t *, nv_state_t *, nv_dynamic_power_mode_t);
+ NV_STATUS  NV_API_CALL rm_transition_dynamic_power(nvidia_stack_t *, nv_state_t *, NvBool, NvBool *);
+ void       NV_API_CALL rm_get_power_info(nvidia_stack_t *, nv_state_t *, nv_power_info_t *);
++NV_STATUS  NV_API_CALL rm_hwmon_set_polling(nvidia_stack_t *, nv_state_t *, NvBool, NvBool);
++void       NV_API_CALL rm_hwmon_read(nvidia_stack_t *, nv_state_t *, nv_hwmon_reading_t *);
+ 
+ void       NV_API_CALL rm_acpi_notify(nvidia_stack_t *, nv_state_t *, NvU32);
+ void       NV_API_CALL rm_acpi_nvpcf_notify(nvidia_stack_t *);
+diff --git a/kernel-open/conftest.sh b/kernel-open/conftest.sh
+index cd7c5735..cd23bb1d 100755
+--- a/kernel-open/conftest.sh
++++ b/kernel-open/conftest.sh
+@@ -3171,6 +3171,44 @@ compile_test() {
+             compile_check_conftest "$CODE" "NV_PCI_ENABLE_ATOMIC_OPS_TO_ROOT_PRESENT" "" "functions"
+         ;;
+ 
++        hwmon_device_register_with_info)
++            #
++            # Determine if the function hwmon_device_register_with_info() is
++            # present.
++            #
++            # Added by commit d560168b5d0f ("hwmon: (core) New hwmon
++            # registration API") in v4.9.
++            #
++            CODE="
++            #include <linux/hwmon.h>
++            void conftest_hwmon_device_register_with_info(void) {
++                hwmon_device_register_with_info();
++            }"
++            compile_check_conftest "$CODE" "NV_HWMON_DEVICE_REGISTER_WITH_INFO_PRESENT" "" "functions"
++        ;;
++
++        hwmon_ops_read_string_has_const_str)
++            #
++            # Determine if hwmon_ops.read_string() takes a const char **.
++            # It took a char ** when the hwmon registration API was added.
++            #
++            CODE="
++            #include <linux/hwmon.h>
++            static int conftest_read_string(struct device *dev,
++                                            enum hwmon_sensor_types type,
++                                            u32 attr, int channel,
++                                            const char **str) {
++                return 0;
++            }
++
++            void conftest_hwmon_ops_read_string_has_const_str(void) {
++                struct hwmon_ops ops;
++                ops.read_string = conftest_read_string;
++            }"
++
++            compile_check_conftest "$CODE" "NV_HWMON_OPS_READ_STRING_HAS_CONST_STR" "" "types"
++        ;;
++
+         dma_buf_map_attachment_unlocked)
+             #
+             # Determine if the function dma_buf_map_attachment_unlocked() is
+diff --git a/kernel-open/nvidia/nv-hwmon.c b/kernel-open/nvidia/nv-hwmon.c
+new file mode 100644
+index 00000000..cefff809
+--- /dev/null
++++ b/kernel-open/nvidia/nv-hwmon.c
+@@ -0,0 +1,682 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
++ * SPDX-License-Identifier: MIT
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a
++ * copy of this software and associated documentation files (the "Software"),
++ * to deal in the Software without restriction, including without limitation
++ * the rights to use, copy, modify, merge, publish, distribute, sublicense,
++ * and/or sell copies of the Software, and to permit persons to whom the
++ * Software is furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in
++ * all copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++ * FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++ * DEALINGS IN THE SOFTWARE.
++ */
++
++/*
++ * hwmon interface for the GPU sensors.
++ *
++ * The values come from the RM user shared data (RUSD) page, which GSP fills
++ * while someone asks it to poll. Reading the page is lockless and never
++ * touches the GPU. Polling is requested on the first read and stopped again
++ * NV_HWMON_IDLE_TIMEOUT after the last one. While the GPU is runtime
++ * suspended the sensors return -ENODATA instead of waking it.
++ *
++ * The device is registered only while the adapter is initialized, so a read
++ * never races with RM teardown.
++ */
++
++#include "os-interface.h"
++#include "nv-linux.h"
++
++#if defined(NV_HWMON_DEVICE_REGISTER_WITH_INFO_PRESENT) && IS_REACHABLE(CONFIG_HWMON)
++
++#include <linux/hwmon.h>
++#include <linux/hwmon-sysfs.h>
++#include <linux/pm_runtime.h>
++
++/* Stop GSP polling after this long without reads */
++#define NV_HWMON_IDLE_TIMEOUT       (10 * HZ)
++
++/* The RUSD poll interval is 100-1000 ms; no new sample for this long means GSP stopped */
++#define NV_HWMON_STALE_TIMEOUT      (3 * HZ)
++
++/* How long a read waits for the first sample after polling starts */
++#define NV_HWMON_FRESH_WAIT_MS      1500
++#define NV_HWMON_FRESH_POLL_MS      50
++
++#define NV_HWMON_PROBE_DELAY        (HZ)
++#define NV_HWMON_PROBE_TRIES        5
++#define NV_HWMON_RETRY_DELAY        (10 * HZ)
++
++static bool nv_hwmon_enable = true;
++module_param_named(hwmon, nv_hwmon_enable, bool, 0444);
++MODULE_PARM_DESC(hwmon, "Register a hwmon device with the GPU sensors (default: 1).");
++
++static NV_STATUS nv_hwmon_set_polling(nv_linux_state_t *nvl, NvBool enable, NvBool force)
++{
++    nvidia_stack_t *sp = NULL;
++    NV_STATUS status;
++
++    if (nv_kmem_cache_alloc_stack(&sp) != 0)
++    {
++        return NV_ERR_NO_MEMORY;
++    }
++
++    status = rm_hwmon_set_polling(sp, NV_STATE_PTR(nvl), enable, force);
++
++    nv_kmem_cache_free_stack(sp);
++
++    return status;
++}
++
++static int nv_hwmon_snapshot(nv_linux_state_t *nvl,
++                             nv_hwmon_reading_t *readings,
++                             NvU64 *heartbeat)
++{
++    nvidia_stack_t *sp = NULL;
++    unsigned int i;
++
++    if (nv_kmem_cache_alloc_stack(&sp) != 0)
++    {
++        return -ENOMEM;
++    }
++
++    rm_hwmon_read(sp, NV_STATE_PTR(nvl), readings);
++
++    nv_kmem_cache_free_stack(sp);
++
++    /* Any changed timestamp means GSP is still writing the page */
++    *heartbeat = 0;
++    for (i = 0; i < NV_HWMON_SENSOR_COUNT; i++)
++    {
++        *heartbeat += readings[i].timestamp;
++    }
++
++    return 0;
++}
++
++static int nv_hwmon_wait_fresh(nv_linux_state_t *nvl,
++                               nv_hwmon_reading_t *readings,
++                               NvU64 *heartbeat)
++{
++    NvU64 old_heartbeat = *heartbeat;
++    unsigned int waited;
++    int rc;
++
++    for (waited = 0; waited < NV_HWMON_FRESH_WAIT_MS; waited += NV_HWMON_FRESH_POLL_MS)
++    {
++        msleep(NV_HWMON_FRESH_POLL_MS);
++
++        rc = nv_hwmon_snapshot(nvl, readings, heartbeat);
++        if (rc != 0)
++        {
++            return rc;
++        }
++
++        if (*heartbeat != old_heartbeat)
++        {
++            return 0;
++        }
++    }
++
++    return -ENODATA;
++}
++
++/* Called with nvl->hwmon.lock held */
++static int nv_hwmon_get(nv_linux_state_t *nvl, nv_hwmon_sensor_t sensor, long *val)
++{
++    nv_hwmon_t *hw = &nvl->hwmon;
++    nv_hwmon_reading_t readings[NV_HWMON_SENSOR_COUNT];
++    NvU64 heartbeat;
++    NvBool wait = NV_FALSE;
++    int rc;
++
++    if (hw->stopping)
++    {
++        return -ENODATA;
++    }
++
++    /* GSP doesn't update the page while the GPU is suspended; don't wake it */
++    if (!pm_runtime_active(nvl->dev))
++    {
++        return -ENODATA;
++    }
++
++    hw->last_read = jiffies;
++
++    /* Taken before polling starts so the first new sample counts as fresh */
++    rc = nv_hwmon_snapshot(nvl, readings, &heartbeat);
++    if (rc != 0)
++    {
++        return rc;
++    }
++
++    if (!hw->polling)
++    {
++        if (nv_hwmon_set_polling(nvl, NV_TRUE, NV_FALSE) != NV_OK)
++        {
++            return -ENODATA;
++        }
++
++        hw->polling = NV_TRUE;
++        mod_delayed_work(system_freezable_wq, &hw->work, NV_HWMON_IDLE_TIMEOUT);
++        wait = NV_TRUE;
++    }
++    /*
++     * Nothing changed for a while although polling is on: GSP lost the
++     * request, for example across a power transition. Send it again.
++     */
++    else if ((heartbeat == hw->heartbeat) &&
++             time_after(jiffies, hw->heartbeat_jiffies + NV_HWMON_STALE_TIMEOUT))
++    {
++        if (hw->stale && time_before(jiffies, hw->retry_jiffies))
++        {
++            return -ENODATA;
++        }
++
++        if (nv_hwmon_set_polling(nvl, NV_TRUE, NV_TRUE) != NV_OK)
++        {
++            goto stale;
++        }
++
++        wait = NV_TRUE;
++    }
++
++    if (wait)
++    {
++        rc = nv_hwmon_wait_fresh(nvl, readings, &heartbeat);
++        if (rc == -ENODATA)
++        {
++            goto stale;
++        }
++        if (rc != 0)
++        {
++            return rc;
++        }
++    }
++
++    if (heartbeat != hw->heartbeat)
++    {
++        hw->heartbeat = heartbeat;
++        hw->heartbeat_jiffies = jiffies;
++        hw->stale = NV_FALSE;
++    }
++
++    if (readings[sensor].timestamp == 0)
++    {
++        return -ENODATA;
++    }
++
++    *val = readings[sensor].value;
++
++    return 0;
++
++stale:
++    /* Don't retry the RPC and the wait on every read */
++    hw->stale = NV_TRUE;
++    hw->retry_jiffies = jiffies + NV_HWMON_RETRY_DELAY;
++
++    return -ENODATA;
++}
++
++static int nv_hwmon_sensor(enum hwmon_sensor_types type, u32 attr, int channel)
++{
++    switch (type)
++    {
++        case hwmon_temp:
++            if ((attr != hwmon_temp_input) && (attr != hwmon_temp_label))
++                break;
++            if (channel == 0)
++                return NV_HWMON_SENSOR_TEMP_GPU;
++            if (channel == 1)
++                return NV_HWMON_SENSOR_TEMP_MEMORY;
++            break;
++        case hwmon_power:
++            if (channel != 0)
++                break;
++            if (attr == hwmon_power_input)
++                return NV_HWMON_SENSOR_POWER_INSTANT;
++            if (attr == hwmon_power_average)
++                return NV_HWMON_SENSOR_POWER_AVERAGE;
++            if (attr == hwmon_power_cap)
++                return NV_HWMON_SENSOR_POWER_CAP;
++            break;
++        case hwmon_fan:
++            if (attr != hwmon_fan_input)
++                break;
++            if (channel == 0)
++                return NV_HWMON_SENSOR_FAN0;
++            if (channel == 1)
++                return NV_HWMON_SENSOR_FAN1;
++            break;
++        default:
++            break;
++    }
++
++    return -1;
++}
++
++static umode_t nv_hwmon_is_visible(const void *data,
++                                   enum hwmon_sensor_types type,
++                                   u32 attr, int channel)
++{
++    const nv_linux_state_t *nvl = data;
++    int sensor = nv_hwmon_sensor(type, attr, channel);
++
++    if ((sensor < 0) || !(nvl->hwmon.visible & NVBIT(sensor)))
++    {
++        return 0;
++    }
++
++    return 0444;
++}
++
++static int nv_hwmon_read(struct device *dev, enum hwmon_sensor_types type,
++                         u32 attr, int channel, long *val)
++{
++    nv_linux_state_t *nvl = dev_get_drvdata(dev);
++    int sensor = nv_hwmon_sensor(type, attr, channel);
++    int rc;
++
++    if (sensor < 0)
++    {
++        return -EOPNOTSUPP;
++    }
++
++    mutex_lock(&nvl->hwmon.lock);
++    rc = nv_hwmon_get(nvl, sensor, val);
++    mutex_unlock(&nvl->hwmon.lock);
++
++    return rc;
++}
++
++#if defined(NV_HWMON_OPS_READ_STRING_HAS_CONST_STR)
++#define NV_HWMON_T_LABEL HWMON_T_LABEL
++
++static int nv_hwmon_read_string(struct device *dev, enum hwmon_sensor_types type,
++                                u32 attr, int channel, const char **str)
++{
++    if ((type != hwmon_temp) || (attr != hwmon_temp_label))
++    {
++        return -EOPNOTSUPP;
++    }
++
++    *str = (channel == 0) ? "gpu" : "mem";
++
++    return 0;
++}
++#else
++#define NV_HWMON_T_LABEL 0
++#endif
++
++static const u32 nv_hwmon_temp_config[] = {
++    HWMON_T_INPUT | NV_HWMON_T_LABEL,
++    HWMON_T_INPUT | NV_HWMON_T_LABEL,
++    0
++};
++
++static const struct hwmon_channel_info nv_hwmon_temp = {
++    .type = hwmon_temp,
++    .config = nv_hwmon_temp_config,
++};
++
++static const u32 nv_hwmon_power_config[] = {
++    HWMON_P_INPUT | HWMON_P_AVERAGE | HWMON_P_CAP,
++    0
++};
++
++static const struct hwmon_channel_info nv_hwmon_power = {
++    .type = hwmon_power,
++    .config = nv_hwmon_power_config,
++};
++
++static const u32 nv_hwmon_fan_config[] = {
++    HWMON_F_INPUT,
++    HWMON_F_INPUT,
++    0
++};
++
++static const struct hwmon_channel_info nv_hwmon_fan = {
++    .type = hwmon_fan,
++    .config = nv_hwmon_fan_config,
++};
++
++static const struct hwmon_channel_info *nv_hwmon_info[] = {
++    &nv_hwmon_temp,
++    &nv_hwmon_power,
++    &nv_hwmon_fan,
++    NULL
++};
++
++static const struct hwmon_ops nv_hwmon_ops = {
++    .is_visible = nv_hwmon_is_visible,
++    .read = nv_hwmon_read,
++#if defined(NV_HWMON_OPS_READ_STRING_HAS_CONST_STR)
++    .read_string = nv_hwmon_read_string,
++#endif
++};
++
++static const struct hwmon_chip_info nv_hwmon_chip_info = {
++    .ops = &nv_hwmon_ops,
++    .info = nv_hwmon_info,
++};
++
++/* hwmon has no frequency sensor type; amdgpu uses freqN_input/label too */
++static ssize_t nv_hwmon_freq_show(struct device *dev,
++                                  struct device_attribute *attr,
++                                  char *buf)
++{
++    nv_linux_state_t *nvl = dev_get_drvdata(dev);
++    long val;
++    int rc;
++
++    mutex_lock(&nvl->hwmon.lock);
++    rc = nv_hwmon_get(nvl, to_sensor_dev_attr(attr)->index, &val);
++    mutex_unlock(&nvl->hwmon.lock);
++
++    if (rc != 0)
++    {
++        return rc;
++    }
++
++    return scnprintf(buf, PAGE_SIZE, "%ld\n", val);
++}
++
++static ssize_t nv_hwmon_freq_label_show(struct device *dev,
++                                        struct device_attribute *attr,
++                                        char *buf)
++{
++    int sensor = to_sensor_dev_attr(attr)->index;
++
++    return scnprintf(buf, PAGE_SIZE, "%s\n",
++                     (sensor == NV_HWMON_SENSOR_CLOCK_GRAPHICS) ? "gpu" : "mem");
++}
++
++static SENSOR_DEVICE_ATTR(freq1_input, 0444, nv_hwmon_freq_show, NULL,
++                          NV_HWMON_SENSOR_CLOCK_GRAPHICS);
++static SENSOR_DEVICE_ATTR(freq1_label, 0444, nv_hwmon_freq_label_show, NULL,
++                          NV_HWMON_SENSOR_CLOCK_GRAPHICS);
++static SENSOR_DEVICE_ATTR(freq2_input, 0444, nv_hwmon_freq_show, NULL,
++                          NV_HWMON_SENSOR_CLOCK_MEMORY);
++static SENSOR_DEVICE_ATTR(freq2_label, 0444, nv_hwmon_freq_label_show, NULL,
++                          NV_HWMON_SENSOR_CLOCK_MEMORY);
++
++static struct attribute *nv_hwmon_attrs[] = {
++    &sensor_dev_attr_freq1_input.dev_attr.attr,
++    &sensor_dev_attr_freq1_label.dev_attr.attr,
++    &sensor_dev_attr_freq2_input.dev_attr.attr,
++    &sensor_dev_attr_freq2_label.dev_attr.attr,
++    NULL
++};
++
++static umode_t nv_hwmon_attr_is_visible(struct kobject *kobj,
++                                        struct attribute *attr,
++                                        int index)
++{
++    struct device *dev = container_of(kobj, struct device, kobj);
++    nv_linux_state_t *nvl = dev_get_drvdata(dev);
++    struct sensor_device_attribute *sattr =
++        container_of(attr, struct sensor_device_attribute, dev_attr.attr);
++
++    return (nvl->hwmon.visible & NVBIT(sattr->index)) ? attr->mode : 0;
++}
++
++static const struct attribute_group nv_hwmon_group = {
++    .attrs = nv_hwmon_attrs,
++    .is_visible = nv_hwmon_attr_is_visible,
++};
++
++static const struct attribute_group *nv_hwmon_groups[] = {
++    &nv_hwmon_group,
++    NULL
++};
++
++/*
++ * Poll once to learn which sensors this board has, then register. Called
++ * from the work item with nvl->hwmon.lock held.
++ */
++static void nv_hwmon_probe(nv_linux_state_t *nvl)
++{
++    nv_hwmon_t *hw = &nvl->hwmon;
++    nv_state_t *nv = NV_STATE_PTR(nvl);
++    nv_hwmon_reading_t readings[NV_HWMON_SENSOR_COUNT];
++    NvU64 heartbeat;
++    NV_STATUS status;
++    struct device *dev;
++    NvU32 visible = 0;
++    unsigned int i;
++
++    /* Wait for the GPU to wake up on its own */
++    if (!pm_runtime_active(nvl->dev))
++    {
++        queue_delayed_work(system_freezable_wq, &hw->work, NV_HWMON_RETRY_DELAY);
++        return;
++    }
++
++    if (!hw->polling)
++    {
++        status = nv_hwmon_set_polling(nvl, NV_TRUE, NV_FALSE);
++        if (status == NV_ERR_NOT_SUPPORTED)
++        {
++            NV_DEV_PRINTF(NV_DBG_INFO, nv, "hwmon: sensor polling not supported\n");
++            return;
++        }
++        if (status != NV_OK)
++        {
++            queue_delayed_work(system_freezable_wq, &hw->work, NV_HWMON_RETRY_DELAY);
++            return;
++        }
++
++        hw->polling = NV_TRUE;
++        hw->last_read = jiffies;
++        hw->probe_tries = 0;
++        queue_delayed_work(system_freezable_wq, &hw->work, NV_HWMON_PROBE_DELAY);
++        return;
++    }
++
++    if (nv_hwmon_snapshot(nvl, readings, &heartbeat) != 0)
++    {
++        queue_delayed_work(system_freezable_wq, &hw->work, NV_HWMON_PROBE_DELAY);
++        return;
++    }
++
++    for (i = 0; i < NV_HWMON_SENSOR_COUNT; i++)
++    {
++        if (readings[i].timestamp != 0)
++        {
++            visible |= NVBIT(i);
++        }
++    }
++
++    /* Boards whose fans are driven by the EC report 0 RPM for every cooler */
++    for (i = NV_HWMON_SENSOR_FAN0; i <= NV_HWMON_SENSOR_FAN1; i++)
++    {
++        if (readings[i].value == 0)
++        {
++            visible &= ~NVBIT(i);
++        }
++    }
++
++    if (visible == 0)
++    {
++        if (++hw->probe_tries < NV_HWMON_PROBE_TRIES)
++        {
++            queue_delayed_work(system_freezable_wq, &hw->work, NV_HWMON_PROBE_DELAY);
++            return;
++        }
++
++        NV_DEV_PRINTF(NV_DBG_INFO, nv, "hwmon: no sensor data from GSP\n");
++        goto stop_polling;
++    }
++
++    hw->visible = visible;
++    hw->heartbeat = heartbeat;
++    hw->heartbeat_jiffies = jiffies;
++
++    dev = hwmon_device_register_with_info(nvl->dev, "nvidia", nvl,
++                                          &nv_hwmon_chip_info,
++                                          nv_hwmon_groups);
++    if (IS_ERR(dev))
++    {
++        NV_DEV_PRINTF(NV_DBG_ERRORS, nv, "hwmon: registration failed: %ld\n",
++                      PTR_ERR(dev));
++        goto stop_polling;
++    }
++
++    hw->dev = dev;
++
++    /* Stop the probe's polling unless someone reads */
++    queue_delayed_work(system_freezable_wq, &hw->work, NV_HWMON_IDLE_TIMEOUT);
++    return;
++
++stop_polling:
++    if (nv_hwmon_set_polling(nvl, NV_FALSE, NV_FALSE) == NV_OK)
++    {
++        hw->polling = NV_FALSE;
++    }
++}
++
++static void nv_hwmon_work(struct work_struct *work)
++{
++    nv_hwmon_t *hw = container_of(to_delayed_work(work), nv_hwmon_t, work);
++    nv_linux_state_t *nvl = container_of(hw, nv_linux_state_t, hwmon);
++
++    mutex_lock(&hw->lock);
++
++    if (hw->stopping)
++    {
++        goto done;
++    }
++
++    if (hw->dev == NULL)
++    {
++        nv_hwmon_probe(nvl);
++        goto done;
++    }
++
++    if (!hw->polling)
++    {
++        goto done;
++    }
++
++    if (time_before(jiffies, hw->last_read + NV_HWMON_IDLE_TIMEOUT))
++    {
++        queue_delayed_work(system_freezable_wq, &hw->work,
++                           hw->last_read + NV_HWMON_IDLE_TIMEOUT - jiffies);
++        goto done;
++    }
++
++    /* Don't power up the GPU just to stop polling; retry once it is awake */
++    if (!pm_runtime_active(nvl->dev) ||
++        (nv_hwmon_set_polling(nvl, NV_FALSE, NV_FALSE) != NV_OK))
++    {
++        queue_delayed_work(system_freezable_wq, &hw->work, NV_HWMON_RETRY_DELAY);
++        goto done;
++    }
++
++    hw->polling = NV_FALSE;
++
++done:
++    mutex_unlock(&hw->lock);
++}
++
++void nv_hwmon_init(nv_linux_state_t *nvl)
++{
++    nv_hwmon_t *hw = &nvl->hwmon;
++
++    hw->dev = NULL;
++    hw->stopping = NV_FALSE;
++    hw->polling = NV_FALSE;
++    hw->probe_tries = 0;
++    hw->visible = 0;
++    hw->last_read = jiffies;
++    hw->heartbeat = 0;
++    hw->heartbeat_jiffies = jiffies;
++    hw->stale = NV_FALSE;
++    hw->retry_jiffies = jiffies;
++    mutex_init(&hw->lock);
++    INIT_DELAYED_WORK(&hw->work, nv_hwmon_work);
++}
++
++/* Called once the adapter is initialized */
++void nv_hwmon_start(nv_linux_state_t *nvl)
++{
++    nv_hwmon_t *hw = &nvl->hwmon;
++
++    if (!nv_hwmon_enable || !dev_is_pci(nvl->dev))
++    {
++        return;
++    }
++
++    mutex_lock(&hw->lock);
++
++    hw->stopping = NV_FALSE;
++    hw->probe_tries = 0;
++    hw->stale = NV_FALSE;
++
++    if (hw->dev == NULL)
++    {
++        queue_delayed_work(system_freezable_wq, &hw->work, 0);
++    }
++
++    mutex_unlock(&hw->lock);
++}
++
++/* Called before the adapter is shut down; the GPU must still be accessible */
++void nv_hwmon_stop(nv_linux_state_t *nvl, nvidia_stack_t *sp)
++{
++    nv_hwmon_t *hw = &nvl->hwmon;
++    struct device *dev;
++
++    if (!dev_is_pci(nvl->dev))
++    {
++        return;
++    }
++
++    mutex_lock(&hw->lock);
++    hw->stopping = NV_TRUE;
++    dev = hw->dev;
++    hw->dev = NULL;
++    mutex_unlock(&hw->lock);
++
++    cancel_delayed_work_sync(&hw->work);
++
++    /* Waits for the readers still in a sysfs callback */
++    if (dev != NULL)
++    {
++        hwmon_device_unregister(dev);
++    }
++
++    mutex_lock(&hw->lock);
++    if (hw->polling)
++    {
++        (void)rm_hwmon_set_polling(sp, NV_STATE_PTR(nvl), NV_FALSE, NV_FALSE);
++        hw->polling = NV_FALSE;
++    }
++    mutex_unlock(&hw->lock);
++}
++
++#else
++
++void nv_hwmon_init(nv_linux_state_t *nvl)
++{
++}
++
++void nv_hwmon_start(nv_linux_state_t *nvl)
++{
++}
++
++void nv_hwmon_stop(nv_linux_state_t *nvl, nvidia_stack_t *sp)
++{
++}
++
++#endif
+diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
+index 5f115c70..93735235 100644
+--- a/kernel-open/nvidia/nv.c
++++ b/kernel-open/nvidia/nv.c
+@@ -1812,6 +1812,8 @@ int nv_start_device(nv_state_t *nv, nvidia_stack_t *sp)
+ 
+     rm_request_dnotifier_state(sp, nv);
+ 
++    nv_hwmon_start(nvl);
++
+     /*
+      * Now that RM init is done, allow dynamic power to control the GPU in FINE
+      * mode, if enabled.  (If the mode is COARSE, this unref will do nothing
+@@ -2275,6 +2277,8 @@ void nv_shutdown_adapter(nvidia_stack_t *sp,
+                          nv_state_t *nv,
+                          nv_linux_state_t *nvl)
+ {
++    nv_hwmon_stop(nvl, sp);
++
+     rm_disable_adapter(sp, nv);
+ 
+     // It's safe to call nv_kthread_q_stop even if queue is not initialized
+@@ -2369,6 +2373,8 @@ void nv_stop_device(nv_state_t *nv, nvidia_stack_t *sp)
+      */
+     rm_ref_dynamic_power(sp, nv, NV_DYNAMIC_PM_FINE);
+ 
++    nv_hwmon_stop(nvl, sp);
++
+     /* Adapter is already shutdown as part of nvidia_pci_remove */
+     if (!nv->removed)
+     {
+@@ -4380,6 +4386,8 @@ NvBool nv_lock_init_locks
+ 
+     atomic64_set(&nvl->usage_count, 0);
+ 
++    nv_hwmon_init(nvl);
++
+     if (!rm_init_event_locks(sp, nv))
+         return NV_FALSE;
+ 
+diff --git a/kernel-open/nvidia/nvidia-sources.Kbuild b/kernel-open/nvidia/nvidia-sources.Kbuild
+index d9e2ab8b..acfad6dd 100644
+--- a/kernel-open/nvidia/nvidia-sources.Kbuild
++++ b/kernel-open/nvidia/nvidia-sources.Kbuild
+@@ -21,6 +21,7 @@ NVIDIA_SOURCES += nvidia/nv-i2c.c
+ NVIDIA_SOURCES += nvidia/nv-mmap.c
+ NVIDIA_SOURCES += nvidia/nv-p2p.c
+ NVIDIA_SOURCES += nvidia/nv-procfs.c
++NVIDIA_SOURCES += nvidia/nv-hwmon.c
+ NVIDIA_SOURCES += nvidia/nv-usermap.c
+ NVIDIA_SOURCES += nvidia/nv-vm.c
+ NVIDIA_SOURCES += nvidia/nv-vtophys.c
+diff --git a/kernel-open/nvidia/nvidia.Kbuild b/kernel-open/nvidia/nvidia.Kbuild
+index ca9a4959..f7d63140 100644
+--- a/kernel-open/nvidia/nvidia.Kbuild
++++ b/kernel-open/nvidia/nvidia.Kbuild
+@@ -136,6 +136,7 @@ NV_OBJECTS_DEPEND_ON_CONFTEST += $(NVIDIA_OBJECTS)
+ 
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += set_pages_uc
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += set_memory_uc
++NV_CONFTEST_FUNCTION_COMPILE_TESTS += hwmon_device_register_with_info
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += set_memory_array_uc
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += set_pages_array_uc
+ NV_CONFTEST_FUNCTION_COMPILE_TESTS += ioremap_cache
+@@ -263,6 +264,7 @@ NV_CONFTEST_TYPE_COMPILE_TESTS += of_property_for_each_u32_has_internal_args
+ NV_CONFTEST_TYPE_COMPILE_TESTS += platform_driver_struct_remove_returns_void
+ NV_CONFTEST_TYPE_COMPILE_TESTS += class_create_has_no_owner_arg
+ NV_CONFTEST_TYPE_COMPILE_TESTS += class_devnode_has_const_arg
++NV_CONFTEST_TYPE_COMPILE_TESTS += hwmon_ops_read_string_has_const_str
+ NV_CONFTEST_TYPE_COMPILE_TESTS += pm_qos_read_value_supported
+ NV_CONFTEST_TYPE_COMPILE_TESTS += devfreq_dev_profile_has_is_cooling_device
+ NV_CONFTEST_TYPE_COMPILE_TESTS += devfreq_has_freq_table
+diff --git a/src/nvidia/arch/nvalloc/unix/include/nv.h b/src/nvidia/arch/nvalloc/unix/include/nv.h
+index f014964f..9d7e126f 100644
+--- a/src/nvidia/arch/nvalloc/unix/include/nv.h
++++ b/src/nvidia/arch/nvalloc/unix/include/nv.h
+@@ -777,6 +777,30 @@ typedef struct
+     const char *db_support;
+ } nv_power_info_t;
+ 
++/*
++ * Sensors read from the RM user shared data (RUSD) page for hwmon.
++ * A reading with timestamp 0 has no valid data.
++ */
++typedef enum
++{
++    NV_HWMON_SENSOR_TEMP_GPU = 0,       /* millidegrees Celsius */
++    NV_HWMON_SENSOR_TEMP_MEMORY,        /* millidegrees Celsius */
++    NV_HWMON_SENSOR_POWER_INSTANT,      /* microwatts */
++    NV_HWMON_SENSOR_POWER_AVERAGE,      /* microwatts */
++    NV_HWMON_SENSOR_POWER_CAP,          /* microwatts */
++    NV_HWMON_SENSOR_CLOCK_GRAPHICS,     /* Hz */
++    NV_HWMON_SENSOR_CLOCK_MEMORY,       /* Hz */
++    NV_HWMON_SENSOR_FAN0,               /* RPM */
++    NV_HWMON_SENSOR_FAN1,               /* RPM */
++    NV_HWMON_SENSOR_COUNT
++} nv_hwmon_sensor_t;
++
++typedef struct
++{
++    NvU64 timestamp;
++    NvS64 value;
++} nv_hwmon_reading_t;
++
+ typedef enum
+ {
+     NV_MEMORY_TYPE_SYSTEM,      /* Memory mapped for ROM, SBIOS and physical RAM. */
+@@ -1302,6 +1326,8 @@ NV_STATUS  NV_API_CALL rm_ref_dynamic_power(nvidia_stack_t *, nv_state_t *, nv_d
+ void       NV_API_CALL rm_unref_dynamic_power(nvidia_stack_t *, nv_state_t *, nv_dynamic_power_mode_t);
+ NV_STATUS  NV_API_CALL rm_transition_dynamic_power(nvidia_stack_t *, nv_state_t *, NvBool, NvBool *);
+ void       NV_API_CALL rm_get_power_info(nvidia_stack_t *, nv_state_t *, nv_power_info_t *);
++NV_STATUS  NV_API_CALL rm_hwmon_set_polling(nvidia_stack_t *, nv_state_t *, NvBool, NvBool);
++void       NV_API_CALL rm_hwmon_read(nvidia_stack_t *, nv_state_t *, nv_hwmon_reading_t *);
+ 
+ void       NV_API_CALL rm_acpi_notify(nvidia_stack_t *, nv_state_t *, NvU32);
+ void       NV_API_CALL rm_acpi_nvpcf_notify(nvidia_stack_t *);
+diff --git a/src/nvidia/arch/nvalloc/unix/src/osapi.c b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+index e2455c9a..8310c432 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/osapi.c
++++ b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+@@ -4356,6 +4356,174 @@ void NV_API_CALL rm_request_dnotifier_state(
+     }
+ }
+ 
++#define RM_HWMON_POLLED_DATA_MASK (NV00DE_RUSD_POLL_CLOCK |   \
++                                   NV00DE_RUSD_POLL_POWER |   \
++                                   NV00DE_RUSD_POLL_THERMAL | \
++                                   NV00DE_RUSD_POLL_FAN)
++
++//
++// Start or stop GSP polling of the RUSD data read by rm_hwmon_read().
++// Fails without touching the GPU if it is not at full power.
++//
++NV_STATUS NV_API_CALL rm_hwmon_set_polling(
++    nvidia_stack_t *sp,
++    nv_state_t     *pNv,
++    NvBool          bEnable,
++    NvBool          bForce
++)
++{
++    THREAD_STATE_NODE threadState;
++    void              *fp;
++    GPU_MASK          gpuMask;
++    NV_STATUS         status;
++
++    NV_ENTER_RM_RUNTIME(sp,fp);
++    threadStateInit(&threadState, THREAD_STATE_FLAGS_NONE);
++
++    // LOCK: acquire API lock
++    status = rmapiLockAcquire(API_LOCK_FLAGS_NONE, RM_LOCK_MODULES_OSAPI);
++    if (status == NV_OK)
++    {
++        OBJGPU *pGpu = NV_GET_NV_PRIV_PGPU(pNv);
++
++        // LOCK: acquire per device lock
++        if (pGpu == NULL)
++        {
++            status = NV_ERR_INVALID_STATE;
++        }
++        else if ((status = rmGpuGroupLockAcquire(pGpu->gpuInstance, GPU_LOCK_GRP_SUBDEVICE,
++                                                 GPUS_LOCK_FLAGS_NONE, RM_LOCK_MODULES_OSAPI,
++                                                 &gpuMask)) == NV_OK)
++        {
++            if (!FULL_GPU_SANITY_CHECK(pGpu) ||
++                !pGpu->getProperty(pGpu, PDB_PROP_GPU_STATE_INITIALIZED))
++            {
++                status = NV_ERR_GPU_NOT_FULL_POWER;
++            }
++            else
++            {
++                status = gpushareddataSetKernelPolledDataMask(pGpu,
++                             bEnable ? RM_HWMON_POLLED_DATA_MASK : 0, bForce);
++            }
++
++            // UNLOCK: release per device lock
++            rmGpuGroupLockRelease(gpuMask, GPUS_LOCK_FLAGS_NONE);
++        }
++
++        // UNLOCK: release API lock
++        rmapiLockRelease();
++    }
++
++    threadStateFree(&threadState, THREAD_STATE_FLAGS_NONE);
++    NV_EXIT_RM_RUNTIME(sp,fp);
++
++    return status;
++}
++
++//
++// Copy the hwmon sensors out of the RUSD page. Lockless: the page is CPU
++// memory that GSP writes with a per-field seqlock, so this never touches the
++// GPU. The caller keeps the adapter initialized for the duration.
++//
++void NV_API_CALL rm_hwmon_read(
++    nvidia_stack_t     *sp,
++    nv_state_t         *pNv,
++    nv_hwmon_reading_t *pReadings
++)
++{
++    void                *fp;
++    OBJGPU              *pGpu;
++    NV00DE_SHARED_DATA  *pSharedData;
++    RUSD_TEMPERATURE     temperature;
++    RUSD_INST_POWER_USAGE instPower;
++    RUSD_AVG_POWER_USAGE avgPower;
++    RUSD_POWER_LIMITS    powerLimit;
++    RUSD_CLK_PUBLIC_DOMAIN_INFOS clocks;
++    RUSD_FAN_COOLER_STATUS fans;
++    NvU32                i;
++
++    NV_ENTER_RM_RUNTIME(sp,fp);
++
++    portMemSet(pReadings, 0, sizeof(*pReadings) * NV_HWMON_SENSOR_COUNT);
++
++    pGpu = NV_GET_NV_PRIV_PGPU(pNv);
++    if ((pGpu == NULL) || (pGpu->userSharedData.pMapBuffer == NULL))
++        goto done;
++
++    pSharedData = (NV00DE_SHARED_DATA *)pGpu->userSharedData.pMapBuffer;
++
++#define RM_HWMON_SET(sensor, ts, val)                   \
++    do {                                                \
++        pReadings[(sensor)].timestamp = (ts);           \
++        pReadings[(sensor)].value = (val);              \
++    } while (0)
++
++    if (RUSD_READ_DATA(pSharedData, temperatures[RUSD_TEMPERATURE_TYPE_GPU], &temperature) &&
++        (temperature.temperature != 0))
++    {
++        RM_HWMON_SET(NV_HWMON_SENSOR_TEMP_GPU, temperature.lastModifiedTimestamp,
++                     ((NvS64)temperature.temperature * 1000) / 256);
++    }
++
++    if (RUSD_READ_DATA(pSharedData, temperatures[RUSD_TEMPERATURE_TYPE_MEMORY], &temperature) &&
++        (temperature.temperature != 0))
++    {
++        RM_HWMON_SET(NV_HWMON_SENSOR_TEMP_MEMORY, temperature.lastModifiedTimestamp,
++                     ((NvS64)temperature.temperature * 1000) / 256);
++    }
++
++    // A powered GPU never draws 0 mW, so 0 means the value is not supported
++    if (RUSD_READ_DATA(pSharedData, instPowerUsage, &instPower) &&
++        (instPower.info.instGpuPower != 0))
++    {
++        RM_HWMON_SET(NV_HWMON_SENSOR_POWER_INSTANT, instPower.lastModifiedTimestamp,
++                     (NvS64)instPower.info.instGpuPower * 1000);
++    }
++
++    if (RUSD_READ_DATA(pSharedData, avgPowerUsage, &avgPower) &&
++        (avgPower.info.averageGpuPower != 0))
++    {
++        RM_HWMON_SET(NV_HWMON_SENSOR_POWER_AVERAGE, avgPower.lastModifiedTimestamp,
++                     (NvS64)avgPower.info.averageGpuPower * 1000);
++    }
++
++    if (RUSD_READ_DATA(pSharedData, powerLimitGpu, &powerLimit) &&
++        (powerLimit.info.enforcedmW != 0))
++    {
++        RM_HWMON_SET(NV_HWMON_SENSOR_POWER_CAP, powerLimit.lastModifiedTimestamp,
++                     (NvS64)powerLimit.info.enforcedmW * 1000);
++    }
++
++    if (RUSD_READ_DATA(pSharedData, clkPublicDomainInfos, &clocks))
++    {
++        if (clocks.info[RUSD_CLK_PUBLIC_DOMAIN_GRAPHICS].actualClkKHz != 0)
++        {
++            RM_HWMON_SET(NV_HWMON_SENSOR_CLOCK_GRAPHICS, clocks.lastModifiedTimestamp,
++                         (NvS64)clocks.info[RUSD_CLK_PUBLIC_DOMAIN_GRAPHICS].actualClkKHz * 1000);
++        }
++        if (clocks.info[RUSD_CLK_PUBLIC_DOMAIN_MEMORY].actualClkKHz != 0)
++        {
++            RM_HWMON_SET(NV_HWMON_SENSOR_CLOCK_MEMORY, clocks.lastModifiedTimestamp,
++                         (NvS64)clocks.info[RUSD_CLK_PUBLIC_DOMAIN_MEMORY].actualClkKHz * 1000);
++        }
++    }
++
++    // A stopped fan reads 0 RPM, so fans are reported whenever the data is valid
++    if (RUSD_READ_DATA(pSharedData, fanCoolerStatus, &fans))
++    {
++        for (i = 0; i <= (NV_HWMON_SENSOR_FAN1 - NV_HWMON_SENSOR_FAN0); i++)
++        {
++            RM_HWMON_SET(NV_HWMON_SENSOR_FAN0 + i, fans.lastModifiedTimestamp,
++                         fans.info.rpmCurr[i]);
++        }
++    }
++
++#undef RM_HWMON_SET
++
++done:
++    NV_EXIT_RM_RUNTIME(sp,fp);
++}
++
+ NV_STATUS NV_API_CALL rm_p2p_dma_map_pages(
+     nvidia_stack_t  *sp,
+     nv_dma_device_t *peer,
+diff --git a/src/nvidia/exports_link_command.txt b/src/nvidia/exports_link_command.txt
+index 99560caf..17f64cf6 100644
+--- a/src/nvidia/exports_link_command.txt
++++ b/src/nvidia/exports_link_command.txt
+@@ -210,6 +210,8 @@
+ --undefined=rm_transition_dynamic_power
+ --undefined=rm_acpi_notify
+ --undefined=rm_get_power_info
++--undefined=rm_hwmon_set_polling
++--undefined=rm_hwmon_read
+ --undefined=rm_disable_iomap_wc
+ --undefined=rm_is_altstack_in_use
+ --undefined=rm_acpi_nvpcf_notify
+diff --git a/src/nvidia/inc/kernel/gpu/gpu_shared_data_map.h b/src/nvidia/inc/kernel/gpu/gpu_shared_data_map.h
+index 92b8f5f6..56052d05 100644
+--- a/src/nvidia/inc/kernel/gpu/gpu_shared_data_map.h
++++ b/src/nvidia/inc/kernel/gpu/gpu_shared_data_map.h
+@@ -47,6 +47,8 @@ typedef struct GpuSharedDataMap {
+     MEMORY_DESCRIPTOR *pMemDesc;
+     NvP64 pMapBuffer;
+     NvU64 lastPolledDataMask;
++    // Polled data requested by the kernel interface (hwmon), not by an 00DE object
++    NvU64 kernelPolledDataMask;
+     NvU32 processId;
+     NvU32 pollingRegistryOverride;
+     NvU32 defaultPollingIntervalMs;
+@@ -90,6 +92,15 @@ void gpushareddataWriteFinish_INTERNAL(OBJGPU *pGpu, NvU64 offset);
+ #define gpushareddataWriteFinish(pGpu, field) \
+     gpushareddataWriteFinish_INTERNAL(pGpu, NV_OFFSETOF(NV00DE_SHARED_DATA, field))
+ 
++/**
++ * Set the polled data mask requested by the kernel itself (hwmon). It is
++ * combined with the masks of all 00DE objects. bForce resends the combined
++ * mask to GSP even if it did not change.
++ *
++ * Requires the API lock and the GPU lock.
++ */
++NV_STATUS gpushareddataSetKernelPolledDataMask(OBJGPU *pGpu, NvU64 polledDataMask, NvBool bForce);
++
+ /*!
+  * @brief RUSD settings data
+  */
+diff --git a/src/nvidia/src/kernel/gpu/gpu_user_shared_data.c b/src/nvidia/src/kernel/gpu/gpu_user_shared_data.c
+index 3be538f0..5cdf8237 100644
+--- a/src/nvidia/src/kernel/gpu/gpu_user_shared_data.c
++++ b/src/nvidia/src/kernel/gpu/gpu_user_shared_data.c
+@@ -448,6 +448,7 @@ gpuCreateRusdMemory_IMPL
+     }
+ 
+     portMemSet(pGpu->userSharedData.pMapBuffer, 0, sizeof(NV00DE_SHARED_DATA));
++    pGpu->userSharedData.kernelPolledDataMask = 0;
+ 
+     gpuRusdInitPhysical_HAL(pGpu);
+ 
+@@ -688,6 +689,7 @@ _handlePollMaskHelper
+     _gpushareddataGetPollDataUnion(pGpu, &polledDataMask, &pollingIntervalMs);
+ 
+     polledDataMask |= permanentPolledDataMask;
++    polledDataMask |= pGpu->userSharedData.kernelPolledDataMask;
+ 
+     //
+     // If this is not a polling interval request, the calculated polling
+@@ -745,6 +747,44 @@ gpuRusdRequestPermanentDataPoll_IMPL
+     return status;
+ }
+ 
++NV_STATUS
++gpushareddataSetKernelPolledDataMask
++(
++    OBJGPU *pGpu,
++    NvU64 polledDataMask,
++    NvBool bForce
++)
++{
++    NvU64 originalPolledDataMask = pGpu->userSharedData.kernelPolledDataMask;
++    NV_STATUS status;
++
++    if (!_rusdPollingSupported(pGpu) || (pGpu->userSharedData.pMemDesc == NULL))
++        return NV_ERR_NOT_SUPPORTED;
++
++    // Polling is always forced on, no point routing to GSP because we will never change state
++    if (pGpu->userSharedData.pollingRegistryOverride == NV_REG_STR_RM_DEBUG_RUSD_POLLING_FORCE_ENABLE)
++        return NV_OK;
++
++    if ((polledDataMask == originalPolledDataMask) && !bForce)
++        return NV_OK;
++
++    pGpu->userSharedData.kernelPolledDataMask = polledDataMask;
++
++    //
++    // GSP may have stopped polling (for example across a power transition)
++    // while lastPolledDataMask still says it is on. Clear it so the helper
++    // sends the combined mask again.
++    //
++    if (bForce)
++        pGpu->userSharedData.lastPolledDataMask = 0;
++
++    NV_CHECK_OK_OR_ELSE(status, LEVEL_ERROR,
++        _handlePollMaskHelper(pGpu, NV_FALSE, NV_FALSE),
++        pGpu->userSharedData.kernelPolledDataMask = originalPolledDataMask; return status);
++
++    return NV_OK;
++}
++
+ NV_STATUS
+ gpushareddataCtrlCmdRequestDataPoll_IMPL
+ (

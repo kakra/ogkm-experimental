@@ -1,0 +1,261 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Wed, 28 Oct 2026 14:17:44 +0100
+Subject: [PATCH] nvidia: add GPU utilization and VRAM usage to the hwmon
+ device
+
+Add four files to the "nvidia" hwmon device, named as on amdgpu:
+
+  gpu_busy_percent      graphics engine utilization, 0-100
+  mem_busy_percent      memory controller utilization, 0-100
+  mem_info_vram_total   total VRAM, in bytes
+  mem_info_vram_used    VRAM in use, in bytes
+
+With these, monitors can show the usual GPU panel values without NVML
+or nvidia-smi.
+
+Utilization comes from the perfDevUtil block of the RUSD page, which GSP
+fills under NV00DE_RUSD_POLL_PERF; that bit is added to the hwmon poll
+mask.
+
+Free VRAM comes from pmaMemoryInfo, which the CPU RM updates from the
+PMA stats callback on every allocation and free, so it is always current
+and needs no GSP polling: reading only the VRAM files does not start
+polling, and their timestamps are left out of the heartbeat used to
+detect that GSP stopped polling. The total is the whole framebuffer, the
+same value as NV2080_CTRL_FB_INFO_INDEX_TOTAL_RAM_SIZE (nvidia-smi's
+"Total"), and "used" is total minus free, so like on amdgpu it includes
+the memory RM reserves for itself outside PMA (nvidia-smi's "Reserved").
+The VRAM files are not provided while MIG is enabled.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit c68687e4a5a2d10d2f6cf9616c8c42e9313ab0c1)
+---
+ kernel-open/common/inc/nv.h               |  4 ++
+ kernel-open/nvidia/nv-hwmon.c             | 53 ++++++++++++++++++-----
+ src/nvidia/arch/nvalloc/unix/include/nv.h |  4 ++
+ src/nvidia/arch/nvalloc/unix/src/osapi.c  | 42 ++++++++++++++++++
+ 4 files changed, 93 insertions(+), 10 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv.h b/kernel-open/common/inc/nv.h
+index 4c48631a..d16b86ef 100644
+--- a/kernel-open/common/inc/nv.h
++++ b/kernel-open/common/inc/nv.h
+@@ -792,6 +792,10 @@ typedef enum
+     NV_HWMON_SENSOR_CLOCK_MEMORY,       /* Hz */
+     NV_HWMON_SENSOR_FAN0,               /* RPM */
+     NV_HWMON_SENSOR_FAN1,               /* RPM */
++    NV_HWMON_SENSOR_GPU_BUSY,           /* percent */
++    NV_HWMON_SENSOR_MEM_BUSY,           /* percent */
++    NV_HWMON_SENSOR_VRAM_TOTAL,         /* bytes, kept current by RM, not polled */
++    NV_HWMON_SENSOR_VRAM_USED,          /* bytes, kept current by RM, not polled */
+     NV_HWMON_SENSOR_COUNT
+ } nv_hwmon_sensor_t;
+ 
+diff --git a/kernel-open/nvidia/nv-hwmon.c b/kernel-open/nvidia/nv-hwmon.c
+index cefff809..71219f46 100644
+--- a/kernel-open/nvidia/nv-hwmon.c
++++ b/kernel-open/nvidia/nv-hwmon.c
+@@ -27,7 +27,8 @@
+  * The values come from the RM user shared data (RUSD) page, which GSP fills
+  * while someone asks it to poll. Reading the page is lockless and never
+  * touches the GPU. Polling is requested on the first read and stopped again
+- * NV_HWMON_IDLE_TIMEOUT after the last one. While the GPU is runtime
++ * NV_HWMON_IDLE_TIMEOUT after the last one. VRAM usage is kept in the page
++ * by RM on every allocation and needs no polling. While the GPU is runtime
+  * suspended the sensors return -ENODATA instead of waking it.
+  *
+  * The device is registered only while the adapter is initialized, so a read
+@@ -61,6 +62,13 @@ static bool nv_hwmon_enable = true;
+ module_param_named(hwmon, nv_hwmon_enable, bool, 0444);
+ MODULE_PARM_DESC(hwmon, "Register a hwmon device with the GPU sensors (default: 1).");
+ 
++/* VRAM usage is kept current by RM itself; everything else needs GSP polling */
++static NvBool nv_hwmon_sensor_polled(unsigned int sensor)
++{
++    return (sensor != NV_HWMON_SENSOR_VRAM_TOTAL) &&
++           (sensor != NV_HWMON_SENSOR_VRAM_USED);
++}
++
+ static NV_STATUS nv_hwmon_set_polling(nv_linux_state_t *nvl, NvBool enable, NvBool force)
+ {
+     nvidia_stack_t *sp = NULL;
+@@ -98,7 +106,10 @@ static int nv_hwmon_snapshot(nv_linux_state_t *nvl,
+     *heartbeat = 0;
+     for (i = 0; i < NV_HWMON_SENSOR_COUNT; i++)
+     {
+-        *heartbeat += readings[i].timestamp;
++        if (nv_hwmon_sensor_polled(i))
++        {
++            *heartbeat += readings[i].timestamp;
++        }
+     }
+ 
+     return 0;
+@@ -151,8 +162,6 @@ static int nv_hwmon_get(nv_linux_state_t *nvl, nv_hwmon_sensor_t sensor, long *v
+         return -ENODATA;
+     }
+ 
+-    hw->last_read = jiffies;
+-
+     /* Taken before polling starts so the first new sample counts as fresh */
+     rc = nv_hwmon_snapshot(nvl, readings, &heartbeat);
+     if (rc != 0)
+@@ -160,6 +169,13 @@ static int nv_hwmon_get(nv_linux_state_t *nvl, nv_hwmon_sensor_t sensor, long *v
+         return rc;
+     }
+ 
++    if (!nv_hwmon_sensor_polled(sensor))
++    {
++        goto out;
++    }
++
++    hw->last_read = jiffies;
++
+     if (!hw->polling)
+     {
+         if (nv_hwmon_set_polling(nvl, NV_TRUE, NV_FALSE) != NV_OK)
+@@ -211,6 +227,7 @@ static int nv_hwmon_get(nv_linux_state_t *nvl, nv_hwmon_sensor_t sensor, long *v
+         hw->stale = NV_FALSE;
+     }
+ 
++out:
+     if (readings[sensor].timestamp == 0)
+     {
+         return -ENODATA;
+@@ -370,10 +387,14 @@ static const struct hwmon_chip_info nv_hwmon_chip_info = {
+     .info = nv_hwmon_info,
+ };
+ 
+-/* hwmon has no frequency sensor type; amdgpu uses freqN_input/label too */
+-static ssize_t nv_hwmon_freq_show(struct device *dev,
+-                                  struct device_attribute *attr,
+-                                  char *buf)
++/*
++ * hwmon has no frequency, utilization or memory sensor types. The names
++ * follow amdgpu: freqN_input/label on its hwmon device, the busy and VRAM
++ * files on its PCI device.
++ */
++static ssize_t nv_hwmon_value_show(struct device *dev,
++                                   struct device_attribute *attr,
++                                   char *buf)
+ {
+     nv_linux_state_t *nvl = dev_get_drvdata(dev);
+     long val;
+@@ -401,20 +422,32 @@ static ssize_t nv_hwmon_freq_label_show(struct device *dev,
+                      (sensor == NV_HWMON_SENSOR_CLOCK_GRAPHICS) ? "gpu" : "mem");
+ }
+ 
+-static SENSOR_DEVICE_ATTR(freq1_input, 0444, nv_hwmon_freq_show, NULL,
++static SENSOR_DEVICE_ATTR(freq1_input, 0444, nv_hwmon_value_show, NULL,
+                           NV_HWMON_SENSOR_CLOCK_GRAPHICS);
+ static SENSOR_DEVICE_ATTR(freq1_label, 0444, nv_hwmon_freq_label_show, NULL,
+                           NV_HWMON_SENSOR_CLOCK_GRAPHICS);
+-static SENSOR_DEVICE_ATTR(freq2_input, 0444, nv_hwmon_freq_show, NULL,
++static SENSOR_DEVICE_ATTR(freq2_input, 0444, nv_hwmon_value_show, NULL,
+                           NV_HWMON_SENSOR_CLOCK_MEMORY);
+ static SENSOR_DEVICE_ATTR(freq2_label, 0444, nv_hwmon_freq_label_show, NULL,
+                           NV_HWMON_SENSOR_CLOCK_MEMORY);
++static SENSOR_DEVICE_ATTR(gpu_busy_percent, 0444, nv_hwmon_value_show, NULL,
++                          NV_HWMON_SENSOR_GPU_BUSY);
++static SENSOR_DEVICE_ATTR(mem_busy_percent, 0444, nv_hwmon_value_show, NULL,
++                          NV_HWMON_SENSOR_MEM_BUSY);
++static SENSOR_DEVICE_ATTR(mem_info_vram_total, 0444, nv_hwmon_value_show, NULL,
++                          NV_HWMON_SENSOR_VRAM_TOTAL);
++static SENSOR_DEVICE_ATTR(mem_info_vram_used, 0444, nv_hwmon_value_show, NULL,
++                          NV_HWMON_SENSOR_VRAM_USED);
+ 
+ static struct attribute *nv_hwmon_attrs[] = {
+     &sensor_dev_attr_freq1_input.dev_attr.attr,
+     &sensor_dev_attr_freq1_label.dev_attr.attr,
+     &sensor_dev_attr_freq2_input.dev_attr.attr,
+     &sensor_dev_attr_freq2_label.dev_attr.attr,
++    &sensor_dev_attr_gpu_busy_percent.dev_attr.attr,
++    &sensor_dev_attr_mem_busy_percent.dev_attr.attr,
++    &sensor_dev_attr_mem_info_vram_total.dev_attr.attr,
++    &sensor_dev_attr_mem_info_vram_used.dev_attr.attr,
+     NULL
+ };
+ 
+diff --git a/src/nvidia/arch/nvalloc/unix/include/nv.h b/src/nvidia/arch/nvalloc/unix/include/nv.h
+index 9d7e126f..15b59268 100644
+--- a/src/nvidia/arch/nvalloc/unix/include/nv.h
++++ b/src/nvidia/arch/nvalloc/unix/include/nv.h
+@@ -792,6 +792,10 @@ typedef enum
+     NV_HWMON_SENSOR_CLOCK_MEMORY,       /* Hz */
+     NV_HWMON_SENSOR_FAN0,               /* RPM */
+     NV_HWMON_SENSOR_FAN1,               /* RPM */
++    NV_HWMON_SENSOR_GPU_BUSY,           /* percent */
++    NV_HWMON_SENSOR_MEM_BUSY,           /* percent */
++    NV_HWMON_SENSOR_VRAM_TOTAL,         /* bytes, kept current by RM, not polled */
++    NV_HWMON_SENSOR_VRAM_USED,          /* bytes, kept current by RM, not polled */
+     NV_HWMON_SENSOR_COUNT
+ } nv_hwmon_sensor_t;
+ 
+diff --git a/src/nvidia/arch/nvalloc/unix/src/osapi.c b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+index 8310c432..110438cc 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/osapi.c
++++ b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+@@ -4357,6 +4357,7 @@ void NV_API_CALL rm_request_dnotifier_state(
+ }
+ 
+ #define RM_HWMON_POLLED_DATA_MASK (NV00DE_RUSD_POLL_CLOCK |   \
++                                   NV00DE_RUSD_POLL_PERF |    \
+                                    NV00DE_RUSD_POLL_POWER |   \
+                                    NV00DE_RUSD_POLL_THERMAL | \
+                                    NV00DE_RUSD_POLL_FAN)
+@@ -4440,6 +4441,8 @@ void NV_API_CALL rm_hwmon_read(
+     RUSD_POWER_LIMITS    powerLimit;
+     RUSD_CLK_PUBLIC_DOMAIN_INFOS clocks;
+     RUSD_FAN_COOLER_STATUS fans;
++    RUSD_PERF_DEVICE_UTILIZATION util;
++    RUSD_PMA_MEMORY_INFO pmaInfo;
+     NvU32                i;
+ 
+     NV_ENTER_RM_RUNTIME(sp,fp);
+@@ -4518,6 +4521,45 @@ void NV_API_CALL rm_hwmon_read(
+         }
+     }
+ 
++    // An idle GPU reads 0 % busy, so utilization is reported whenever the data is valid
++    if (RUSD_READ_DATA(pSharedData, perfDevUtil, &util))
++    {
++        RM_HWMON_SET(NV_HWMON_SENSOR_GPU_BUSY, util.lastModifiedTimestamp,
++                     NV_MIN(util.info.gpuPercentBusy, 100));
++        RM_HWMON_SET(NV_HWMON_SENSOR_MEM_BUSY, util.lastModifiedTimestamp,
++                     NV_MIN(util.info.memoryPercentBusy, 100));
++    }
++
++    //
++    // Free memory is updated by the CPU RM PMA on every allocation and free,
++    // not by GSP polling. The total is the whole FB as reported by
++    // NV2080_CTRL_FB_INFO_INDEX_TOTAL_RAM_SIZE (fixed after init), so "used"
++    // includes what RM reserves outside PMA, as on amdgpu.
++    //
++    if (!IS_MIG_ENABLED(pGpu) &&
++        RUSD_READ_DATA(pSharedData, pmaMemoryInfo, &pmaInfo))
++    {
++        MemoryManager *pMemoryManager = GPU_GET_MEMORY_MANAGER(pGpu);
++        KernelMemorySystem *pKernelMemorySystem = GPU_GET_KERNEL_MEMORY_SYSTEM(pGpu);
++        NvU64 fbTotal = 0;
++
++        if ((pMemoryManager != NULL) && (pKernelMemorySystem != NULL))
++        {
++            fbTotal = memmgrGetTotalRamSizeBytes(pGpu, pMemoryManager, pKernelMemorySystem,
++                                                 NULL, NULL, NV_FALSE);
++        }
++
++        if ((pmaInfo.totalPmaMemory != 0) &&
++            (pmaInfo.totalPmaMemory <= fbTotal) &&
++            (pmaInfo.freePmaMemory <= pmaInfo.totalPmaMemory))
++        {
++            RM_HWMON_SET(NV_HWMON_SENSOR_VRAM_TOTAL, pmaInfo.lastModifiedTimestamp,
++                         (NvS64)fbTotal);
++            RM_HWMON_SET(NV_HWMON_SENSOR_VRAM_USED, pmaInfo.lastModifiedTimestamp,
++                         (NvS64)(fbTotal - pmaInfo.freePmaMemory));
++        }
++    }
++
+ #undef RM_HWMON_SET
+ 
+ done:
