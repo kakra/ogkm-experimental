@@ -15,19 +15,13 @@ already does for the physical address array, and fail the mapping if the
 table covers too few pages. Also return an NV_STATUS rather than -EINVAL
 when a large import can't use a single submap on old kernels.
 
-Rebased onto 620.85.02: upstream turned nv_load_dma_map_scatterlist()
-into an NV_STATUS function that always returns NV_OK, without the page
-count bound. The bound stays; the function now returns
-NV_ERR_INVALID_STATE when the table doesn't cover exactly the memdesc's
-page count, and the caller logs that before unmapping.
-
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- kernel-open/nvidia/nv-dma.c | 14 +++++++++++---
- 1 file changed, 11 insertions(+), 3 deletions(-)
+ kernel-open/nvidia/nv-dma.c | 17 +++++++++++++++--
+ 1 file changed, 15 insertions(+), 2 deletions(-)
 
 diff --git a/kernel-open/nvidia/nv-dma.c b/kernel-open/nvidia/nv-dma.c
-index fe1f7d4f..ee15b19c 100644
+index fe1f7d4f..567e493f 100644
 --- a/kernel-open/nvidia/nv-dma.c
 +++ b/kernel-open/nvidia/nv-dma.c
 @@ -180,7 +180,7 @@ NV_STATUS nv_create_dma_map_scatterlist(nv_dma_map_t *dma_map)
@@ -44,8 +38,8 @@ index fe1f7d4f..ee15b19c 100644
  }
  
 +/*
-+ * Fails with NV_ERR_INVALID_STATE if the scatterlist doesn't cover exactly
-+ * dma_map->page_count pages; never writes more entries than that.
++ * Fills va_array with at most dma_map->page_count addresses; fails if the
++ * mapping covers fewer pages than that.
 + */
  static NV_STATUS nv_load_dma_map_scatterlist(
      nv_dma_map_t *dma_map,
@@ -60,22 +54,18 @@ index fe1f7d4f..ee15b19c 100644
                   sg_off += PAGE_SIZE, l++, k++)
              {
                  va_array[l] = sg_addr + sg_off;
-@@ -352,7 +357,7 @@ static NV_STATUS nv_load_dma_map_scatterlist(
+@@ -352,6 +357,14 @@ static NV_STATUS nv_load_dma_map_scatterlist(
          }
      }
  
--    return NV_OK;
-+    return (l == dma_map->page_count) ? NV_OK : NV_ERR_INVALID_STATE;
++    if (l != dma_map->page_count)
++    {
++        nv_printf(NV_DBG_ERRORS,
++                  "NVRM: DMA mapping covers %llu pages, expected %llu\n",
++                  l, dma_map->page_count);
++        return NV_ERR_INVALID_STATE;
++    }
++
+     return NV_OK;
  }
  
- static NV_STATUS nv_dma_map_scatterlist(
-@@ -384,6 +389,9 @@ static NV_STATUS nv_dma_map_scatterlist(
-     status = nv_load_dma_map_scatterlist(dma_map, va_array);
-     if (status != NV_OK)
-     {
-+        NV_DMA_DEV_PRINTF(NV_DBG_ERRORS, dma_dev,
-+                "DMA mapping doesn't cover the expected %llu pages\n",
-+                dma_map->page_count);
-         nv_dma_unmap_scatterlist(dma_map);
-         return status;
-     }

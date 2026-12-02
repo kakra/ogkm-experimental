@@ -20,10 +20,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 40 insertions(+)
 
 diff --git a/kernel-open/nvidia/nv-dma.c b/kernel-open/nvidia/nv-dma.c
-index ee15b19c..dc4a1e3c 100644
+index 567e493f..540d0aa5 100644
 --- a/kernel-open/nvidia/nv-dma.c
 +++ b/kernel-open/nvidia/nv-dma.c
-@@ -624,6 +624,38 @@ static NV_STATUS NV_API_CALL nv_dma_unmap_pages(
+@@ -629,6 +629,38 @@ static NV_STATUS NV_API_CALL nv_dma_unmap_pages(
      return NV_OK;
  }
  
@@ -62,7 +62,7 @@ index ee15b19c..dc4a1e3c 100644
  /*
   * Wrappers used for DMA-remapping an nv_alloc_t during transition to more
   * generic interfaces.
-@@ -689,6 +721,14 @@ NV_STATUS NV_API_CALL nv_dma_map_alloc
+@@ -694,6 +726,14 @@ NV_STATUS NV_API_CALL nv_dma_map_alloc
      /* If we have an imported SGT, just use that directly. */
      if (at && at->import_sgt)
      {
