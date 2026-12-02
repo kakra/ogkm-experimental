@@ -31,9 +31,9 @@ Changed in the rebase:
 - 133 (limit the DMA address array writes to the total page count, Tom
   Englund): upstream turned `nv_load_dma_map_scatterlist()` into an
   `NV_STATUS` function, still without a bound on the total page count.
-  The bound stays; the function now fails with `NV_ERR_INVALID_STATE`
-  when the table doesn't cover exactly the memdesc's page count. Commit
-  message adjusted.
+  The bound stays; the function now logs the covered and the expected
+  page count and fails with `NV_ERR_INVALID_STATE` when the table covers
+  fewer pages. Taken from Tom's rebase of his branch.
 - 21 (let kernel clients release references during GPU removal): context
   only.
 
