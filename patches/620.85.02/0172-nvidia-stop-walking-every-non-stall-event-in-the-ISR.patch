@@ -73,10 +73,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  9 files changed, 850 insertions(+), 86 deletions(-)
 
 diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
-index 262cc9ce..73eff1fd 100644
+index 5261a04d..75e90c16 100644
 --- a/kernel-open/common/inc/nv-linux.h
 +++ b/kernel-open/common/inc/nv-linux.h
-@@ -1535,6 +1535,12 @@ typedef struct
+@@ -1541,6 +1541,12 @@ typedef struct
      NvBool dataless_event_pending;
      nv_spinlock_t fp_lock;
      wait_queue_head_t waitqueue;

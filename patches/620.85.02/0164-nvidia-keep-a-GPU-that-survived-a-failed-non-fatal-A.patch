@@ -31,10 +31,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 78 insertions(+)
 
 diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
-index cfb7d3ff..912f166b 100644
+index 7cad8b32..894435a7 100644
 --- a/kernel-open/common/inc/nv-linux.h
 +++ b/kernel-open/common/inc/nv-linux.h
-@@ -1457,6 +1457,9 @@ typedef struct nv_linux_state_s {
+@@ -1463,6 +1463,9 @@ typedef struct nv_linux_state_s {
  
      /* Suppress duplicate TDISP XIDs from one PCI recovery event. */
      atomic_t tdisp_aer_reported;

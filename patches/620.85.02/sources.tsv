@@ -75,7 +75,7 @@ nvidia: fail fast on big-page sysmem attempts that RM retries itself	own
 nvidia-uvm: fail fast on the first big-page sysmem attempt	own
 nvidia: don't log fail-fast sysmem allocation failures as errors	own
 nvidia: retry explicit big-page sysmem allocations with smaller pages	own
-nvidia: don't retry high-order kmalloc in os_alloc_mem()	own
+nvidia: don't reclaim or compact for high-order kmalloc in os_alloc_mem()	own
 nvidia: zero os_alloc_mem() allocations	own
 nvidia: fix MemoryMapper worker refcount race and waiter callback UAF	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: wait for in-flight semaphore surface callbacks before freeing the fence context	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)

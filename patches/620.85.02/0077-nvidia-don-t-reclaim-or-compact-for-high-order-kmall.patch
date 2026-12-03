@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Kai Krakow <kai@kaishome.de>
 Date: Mon, 26 Oct 2026 20:35:37 +0000
-Subject: [PATCH] nvidia: don't retry high-order kmalloc in os_alloc_mem()
+Subject: [PATCH] nvidia: don't reclaim or compact for high-order kmalloc in
+ os_alloc_mem()
 
 os_alloc_mem() uses kmalloc() with __GFP_RETRY_MAYFAIL for sizes up
 to KMALLOC_LIMIT (128 KiB) and only falls back to vmalloc when that
@@ -15,24 +16,38 @@ RM locks, e.g. the page arrays of memory descriptors and the page array
 in nv_set_memory_type(), so the stall can also block other RM clients
 and display event handling.
 
-Use __GFP_NORETRY | __GFP_NOWARN above PAGE_SIZE, like kvmalloc() does.
-Allocations up to PAGE_SIZE keep __GFP_RETRY_MAYFAIL.
+__GFP_NORETRY alone is not enough: it still runs one round of direct
+compaction. The control call path copies its parameters in with
+os_alloc_mem() (rmapiParamsAcquire()), and an NVML poller (MangoHud)
+went into direct compaction for order-2 blocks 338 times in a 24 minute
+game session there.
+
+Above PAGE_SIZE, try kmalloc() without __GFP_DIRECT_RECLAIM, so it
+only takes a block that is free right away and wakes kswapd and
+kcompactd otherwise, and fall back to vmalloc. Allocations up to
+PAGE_SIZE keep __GFP_RETRY_MAYFAIL.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- kernel-open/common/inc/nv-linux.h |  8 ++++++++
+ kernel-open/common/inc/nv-linux.h | 14 ++++++++++++++
  kernel-open/nvidia/os-interface.c | 11 ++++++++++-
- 2 files changed, 18 insertions(+), 1 deletion(-)
+ 2 files changed, 24 insertions(+), 1 deletion(-)
 
 diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
-index e87e204c..a172bcf5 100644
+index e87e204c..5967c2bd 100644
 --- a/kernel-open/common/inc/nv-linux.h
 +++ b/kernel-open/common/inc/nv-linux.h
-@@ -455,6 +455,14 @@ static NvBool nv_numa_node_has_memory(int node_id)
+@@ -455,6 +455,20 @@ static NvBool nv_numa_node_has_memory(int node_id)
          NV_MEMDBG_ADD(ptr, size);             \
      }
  
-+#define NV_GFP_NORETRY (NV_GFP_KERNEL | __GFP_NORETRY | __GFP_NOWARN)
++/*
++ * For high-order kmalloc() with a vmalloc fallback: no direct reclaim or
++ * compaction at all, the caller would stall for a block it does not need.
++ * kswapd and kcompactd are still woken for the order.
++ */
++#define NV_GFP_NORETRY ((NV_GFP_KERNEL | __GFP_NORETRY | __GFP_NOWARN) & \
++                        ~__GFP_DIRECT_RECLAIM)
 +
 +#define NV_KMALLOC_NORETRY(ptr, size) \
 +    { \

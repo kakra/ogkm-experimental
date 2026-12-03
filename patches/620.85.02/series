@@ -74,7 +74,7 @@
 0074-nvidia-uvm-fail-fast-on-the-first-big-page-sysmem-at.patch
 0075-nvidia-don-t-log-fail-fast-sysmem-allocation-failure.patch
 0076-nvidia-retry-explicit-big-page-sysmem-allocations-wi.patch
-0077-nvidia-don-t-retry-high-order-kmalloc-in-os_alloc_me.patch
+0077-nvidia-don-t-reclaim-or-compact-for-high-order-kmall.patch
 0078-nvidia-zero-os_alloc_mem-allocations.patch
 0079-nvidia-fix-MemoryMapper-worker-refcount-race-and-wai.patch
 0080-nvidia-drm-wait-for-in-flight-semaphore-surface-call.patch

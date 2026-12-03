@@ -7,6 +7,18 @@ numbers refer to `patches/<release>/README.md`.
 
 Fork branch `ogkm/620.85.02`, 172 patches on the upstream tag `620.85.02`.
 
+### 2026-12-03: no direct compaction for high-order `os_alloc_mem()` (172)
+
+Head `f821d5e3`. Patch 77 (own) now drops `__GFP_DIRECT_RECLAIM` for the
+kmalloc attempt above `PAGE_SIZE` instead of only adding
+`__GFP_NORETRY`, which still ran one round of direct compaction. Measured
+on [the test system](docs/system.md) with bpftrace: MangoHud's NVML
+thread went into direct compaction for order-2 blocks 338 times in a
+24 minute ETS2 session, through the control call parameter copy-in
+(`rmapiParamsAcquire()` → `os_alloc_mem()`). Now the allocation takes a
+free block or falls back to vmalloc right away; kswapd and kcompactd are
+still woken. All five modules build against Linux 7.3.7 (`tools/check-series.sh --build`). Built, not tested yet.
+
 ### 2026-12-02: move to 620.85.02 (172)
 
 Head `0b5d718a`. The changes in the kernel modules are described in

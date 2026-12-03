@@ -54,10 +54,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  create mode 100644 kernel-open/nvidia/nv-hwmon.c
 
 diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
-index 912f166b..262cc9ce 100644
+index 894435a7..5261a04d 100644
 --- a/kernel-open/common/inc/nv-linux.h
 +++ b/kernel-open/common/inc/nv-linux.h
-@@ -1260,6 +1260,23 @@ struct nv_cxl {
+@@ -1266,6 +1266,23 @@ struct nv_cxl {
  };
  #endif
  
@@ -81,7 +81,7 @@ index 912f166b..262cc9ce 100644
  typedef struct nv_linux_state_s {
      nv_state_t nv_state;
  
-@@ -1460,6 +1477,7 @@ typedef struct nv_linux_state_s {
+@@ -1466,6 +1483,7 @@ typedef struct nv_linux_state_s {
  
      /* The GPU was intact when the last non-fatal PCIe error was reported */
      NvBool pcie_nonfatal_intact;

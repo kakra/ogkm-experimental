@@ -34,10 +34,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 27 insertions(+), 4 deletions(-)
 
 diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
-index a172bcf5..cfb7d3ff 100644
+index 5967c2bd..7cad8b32 100644
 --- a/kernel-open/common/inc/nv-linux.h
 +++ b/kernel-open/common/inc/nv-linux.h
-@@ -463,6 +463,24 @@ static NvBool nv_numa_node_has_memory(int node_id)
+@@ -469,6 +469,24 @@ static NvBool nv_numa_node_has_memory(int node_id)
          NV_MEMDBG_ADD(ptr, size);              \
      }
  

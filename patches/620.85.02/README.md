@@ -84,7 +84,7 @@ Apply with `git am patches/620.85.02/*.patch` on the upstream tag `620.85.02`.
 | 74 | [nvidia-uvm: fail fast on the first big-page sysmem attempt](0074-nvidia-uvm-fail-fast-on-the-first-big-page-sysmem-at.patch) | Kai Krakow | own |
 | 75 | [nvidia: don't log fail-fast sysmem allocation failures as errors](0075-nvidia-don-t-log-fail-fast-sysmem-allocation-failure.patch) | Kai Krakow | own |
 | 76 | [nvidia: retry explicit big-page sysmem allocations with smaller pages](0076-nvidia-retry-explicit-big-page-sysmem-allocations-wi.patch) | Kai Krakow | own |
-| 77 | [nvidia: don't retry high-order kmalloc in os_alloc_mem()](0077-nvidia-don-t-retry-high-order-kmalloc-in-os_alloc_me.patch) | Kai Krakow | own |
+| 77 | [nvidia: don't reclaim or compact for high-order kmalloc in os_alloc_mem()](0077-nvidia-don-t-reclaim-or-compact-for-high-order-kmall.patch) | Kai Krakow | own |
 | 78 | [nvidia: zero os_alloc_mem() allocations](0078-nvidia-zero-os_alloc_mem-allocations.patch) | Kai Krakow | own |
 | 79 | [nvidia: fix MemoryMapper worker refcount race and waiter callback UAF](0079-nvidia-fix-MemoryMapper-worker-refcount-race-and-wai.patch) | Tom Englund | [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) |
 | 80 | [nvidia-drm: wait for in-flight semaphore surface callbacks before freeing the fence context](0080-nvidia-drm-wait-for-in-flight-semaphore-surface-call.patch) | Tom Englund | [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) |
