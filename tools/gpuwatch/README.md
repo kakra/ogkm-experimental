@@ -403,6 +403,11 @@ game, and gpuwatch:
 - Games' own launchers: `EDLaunch.exe` (Elite Dangerous)
 - Embedded browsers: `CefSharp.BrowserSubprocess.exe`,
   `msedgewebview2.exe`, `QtWebEngineProcess`, `QtWebEngineProcess.exe`
+- Editors that present only on demand: `zed-editor`, `zed`, `lapce`,
+  `neovide`
+- Lock screens, logout dialogs and login greeters: `kscreenlocker_greet`,
+  `ksmserver-logout-greeter`, `plasma-login-greeter`, `sddm-greeter`,
+  `sddm-greeter-qt6`, `lightdm-gtk-greeter`, `slick-greeter`
 - `gpuwatch`
 
 More can be listed in `~/.config/ogkm/gpuwatch-layer.conf`, and one of

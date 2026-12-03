@@ -23,6 +23,8 @@ private slots:
         const auto names = blacklistFrom(std::string());
         QVERIFY(leftOut(names, "zed-editor", "zed-editor"));
         QVERIFY(!leftOut(blacklistFrom("allow=zed-editor\n"), "zed-editor", "zed-editor"));
+        // comm is cut to 15 characters; the executable's name still matches.
+        QVERIFY(leftOut(names, "kscreenlocker_g", "kscreenlocker_greet"));
     }
     void readsTheConfiguration()
     {
