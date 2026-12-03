@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Wed, 2 Dec 2026 23:56:33 +0100
+Subject: [PATCH] nvidia-drm: keep vblank tracking going during fixed-refresh
+ cursor moves
+
+On a fixed-refresh CRTC an atomic commit that only moves the cursor can
+complete without a hardware flip event, and nv_drm_atomic_commit()
+sends its flip event right away. Nothing holds a vblank reference for
+it, so with nvidia_drm.vblank=1 the vblank interrupt is turned off once
+primary flips stop, even while the cursor keeps moving. From then on the
+vblank count and timestamp stop advancing and every cursor move event
+carries those of the last vblank before the interrupt went off; clients
+that schedule from these timestamps get a stale phase.
+
+For an immediately completed commit that moves the cursor without
+changing its framebuffer, take a vblank reference around sending the
+event. Enabling the interrupt brings the count and time up to date
+(drm_update_vblank_count() through our get_vblank_timestamp hook), and
+the reference renews the vblank off delay while the moves continue.
+Completion stays immediate: waiting for the next refresh could hold up
+independent primary commits. Before the first vblank interrupt the
+existing fallback timestamp is still used, and when the event is
+deferred behind events waiting for their vblank,
+nv_drm_crtc_defer_flip_to_pending() takes its own reference as before.
+
+VRR CRTCs, cursor framebuffer changes and layer flips are unchanged.
+
+Adapted from upstream PR 1617 to our deferred flip event handling.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 4c88ddc49f1dad4490497df52bf0c0085a77105a)
+---
+ kernel-open/nvidia-drm/nvidia-drm-modeset.c | 47 +++++++++++++++++++++
+ 1 file changed, 47 insertions(+)
+
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-modeset.c b/kernel-open/nvidia-drm/nvidia-drm-modeset.c
+index 0f907e6c..3fef17b2 100644
+--- a/kernel-open/nvidia-drm/nvidia-drm-modeset.c
++++ b/kernel-open/nvidia-drm/nvidia-drm-modeset.c
+@@ -1219,6 +1219,31 @@ static void nv_drm_queue_held_fbs(struct nv_drm_device *nv_dev,
+     mod_delayed_work(nv_drm_percpu_wq, &nv_dev->held_fbs_work, 0);
+ }
+ 
++/*
++ * Whether the commit, already swapped in, only moved the cursor of crtc
++ * without changing its framebuffer.
++ */
++static bool nv_drm_cursor_moved(struct drm_crtc *crtc,
++                                nv_drm_atomic_state_base_t *state)
++{
++    const struct drm_plane_state *old_cursor, *new_cursor;
++
++    if (crtc->cursor == NULL) {
++        return false;
++    }
++
++    old_cursor = drm_atomic_get_old_plane_state(state, crtc->cursor);
++    if (old_cursor == NULL || old_cursor->crtc != crtc ||
++        old_cursor->fb == NULL) {
++        return false;
++    }
++
++    new_cursor = crtc->cursor->state;
++    return new_cursor->crtc == crtc && new_cursor->fb == old_cursor->fb &&
++           (new_cursor->crtc_x != old_cursor->crtc_x ||
++            new_cursor->crtc_y != old_cursor->crtc_y);
++}
++
+ int nv_drm_atomic_commit(struct drm_device *dev,
+                          nv_drm_atomic_state_base_t *state,
+                          bool nonblock)
+@@ -1370,6 +1395,24 @@ int nv_drm_atomic_commit(struct drm_device *dev,
+         }
+ 
+         if (nv_new_crtc_state->nv_flip != NULL) {
++            bool vblank_ref = false;
++
++            /*
++             * A cursor move can complete without a layer flip, so nothing
++             * keeps vblank interrupts on while only the cursor moves. Once
++             * they are off, the vblank count and time stop advancing and the
++             * event below would carry those of the last vblank before that.
++             * Taking a reference brings them up to date and keeps the
++             * interrupts on while the moves continue.
++             */
++            if (nv_drm_vblank_module_param &&
++                nv_new_crtc_state->nv_flip->event != NULL &&
++                crtc_state->active && crtc->state->active &&
++                !__nv_drm_crtc_state_vrr_enabled(crtc->state) &&
++                nv_drm_cursor_moved(crtc, state)) {
++                vblank_ref = drm_crtc_vblank_get(crtc) == 0;
++            }
++
+             /*
+              * Then, if no more pending flips for this crtc, deliver event for the
+              * current flip.
+@@ -1385,6 +1428,10 @@ int nv_drm_atomic_commit(struct drm_device *dev,
+             }
+             spin_unlock(&dev->event_lock);
+ 
++            if (vblank_ref) {
++                drm_crtc_vblank_put(crtc);
++            }
++
+             nv_drm_free(nv_new_crtc_state->nv_flip);
+             nv_new_crtc_state->nv_flip = NULL;
+         }

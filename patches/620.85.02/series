@@ -169,4 +169,6 @@
 0169-nvidia-count-the-hits-of-series-fixes-in-procfs.patch
 0170-nvkms-restore-MSA_TIMING_PAR_IGNORE_EN-after-link-tr.patch
 0171-nvidia-don-t-take-the-console-lock-for-PM-once-the-f.patch
-0172-nvidia-stop-walking-every-non-stall-event-in-the-ISR.patch
+0172-nvidia-drm-check-sync_file_create-for-NULL.patch
+0173-nvidia-drm-keep-vblank-tracking-going-during-fixed-r.patch
+0174-nvidia-stop-walking-every-non-stall-event-in-the-ISR.patch

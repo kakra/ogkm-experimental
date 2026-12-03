@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Wed, 2 Dec 2026 23:55:02 +0100
+Subject: [PATCH] nvidia-drm: check sync_file_create() for NULL
+
+sync_file_create() returns NULL on failure, never an ERR_PTR.
+nv_drm_create_sync_file() checked IS_ERR(), so a failed allocation went
+on to fd_install(fd, sync->file) and dereferenced NULL. It fails with
+-ENFILE once the system file table is full, which an unprivileged
+process can arrange; the next ioctl that turns a fence into an fd, such
+as DRM_IOCTL_NVIDIA_SEMSURF_FENCE_CREATE, then oopses. Check for NULL,
+release the reserved fd and return -ENOMEM. Both callers in
+nvidia-drm-fence.c handle a negative return.
+
+nvkms_syncpt_op() already checked for NULL in the
+NVKMS_SYNCPT_OP_ID_AND_THRESH_TO_FD case but leaked the fd it had
+reserved. Release it.
+
+Taken from upstream PR 1606.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+(cherry picked from commit 18f5c0972517b4e19a77486ae883b5bd944e6fd7)
+---
+ kernel-open/nvidia-drm/nvidia-drm-os-interface.c  | 4 ++--
+ kernel-open/nvidia-modeset/nvidia-modeset-linux.c | 1 +
+ 2 files changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-os-interface.c b/kernel-open/nvidia-drm/nvidia-drm-os-interface.c
+index 945d7929..6ebb471f 100644
+--- a/kernel-open/nvidia-drm/nvidia-drm-os-interface.c
++++ b/kernel-open/nvidia-drm/nvidia-drm-os-interface.c
+@@ -279,9 +279,9 @@ int nv_drm_create_sync_file(struct dma_fence *fence)
+     /* sync_file_create() generates its own reference to the fence */
+     sync = sync_file_create(fence);
+ 
+-    if (IS_ERR(sync)) {
++    if (sync == NULL) {
+         put_unused_fd(fd);
+-        return PTR_ERR(sync);
++        return -ENOMEM;
+     }
+ 
+     fd_install(fd, sync->file);
+diff --git a/kernel-open/nvidia-modeset/nvidia-modeset-linux.c b/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
+index 3f33654d..10939752 100644
+--- a/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
++++ b/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
+@@ -539,6 +539,7 @@ NvBool nvkms_syncpt_op(
+         dma_fence_put(f);
+ 
+         if (!file) {
++            put_unused_fd(fd);
+             return NV_FALSE;
+         }
+ 
