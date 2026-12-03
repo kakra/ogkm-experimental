@@ -46,6 +46,8 @@ const std::vector<std::string> &builtInBlacklist()
         "EDLaunch.exe",
         // Embedded browsers of launchers.
         "CefSharp.BrowserSubprocess.exe", "msedgewebview2.exe", "QtWebEngineProcess", "QtWebEngineProcess.exe",
+        // Editors that present only on demand: their frame times mean nothing.
+        "zed-editor", "zed", "lapce", "neovide",
         // gpuwatch itself.
         "gpuwatch",
     };

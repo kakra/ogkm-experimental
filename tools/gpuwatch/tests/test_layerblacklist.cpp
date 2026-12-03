@@ -18,6 +18,12 @@ private slots:
         QVERIFY(leftOut(names, "steamwebhelper", ""));
         QVERIFY(!leftOut(names, "EliteDangerous6", "EliteDangerous64.exe"));
     }
+    void leavesOutEditors()
+    {
+        const auto names = blacklistFrom(std::string());
+        QVERIFY(leftOut(names, "zed-editor", "zed-editor"));
+        QVERIFY(!leftOut(blacklistFrom("allow=zed-editor\n"), "zed-editor", "zed-editor"));
+    }
     void readsTheConfiguration()
     {
         const auto names = blacklistFrom("# mine\n"
