@@ -88,6 +88,14 @@ std::vector<std::string> blacklistFrom(const std::string &config)
     return names;
 }
 
+bool allowedBy(const char *allow, const char *comm, const char *exe)
+{
+    if (!allow)
+        return false;
+    const std::string name = trim(allow);
+    return !name.empty() && (sameName(name, comm) || sameName(name, exe));
+}
+
 bool leftOut(const std::vector<std::string> &names, const char *comm, const char *exe)
 {
     return std::any_of(names.begin(), names.end(),

@@ -144,7 +144,9 @@ void initProcess()
         g_process.startTime = std::strtoull(p, nullptr, 10);
     }
 
-    g_process.blacklisted = gpuwatch_layer::leftOut(blacklist(), g_process.comm, g_process.exe);
+    g_process.blacklisted = gpuwatch_layer::leftOut(blacklist(), g_process.comm, g_process.exe)
+                            && !gpuwatch_layer::allowedBy(std::getenv("GPUWATCH_ALLOW"), g_process.comm,
+                                                          g_process.exe);
 
     // A child of fork() inherits the mappings but must not write into them.
     pthread_atfork(nullptr, nullptr, [] { g_forked.store(true, std::memory_order_relaxed); });

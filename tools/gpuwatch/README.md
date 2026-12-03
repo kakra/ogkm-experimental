@@ -420,6 +420,11 @@ blacklist=SomeLauncher.exe
 allow=EDLaunch.exe
 ```
 
+`GPUWATCH_ALLOW=<name>` in the environment lets one program in whatever
+the built-in list and the configuration say, e.g. a blacklisted shell
+that should be measured after all. It names one program only: children
+that inherit it stay left out unless they are that program.
+
 Only 64-bit applications are covered for now: 32-bit games under Proton
 need a 32-bit build of the layer, which the meson build does not provide
 yet.

@@ -19,4 +19,8 @@ std::vector<std::string> blacklistFrom(const std::string &config);
 // (the .exe under Wine) is one of the names.
 bool leftOut(const std::vector<std::string> &names, const char *comm, const char *exe);
 
+// Whether a process is let in whatever the lists say: allow is the value
+// of GPUWATCH_ALLOW, the name of one program (null or empty: none).
+bool allowedBy(const char *allow, const char *comm, const char *exe);
+
 } // namespace gpuwatch_layer

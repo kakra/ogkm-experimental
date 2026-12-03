@@ -26,6 +26,14 @@ private slots:
         // comm is cut to 15 characters; the executable's name still matches.
         QVERIFY(leftOut(names, "kscreenlocker_g", "kscreenlocker_greet"));
     }
+    void allowsOneProgramByEnvironment()
+    {
+        QVERIFY(allowedBy("gnome-shell", "gnome-shell", "gnome-shell"));
+        QVERIFY(allowedBy(" Gnome-Shell ", "gnome-shell", ""));
+        QVERIFY(!allowedBy("gnome-shell", "plasmashell", "plasmashell"));
+        QVERIFY(!allowedBy("", "", ""));
+        QVERIFY(!allowedBy(nullptr, "gnome-shell", "gnome-shell"));
+    }
     void readsTheConfiguration()
     {
         const auto names = blacklistFrom("# mine\n"
