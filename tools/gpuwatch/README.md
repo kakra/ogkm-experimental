@@ -426,9 +426,9 @@ the built-in list and the configuration say, e.g. a blacklisted shell
 that should be measured after all. It names one program only: children
 that inherit it stay left out unless they are that program.
 
-Only 64-bit applications are covered for now: 32-bit games under Proton
-need a 32-bit build of the layer, which the meson build does not provide
-yet.
+32-bit applications (older games under Proton, 32-bit native games)
+need the 32-bit build of the layer, see
+[32-bit builds](#32-bit-builds).
 
 ## Bottleneck
 
@@ -509,6 +509,29 @@ where `~/.local/bin` is not in the session's `PATH`):
 meson setup --prefix ~/.local build-install
 meson install -C build-install
 ```
+
+### 32-bit builds
+
+The Vulkan layer can be built for 32-bit x86 too, in a second build
+directory with the cross file `cross/x86-linux-gnu.ini`, on a multilib
+host with a 32-bit compiler runtime and the 32-bit `vulkan.pc` (Gentoo:
+`/usr/lib/pkgconfig`). It builds only the layer (`-Dapp=false`) and puts
+it into `lib/`. Both builds take `-Dmultilib=true`, which makes the
+manifest name `<prefix>/$LIB/libVkLayer_ogkm_gpuwatch.so`: the Vulkan
+loader keeps only one layer of a name, whatever the ABI of its library,
+and `$LIB`, which dlopen() expands, lets the one manifest serve both.
+
+```sh
+meson setup --prefix ~/.local -Dmultilib=true build-install
+meson setup --prefix ~/.local --cross-file cross/x86-linux-gnu.ini build-install32
+meson install -C build-install
+meson install -C build-install32
+```
+
+`$LIB` has to be what ld.so expands it to: `lib64` and `lib` on Gentoo
+and others with that layout (the defaults here); with Debian-style
+multiarch, set `libdir` to `lib/x86_64-linux-gnu` and
+`lib/i386-linux-gnu` and adjust `pkg_config_libdir` in the cross file.
 
 ### CPU power and the udev rule
 

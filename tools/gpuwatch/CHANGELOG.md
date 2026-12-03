@@ -35,7 +35,7 @@ Unreleased.
 - Client-side window decorations, light and dark colour schemes, a
   keep-above button, page screenshots with a footer (also copied to the
   clipboard), an icon and a desktop entry.
-- Vulkan layer `VK_LAYER_OGKM_gpuwatch` (implicit, 64-bit) that records
+- Vulkan layer `VK_LAYER_OGKM_gpuwatch` (implicit) that records
   every present without locks or system calls on the present path: frame
   time, waits of the presenting thread in acquire, present and fences,
   and the presenting thread. Shared with gpuwatch through one file per
@@ -44,6 +44,9 @@ Unreleased.
   in), more programs by a blacklist or `GPUWATCH_LAYER_DISABLE=1`.
 - GPU time per frame, measured by the layer with timestamp queries while
   gpuwatch reads, with counters that tell why a frame has no GPU time.
+- 32-bit build of the Vulkan layer with `cross/x86-linux-gnu.ini`
+  (`-Dapp=false`), and `-Dmultilib=true`, which points the manifest at
+  `<prefix>/$LIB/` so that one manifest serves both ABIs.
 - Frames card on the overview (frame rate and frame time) and a Frames
   page with the frame time and GPU time per frame, the frame rate as
   reference, and tiles for 1 % and 0.1 % low, slowest frame, GPU time,

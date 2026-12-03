@@ -5,6 +5,14 @@ project('gpuwatch', 'cpp',
   meson_version : '>= 0.63',
   default_options : ['cpp_std=c++17', 'warning_level=3', 'buildtype=debugoptimized', 'b_ndebug=if-release'])
 
+subdir('layer')
+
+# Without the application: e.g. a 32-bit build of the layer only (see
+# cross/).
+if not get_option('app')
+  subdir_done()
+endif
+
 qt6 = import('qt6')
 qt6_dep = dependency('qt6', modules : ['Core', 'DBus', 'Gui', 'Widgets'], include_type : 'system')
 # NVML is loaded with dlopen at run time; no build dependency on the driver.
@@ -62,7 +70,6 @@ if get_option('install_udev_rules')
     configuration : rule_conf, install_dir : udev_dir / 'rules.d')
 endif
 
-subdir('layer')
 if get_option('tests')
   subdir('tests')
 endif

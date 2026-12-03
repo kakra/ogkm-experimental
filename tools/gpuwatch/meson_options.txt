@@ -6,3 +6,7 @@ option('rapl_group', type : 'string', value : 'video',
   description : 'Group that the udev rule lets read the RAPL energy counter')
 option('tests', type : 'boolean', value : true,
   description : 'Build the tests (meson test)')
+option('app', type : 'boolean', value : true,
+  description : 'Build gpuwatch itself and the tests; false builds the Vulkan layer only, e.g. for a 32-bit build')
+option('multilib', type : 'boolean', value : false,
+  description : 'Point the Vulkan layer manifest at <prefix>/$LIB/, for 64-bit and 32-bit builds installed side by side; libdir must then be what ld.so expands $LIB to for each ABI (lib64 and lib on Gentoo)')

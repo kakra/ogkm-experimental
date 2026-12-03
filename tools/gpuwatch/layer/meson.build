@@ -8,10 +8,15 @@ if vulkan_dep.found()
     gnu_symbol_visibility : 'hidden',
     install : true)
 
-  # The installed manifest points at the installed library.
+  # The installed manifest points at the installed library. With
+  # multilib, through ld.so's $LIB, which dlopen() expands to the
+  # directory of the process's ABI (lib64 or lib on Gentoo): the 64-bit
+  # and the 32-bit build then install the same manifest, as the loader
+  # keeps only one of two layers with the same name, whatever their ABI.
   configure_file(input : 'VkLayer_ogkm_gpuwatch.json.in',
     output : 'VkLayer_ogkm_gpuwatch.json',
-    configuration : {'library_path' : get_option('prefix') / get_option('libdir')
+    configuration : {'library_path' : get_option('prefix')
+                                      / (get_option('multilib') ? '$LIB' : get_option('libdir'))
                                       / 'libVkLayer_ogkm_gpuwatch.so'},
     install_dir : get_option('datadir') / 'vulkan' / 'implicit_layer.d')
 
