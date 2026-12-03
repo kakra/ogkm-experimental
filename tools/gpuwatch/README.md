@@ -408,6 +408,7 @@ game, and gpuwatch:
 - Lock screens, logout dialogs and login greeters: `kscreenlocker_greet`,
   `ksmserver-logout-greeter`, `plasma-login-greeter`, `sddm-greeter`,
   `sddm-greeter-qt6`, `lightdm-gtk-greeter`, `slick-greeter`
+- Desktop shells: `plasmashell`, `krunner`, `gnome-shell`
 - `gpuwatch`
 
 More can be listed in `~/.config/ogkm/gpuwatch-layer.conf`, and one of

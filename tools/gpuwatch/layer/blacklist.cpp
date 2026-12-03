@@ -51,6 +51,9 @@ const std::vector<std::string> &builtInBlacklist()
         // Lock screens, logout dialogs and login greeters: no place for gpuwatch.
         "kscreenlocker_greet", "ksmserver-logout-greeter", "plasma-login-greeter", "sddm-greeter",
         "sddm-greeter-qt6", "lightdm-gtk-greeter", "slick-greeter",
+        // Desktop shells: they draw on demand, and Plasma's Qt Quick may move
+        // to Vulkan. GPUWATCH_ALLOW lets one in.
+        "plasmashell", "krunner", "gnome-shell",
         // gpuwatch itself.
         "gpuwatch",
     };
