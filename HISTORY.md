@@ -5,7 +5,29 @@ numbers refer to `patches/<release>/README.md`.
 
 ## 620.85.02
 
-Fork branch `ogkm/620.85.02`, 172 patches on the upstream tag `620.85.02`.
+Fork branch `ogkm/620.85.02`, 174 patches on the upstream tag `620.85.02`.
+
+### 2026-12-03: sync file NULL check, vblank tracking for cursor moves (174)
+
+Head `fe70dfce`. Patches 1 to 171 are unchanged; both new ones come from
+[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+and are placed before the ISR event broadcast, which stays the top patch
+(174).
+
+- 172: `nv_drm_create_sync_file()` checks `sync_file_create()` for NULL
+  instead of `IS_ERR()`. With a full system file table, which an
+  unprivileged process can arrange, the next ioctl that turns a fence
+  into a file descriptor dereferenced NULL. `nvkms_syncpt_op()` no
+  longer leaks the reserved descriptor on that failure (upstream PR
+  [#1606][pr-1606]).
+- 173: on a fixed-refresh CRTC, a commit that only moves the cursor
+  takes a vblank reference around its immediately sent event. Before,
+  with `nvidia_drm.vblank=1` the vblank interrupt went off once primary
+  flips stopped, and every later cursor move event carried the count and
+  timestamp of the last vblank before that (adapted from upstream PR
+  [#1617][pr-1617]).
+
+All five modules build against Linux 7.3.7. Built, not tested yet.
 
 ### 2026-12-03: no direct compaction for high-order `os_alloc_mem()` (172)
 
@@ -804,3 +826,5 @@ no longer logged as errors.
 [pr-1574]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1574
 [pr-1578]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1578
 [pr-1595]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1595
+[pr-1606]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1606
+[pr-1617]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1617
