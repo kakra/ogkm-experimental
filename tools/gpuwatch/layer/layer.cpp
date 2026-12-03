@@ -844,6 +844,11 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance instance
         return reinterpret_cast<PFN_vkVoidFunction>(&GetInstanceProcAddr);
     if (std::strcmp(pName, "vkCreateInstance") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&CreateInstance);
+    // Older layers above us ask for vkCreateDevice with a null instance.
+    // CreateDevice finds its instance through the physical device, so
+    // hand it out before the instance check.
+    if (std::strcmp(pName, "vkCreateDevice") == 0)
+        return reinterpret_cast<PFN_vkVoidFunction>(&CreateDevice);
     if (instance == VK_NULL_HANDLE)
         return nullptr;
     InstanceData *i = findInstance(dispatchKey(instance));
@@ -852,8 +857,6 @@ VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL GetInstanceProcAddr(VkInstance instance
     const PFN_vkVoidFunction next = i->getProcAddr(instance, pName);
     if (std::strcmp(pName, "vkDestroyInstance") == 0)
         return reinterpret_cast<PFN_vkVoidFunction>(&DestroyInstance);
-    if (std::strcmp(pName, "vkCreateDevice") == 0)
-        return reinterpret_cast<PFN_vkVoidFunction>(&CreateDevice);
     if (next) {
         if (PFN_vkVoidFunction hook = deviceHook(pName))
             return hook;
