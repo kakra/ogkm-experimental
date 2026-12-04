@@ -5,6 +5,7 @@
 #include "intelgpu.h"
 #include "seriesstore.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 
@@ -170,13 +171,32 @@ void GpuChannel::addNvml(const NvmlSample &s, int64_t interval_ns)
         if (m_engineStores[i])
             m_engineStores[i]->add(s.t_ns, engines[i], interval_ns);
     }
-    if (s.haveProcesses) {
-        m_nvmlProcesses = s.processes;
-        for (NvmlProcess &p : m_nvmlProcesses) {
+    if (s.haveProcesses)
+        rankVideoProcesses(s.processes, s.t_ns);
+    // Smoothed at the rate of the engines' series.
+    m_videoRanking.advance(s.t_ns);
+}
+
+void GpuChannel::rankVideoProcesses(std::vector<NvmlProcess> processes, int64_t now_ns)
+{
+    // The names of those the ranking may take; a listed process whose
+    // comm is gone has ended.
+    const auto &rows = m_videoRanking.rows();
+    for (NvmlProcess &p : processes) {
+        const bool listed = std::any_of(rows.begin(), rows.end(), [&](const auto &r) { return r.pid == p.pid; });
+        if (listed || p.decoder || p.encoder || p.jpeg || p.ofa) {
             std::ifstream f(m_proc + '/' + std::to_string(p.pid) + "/comm");
             std::getline(f, p.name);
         }
     }
+    m_videoRanking.update(now_ns, processes);
+    std::vector<unsigned> ended;
+    for (const auto &r : m_videoRanking.rows()) {
+        if (access((m_proc + '/' + std::to_string(r.pid)).c_str(), F_OK) != 0)
+            ended.push_back(r.pid);
+    }
+    for (unsigned pid : ended)
+        m_videoRanking.drop(pid);
 }
 
 SeriesStore *GpuChannel::reasonStore(uint64_t bit) const

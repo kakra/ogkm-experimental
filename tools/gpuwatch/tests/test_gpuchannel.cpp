@@ -167,9 +167,25 @@ private slots:
         QVERIFY(!gpu.reasonStore(0x3));     // not a single reason
         QCOMPARE(gpu.engineStore(NvmlEngine::Encoder)->tier(0).back().last, 30.0);
         QCOMPARE(gpu.engineStore(NvmlEngine::Decoder)->tier(0).back().last, 70.0);
-        QCOMPARE(gpu.nvmlProcesses().size(), size_t(1));    // kept from the slow reading
-        QCOMPARE(gpu.nvmlProcesses()[0].decoder, 70u);
-        QCOMPARE(gpu.nvmlProcesses()[0].name, std::string("mpv"));
+        const auto &rows = gpu.videoRanking().rows();
+        QCOMPARE(rows.size(), size_t(1));   // kept from the slow reading
+        QCOMPARE(rows[0].decoder, 70.0);
+        QCOMPARE(rows[0].name, std::string("mpv"));
+
+        // A reading without the player keeps it (VideoRanking); one
+        // without video use, or a process that has ended, does not count.
+        s.haveProcesses = true;
+        s.processes = {{4243, 30, 5, 0, 0, 0, 0, {}}, {9999, 0, 0, 0, 10, 0, 0, {}}};
+        s.t_ns = 2 * kInterval;
+        gpu.addNvml(s, kInterval);
+        QCOMPARE(rows.size(), size_t(1));
+        QCOMPARE(rows[0].pid, 4242u);
+        // The player ends.
+        QVERIFY(QDir(root.filePath(QStringLiteral("proc/4242"))).removeRecursively());
+        s.processes.clear();
+        s.t_ns = 3 * kInterval;
+        gpu.addNvml(s, kInterval);
+        QVERIFY(rows.empty());
     }
 
     void nvmlUnavailable()

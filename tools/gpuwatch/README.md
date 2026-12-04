@@ -181,8 +181,13 @@ since (`nvmlDeviceGetProcessesUtilizationInfo`).
 The Media card has the decoder and the encoder; it shows while one of
 the video engines works and for half a minute after, as for Intel. Its
 page has NVJPG and the OFA in the table too, and below the processes
-the video engines worked for in the last second, with their share of
-each engine and of the SMs (3D/compute). NVML names processes by PID,
+the video engines work for, with their share of each engine and of the
+SMs (3D/compute), smoothed over a few seconds and in an order that
+changes only when a process is clearly ahead for a while, as in the
+Bottleneck page's thread list. NVML has a sample of a process only now
+and then where it uses the engines little (a video in Chrome: gaps of
+up to 8 s), so a process stays listed for 10 s after its last sample
+that used a video engine. NVML names processes by PID,
 also those whose fdinfo only root may read (KWin); their names come from
 `/proc/<pid>/comm`. Processes of other users were not tried.
 

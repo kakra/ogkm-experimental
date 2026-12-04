@@ -7,6 +7,7 @@
 #include "gpusensors.h"
 #include "nvml.h"
 #include "pcilink.h"
+#include "videoranking.h"
 
 #include <cstdint>
 #include <memory>
@@ -88,9 +89,8 @@ public:
     // utilization in %, null for one it does not read.
     unsigned nvmlEngines() const { return m_nvmlEngines; }
     SeriesStore *engineStore(unsigned engine) const;
-    // The processes that used the GPU in NVML's last reading of them,
-    // with their names.
-    const std::vector<NvmlProcess> &nvmlProcesses() const { return m_nvmlProcesses; }
+    // The processes on the video engines, smoothed and in calm order.
+    const VideoRanking &videoRanking() const { return m_videoRanking; }
 
     // Reads the PCIe link from the device's sysfs directory and adds it,
     // gen * 100 + width, to its store.
@@ -101,6 +101,7 @@ public:
 
 private:
     void bind();
+    void rankVideoProcesses(std::vector<NvmlProcess> processes, int64_t now_ns);
 
     GpuDevice m_device;
     std::string m_proc;
@@ -122,7 +123,7 @@ private:
     std::vector<double> m_fanPercent;
     unsigned m_nvmlEngines = 0;
     std::unique_ptr<SeriesStore> m_engineStores[4];     // encoder, decoder, JPEG, OFA
-    std::vector<NvmlProcess> m_nvmlProcesses;
+    VideoRanking m_videoRanking;
     // amdgpu: pwmN of its hwmon device and its maximum.
     struct Pwm
     {

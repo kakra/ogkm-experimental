@@ -2294,21 +2294,20 @@ void GpuView::updateNvmlMediaClients()
 {
     // NVML's processes on a video engine; JPEG and OFA only where one of
     // them uses it, as most GPUs lack or seldom use these.
-    std::vector<const NvmlProcess *> shown;
+    // Smoothed and in calm order (VideoRanking).
+    std::vector<const VideoRanking::Row *> shown;
     bool jpeg = false, ofa = false;
-    for (const NvmlProcess &p : m_channel->nvmlProcesses()) {
-        if (p.decoder || p.encoder || p.jpeg || p.ofa) {
-            shown.push_back(&p);
-            jpeg |= p.jpeg > 0;
-            ofa |= p.ofa > 0;
-        }
+    for (const VideoRanking::Row &p : m_channel->videoRanking().rows()) {
+        shown.push_back(&p);
+        jpeg |= p.jpeg >= 0.05;
+        ofa |= p.ofa >= 0.05;
     }
     const auto cell = [](const QString &text, bool left = false) {
         return QStringLiteral("<td align=%1>%2%3</td>")
             .arg(left ? QStringLiteral("left") : QStringLiteral("right"),
                  left ? QString() : QStringLiteral("&nbsp;&nbsp;"), text);
     };
-    const auto percent = [](unsigned v) { return QStringLiteral("%1 %").arg(v); };
+    const auto percent = [](double v) { return QStringLiteral("%1 %").arg(number(v, 1)); };
     QString text = tr("No process uses the video engines now.");
     if (!shown.empty()) {
         const auto head = [](const QString &text, bool left = false) {
@@ -2323,7 +2322,7 @@ void GpuView::updateNvmlMediaClients()
         if (ofa)
             text += head(tr("OFA"));
         text += head(tr("3D/compute")) + QStringLiteral("</tr>");
-        for (const NvmlProcess *p : shown) {
+        for (const VideoRanking::Row *p : shown) {
             const QString name = p->name.empty() ? tr("?") : QString::fromStdString(p->name).toHtmlEscaped();
             text += QStringLiteral("<tr>") + cell(name, true) + cell(QString::number(p->pid)) + cell(percent(p->decoder))
                     + cell(percent(p->encoder));
@@ -2356,8 +2355,10 @@ QWidget *GpuView::buildMediaPage(DetailView *detail)
     bold.setBold(true);
     title->setFont(bold);
     title->setToolTip(m_channel->nvmlEngines()
-                          ? tr("The processes the video engines worked for in the last second, from NVML; a "
-                               "player or browser listed here decodes or encodes in hardware.")
+                          ? tr("The processes on the video engines, from NVML, smoothed over a few seconds: a "
+                               "player or browser listed here decodes or encodes in hardware. NVML samples a "
+                               "process that uses the engines little only now and then, so a process stays listed "
+                               "for 10 s after its last sample with video.")
                           : tr("Your processes the video engines worked for in the last second, from their fdinfo; "
                                "a player or browser listed here decodes or encodes in hardware. Processes of other "
                                "users are not seen."));
@@ -2598,8 +2599,7 @@ void GpuView::nvmlSampled(GpuChannel &channel, const NvmlSample &s)
         if (both)
             m_mediaCard->setSecondValue(number(smooth("encoder", s.encoderPercent, s.t_ns), 1), tr("%"));
         showMediaCard(s.decoderPercent > 0 || s.encoderPercent > 0 || s.jpegPercent > 0 || s.ofaPercent > 0, s.t_ns);
-        if (s.haveProcesses)
-            updateMediaClients();
+        updateMediaClients();      // smoothed with every sample
     }
     if (s.pstate != m_pstate) {
         m_pstate = s.pstate;
