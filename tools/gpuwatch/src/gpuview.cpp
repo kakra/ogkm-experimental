@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "gpuview.h"
+
+#include "processtable.h"
 #include "mainwindow.h"
 
 #include "gpuchannel.h"
@@ -2292,50 +2294,22 @@ QString GpuView::uncountedClients() const
 
 void GpuView::updateNvmlMediaClients()
 {
-    // NVML's processes on a video engine; JPEG and OFA only where one of
-    // them uses it, as most GPUs lack or seldom use these.
-    // Smoothed and in calm order (VideoRanking).
-    std::vector<const VideoRanking::Row *> shown;
+    // NVML's processes on a video engine, smoothed and in calm order;
+    // JPEG and OFA only where one of them uses it, as most GPUs lack or
+    // seldom use these.
+    const auto &rows = m_channel->videoRanking().rows();
     bool jpeg = false, ofa = false;
-    for (const VideoRanking::Row &p : m_channel->videoRanking().rows()) {
-        shown.push_back(&p);
-        jpeg |= p.jpeg >= 0.05;
-        ofa |= p.ofa >= 0.05;
+    std::vector<QStringList> table;
+    for (const VideoRanking::Row &r : rows) {
+        jpeg |= r.jpeg >= 0.05;
+        ofa |= r.ofa >= 0.05;
+        table.push_back({r.name.empty() ? tr("?") : QString::fromStdString(r.name), QString::number(r.pid),
+                         number(r.decoder, 1), number(r.encoder, 1), number(r.jpeg, 1), number(r.ofa, 1),
+                         number(r.sm, 1)});
     }
-    const auto cell = [](const QString &text, bool left = false) {
-        return QStringLiteral("<td align=%1>%2%3</td>")
-            .arg(left ? QStringLiteral("left") : QStringLiteral("right"),
-                 left ? QString() : QStringLiteral("&nbsp;&nbsp;"), text);
-    };
-    const auto percent = [](double v) { return QStringLiteral("%1 %").arg(number(v, 1)); };
-    QString text = tr("No process uses the video engines now.");
-    if (!shown.empty()) {
-        const auto head = [](const QString &text, bool left = false) {
-            return QStringLiteral("<th align=%1>%2%3</th>")
-                .arg(left ? QStringLiteral("left") : QStringLiteral("right"),
-                     left ? QString() : QStringLiteral("&nbsp;&nbsp;"), text);
-        };
-        text = QStringLiteral("<table cellspacing=0><tr>") + head(tr("Process"), true) + head(tr("PID"))
-               + head(tr("Decode")) + head(tr("Encode"));
-        if (jpeg)
-            text += head(tr("JPEG"));
-        if (ofa)
-            text += head(tr("OFA"));
-        text += head(tr("3D/compute")) + QStringLiteral("</tr>");
-        for (const VideoRanking::Row *p : shown) {
-            const QString name = p->name.empty() ? tr("?") : QString::fromStdString(p->name).toHtmlEscaped();
-            text += QStringLiteral("<tr>") + cell(name, true) + cell(QString::number(p->pid)) + cell(percent(p->decoder))
-                    + cell(percent(p->encoder));
-            if (jpeg)
-                text += cell(percent(p->jpeg));
-            if (ofa)
-                text += cell(percent(p->ofa));
-            text += cell(percent(p->sm)) + QStringLiteral("</tr>");
-        }
-        text += QStringLiteral("</table>");
-    }
-    if (text != m_mediaClients->text())
-        m_mediaClients->setText(text);
+    m_mediaClients->setColumnVisible(4, jpeg);
+    m_mediaClients->setColumnVisible(5, ofa);
+    m_mediaClients->setRows(table);
     if (!m_mediaUncounted->text().isEmpty())
         m_mediaUncounted->clear();
 }
@@ -2348,22 +2322,25 @@ QWidget *GpuView::buildMediaPage(DetailView *detail)
     auto *page = new QWidget(detail);
     auto *box = new QVBoxLayout(page);
     box->setContentsMargins(0, 4, 0, 0);
-    auto *title = new QLabel(tr("Processes on the video engines"), page);
-    QFont bold = title->font();
-    bold.setBold(true);
-    title->setFont(bold);
-    title->setToolTip(m_channel->nvmlEngines()
-                          ? tr("The processes on the video engines, from NVML, smoothed over a few seconds: a "
-                               "player or browser listed here decodes or encodes in hardware. NVML samples a "
-                               "process that uses the engines little only now and then, so a process stays listed "
-                               "for 10 s after its last sample with video.")
-                          : tr("Your processes the video engines worked for in the last second, from their fdinfo; "
-                               "a player or browser listed here decodes or encodes in hardware. Processes of other "
-                               "users are not seen."));
-    box->addWidget(title);
-    m_mediaClients = new QLabel(page);
-    m_mediaClients->setTextFormat(Qt::RichText);
-    m_mediaClients->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    // In the statistics' style, without a title: the heads say what it
+    // is, the first one's tooltip the rest.
+    if (m_channel->nvmlEngines()) {
+        m_mediaClients = new ProcessTable({tr("Process"), tr("PID"), tr("Decode (%)"), tr("Encode (%)"), tr("JPEG (%)"),
+                                           tr("OFA (%)"), tr("3D/compute (%)")},
+                                          tr("The processes on the video engines, from NVML, smoothed over a few "
+                                             "seconds: a player or browser listed here decodes or encodes in "
+                                             "hardware. NVML samples a process that uses the engines little only "
+                                             "now and then, so a process stays listed for 10 s after its last "
+                                             "sample with video."),
+                                          page);
+    } else {
+        m_mediaClients = new ProcessTable({tr("Process"), tr("PID"), tr("Video (%)"), tr("Enhance (%)"), tr("Render (%)")},
+                                          tr("Your processes the video engines worked for in the last second, from "
+                                             "their fdinfo: a player or browser listed here decodes or encodes in "
+                                             "hardware. Processes of other users are not seen."),
+                                          page);
+    }
+    m_mediaClients->setEmptyText(tr("No process uses the video engines now."));
     box->addWidget(m_mediaClients);
     m_mediaUncounted = new QLabel(page);
     m_mediaUncounted->setWordWrap(true);
@@ -2388,7 +2365,7 @@ void GpuView::updateMediaClients()
         return;
     }
     const DrmClients::Totals *clients = m_channel->clients();
-    QString rows;
+    std::vector<QStringList> rows;
     if (clients) {
         const auto share = [](const DrmClients::Totals::Client &c, const char *engine) {
             const auto it = c.busy.find(engine);
@@ -2398,21 +2375,11 @@ void GpuView::updateMediaClients()
             const double video = share(c, "video"), enhance = share(c, "video-enhance");
             if (!(video > 0 || enhance > 0))
                 continue;
-            rows += QStringLiteral("<tr><td>%1</td><td align=right>&nbsp;&nbsp;%2</td><td align=right>&nbsp;&nbsp;%3 %</td>"
-                                   "<td align=right>&nbsp;&nbsp;%4 %</td><td align=right>&nbsp;&nbsp;%5 %</td></tr>")
-                        .arg(QString::fromStdString(c.name).toHtmlEscaped())
-                        .arg(c.pid)
-                        .arg(number(video, 1), number(enhance, 1), number(share(c, "render"), 1));
+            rows.push_back({QString::fromStdString(c.name), QString::number(c.pid), number(video, 1),
+                            number(enhance, 1), number(share(c, "render"), 1)});
         }
     }
-    const QString text = rows.isEmpty()
-                             ? tr("No process uses the video engines now.")
-                             : QStringLiteral("<table cellspacing=0><tr><th align=left>%1</th><th align=right>&nbsp;&nbsp;%2</th>"
-                                              "<th align=right>&nbsp;&nbsp;%3</th><th align=right>&nbsp;&nbsp;%4</th>"
-                                              "<th align=right>&nbsp;&nbsp;%5</th></tr>%6</table>")
-                                   .arg(tr("Process"), tr("PID"), tr("Video"), tr("Enhance"), tr("Render"), rows);
-    if (text != m_mediaClients->text())
-        m_mediaClients->setText(text);
+    m_mediaClients->setRows(rows);
 
     QString note;
     if (clients && !clients->unreadable.empty()) {

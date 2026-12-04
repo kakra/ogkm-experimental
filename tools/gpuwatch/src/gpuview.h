@@ -52,6 +52,7 @@ class QStackedWidget;
 class Sidebar;
 class QGridLayout;
 class QLabel;
+class ProcessTable;
 class NvmlWorker;
 class QTimer;
 class QToolButton;
@@ -226,7 +227,8 @@ private:
     SensorCard *m_memoryCard = nullptr;
     // The video engines: shown while they work; when they last did.
     SensorCard *m_mediaCard = nullptr;
-    QLabel *m_mediaClients = nullptr, *m_mediaUncounted = nullptr;
+    ProcessTable *m_mediaClients = nullptr;
+    QLabel *m_mediaUncounted = nullptr;
     int64_t m_mediaSeenNs = 0;
     SeriesStore *m_vramStore = nullptr, *m_vramTotalStore = nullptr;
     std::vector<SensorCard *> m_memoryRefCards;     // hidden sources of the page's references
