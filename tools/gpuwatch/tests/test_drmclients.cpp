@@ -4,6 +4,8 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <cmath>
+
 #include "drmclients.h"
 
 namespace {
@@ -126,6 +128,54 @@ private slots:
         QVERIFY(QDir(proc + QStringLiteral("/200")).removeRecursively());
         QCOMPARE(clients.sample(13 * kSecond).residentBytes(), uint64_t(2) << 20);
         QCOMPARE(clients.totals().clients, 1);
+    }
+
+    void engineShares()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString proc = root.path();
+        const auto client = [](int id, qint64 render, qint64 video) {
+            return QByteArray("drm-driver:\ti915\ndrm-pdev:\t0000:00:02.0\ndrm-client-id:\t") + QByteArray::number(id) +
+                   "\ndrm-engine-render:\t" + QByteArray::number(render) + " ns\ndrm-engine-capacity-video:\t2\n"
+                   "drm-engine-video:\t" + QByteArray::number(video) + " ns\ndrm-engine-copy:\t0 ns\n";
+        };
+        addFd(proc, 100, 5, "/dev/dri/renderD128", client(7, 5 * kSecond, 0));
+        addFd(proc, 200, 9, "/dev/dri/renderD128", client(8, 0, 90 * kSecond));
+        writeFile(proc + QStringLiteral("/100/comm"), "kwin_wayland\n");
+        writeFile(proc + QStringLiteral("/200/comm"), "mpv\n");
+        DrmClients clients("0000:00:02.0", proc.toStdString());
+        clients.discover(10 * kSecond);
+        // No share before a second read.
+        QVERIFY(clients.totals().busy.empty());
+        QVERIFY(std::isnan(clients.totals().busyOf("render")));
+
+        // A second later: 100 ms of rendering for one client, 500 ms of
+        // one of two video engines for the other, and a client that
+        // came with an hour behind it.
+        addFd(proc, 100, 5, "/dev/dri/renderD128", client(7, 5 * kSecond + kSecond / 10, 0));
+        addFd(proc, 200, 9, "/dev/dri/renderD128", client(8, 0, 90 * kSecond + kSecond / 2));
+        addFd(proc, 300, 4, "/dev/dri/renderD128", client(9, 3600 * kSecond, 0));
+        clients.discover(11 * kSecond);
+        const auto &t = clients.totals();
+        QCOMPARE(t.busyOf("render"), 10.0);
+        QCOMPARE(t.busyOf("video"), 25.0);
+        QCOMPARE(t.busyOf("copy"), 0.0);
+        QVERIFY(std::isnan(t.busyOf("compute")));
+        QCOMPARE(t.active.size(), size_t(2));
+        QCOMPARE(t.active[0].name, std::string("mpv"));
+        QCOMPARE(t.active[0].pid, 200);
+        QCOMPARE(t.active[0].busy.at("video"), 25.0);
+        QCOMPARE(t.active[1].name, std::string("kwin_wayland"));
+        QCOMPARE(t.active[1].total, 10.0);
+
+        // Half a second of idling; the client that came now counts.
+        addFd(proc, 300, 4, "/dev/dri/renderD128", client(9, 3600 * kSecond + kSecond / 4, 0));
+        clients.refresh(11 * kSecond + kSecond / 2);
+        QCOMPARE(clients.totals().busyOf("render"), 50.0);
+        QCOMPARE(clients.totals().busyOf("video"), 0.0);
+        QCOMPARE(clients.totals().active.size(), size_t(1));
+        QCOMPARE(clients.totals().active[0].pid, 300);
     }
 
     void readsInItsThread()

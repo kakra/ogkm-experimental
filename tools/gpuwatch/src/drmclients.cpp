@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 #include "drmclients.h"
 
+#include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
+#include <ctime>
 #include <cstring>
 #include <set>
 #include <string_view>
@@ -67,7 +70,7 @@ uint64_t parseValue(std::string_view text)
 struct Client
 {
     std::string pdev, id;
-    std::map<std::string, uint64_t> resident, memory, engineNs;
+    std::map<std::string, uint64_t> resident, memory, engineNs, capacity;
     bool drm = false;
 };
 
@@ -98,13 +101,21 @@ Client parseFdinfo(const std::string &text)
             c.resident[std::string(key.substr(9))] = parseValue(value);
         else if (key.compare(0, 7, "memory-") == 0)
             c.memory[std::string(key.substr(7))] = parseValue(value);
-        else if (key.compare(0, 7, "engine-") == 0 && key.compare(0, 16, "engine-capacity-") != 0)
+        else if (key.compare(0, 16, "engine-capacity-") == 0)
+            c.capacity[std::string(key.substr(16))] = parseValue(value);
+        else if (key.compare(0, 7, "engine-") == 0)
             c.engineNs[std::string(key.substr(7))] = parseValue(value);
     }
     return c;
 }
 
 } // namespace
+
+double DrmClients::Totals::busyOf(const std::string &engine) const
+{
+    const auto it = busy.find(engine);
+    return it == busy.end() ? std::nan("") : it->second;
+}
 
 uint64_t DrmClients::Totals::residentBytes() const
 {
@@ -149,18 +160,22 @@ void DrmClients::run(int64_t refresh_ns)
             if (m_wake.wait_for(lock, std::chrono::nanoseconds(refresh_ns), [this] { return m_stop; }))
                 return;
         }
+        timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        const int64_t now = int64_t(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
         if (round % (kDiscoverNs / kRefreshNs) == 0)
-            discover();
+            discover(now);
         else
-            refresh();
+            refresh(now);
         const std::lock_guard<std::mutex> lock(m_mutex);
         m_published = m_totals;
     }
 }
 
-void DrmClients::discover()
+void DrmClients::discover(int64_t now_ns)
 {
     m_files.clear();
+    m_names.clear();
     if (DIR *procDir = opendir(m_proc.c_str())) {
         while (dirent *p = readdir(procDir)) {
             if (!isNumber(p->d_name))
@@ -179,26 +194,30 @@ void DrmClients::discover()
                 const ssize_t n = readlinkat(dirfd(fds), f->d_name, target, sizeof target);
                 if (n < 9 || std::memcmp(target, "/dev/dri/", 9) != 0)
                     continue;
-                m_files.push_back(pid + "/fdinfo/" + f->d_name);
+                m_files.push_back({pid + "/fdinfo/" + f->d_name, std::atoi(p->d_name)});
             }
             closedir(fds);
         }
         closedir(procDir);
     }
-    readAll();
+    readAll(now_ns);
 }
 
-void DrmClients::refresh()
+void DrmClients::refresh(int64_t now_ns)
 {
-    readAll();
+    readAll(now_ns);
 }
 
-void DrmClients::readAll()
+void DrmClients::readAll(int64_t now_ns)
 {
     Totals totals;
     std::set<std::string> seen;
     std::string text;
-    for (const std::string &file : m_files) {
+    std::map<std::string, std::map<std::string, uint64_t>> times;
+    std::map<std::string, uint64_t> capacity;
+    const double dt = now_ns > 0 && m_beforeNs > 0 ? double(now_ns - m_beforeNs) : 0;
+    for (const File &entry : m_files) {
+        const std::string &file = entry.path;
         // Gone with its process, or by now another file: not DRM then.
         if (!readFile(file, text))
             continue;
@@ -209,7 +228,8 @@ void DrmClients::readAll()
             continue;
         // Without an id (kernels before 6.0 have no fdinfo at all) there
         // is nothing to tell clients apart by.
-        if (c.id.empty() || !seen.insert(c.pdev + '/' + c.id).second)
+        const std::string key = c.pdev + '/' + c.id;
+        if (c.id.empty() || !seen.insert(key).second)
             continue;
         ++totals.clients;
         const auto &memory = c.resident.empty() ? c.memory : c.resident;
@@ -219,6 +239,57 @@ void DrmClients::readAll()
             totals.resident[m.first] += m.second;
         for (const auto &e : c.engineNs)
             totals.engineNs[e.first] += e.second;
+        for (const auto &e : c.capacity)
+            capacity[e.first] = std::max(capacity[e.first], e.second);
+
+        // What the engines did for this client since the read before; a
+        // client new since then has its whole past in the counters.
+        const auto before = m_before.find(key);
+        if (dt > 0 && before != m_before.end()) {
+            Totals::Client active;
+            for (const auto &e : c.engineNs) {
+                const auto was = before->second.find(e.first);
+                if (was == before->second.end() || e.second <= was->second)
+                    continue;
+                active.busy[e.first] = 100.0 * double(e.second - was->second) / dt;
+            }
+            if (!active.busy.empty()) {
+                active.pid = entry.pid;
+                auto name = m_names.find(entry.pid);
+                if (name == m_names.end()) {
+                    std::string comm;
+                    readFile(m_proc + '/' + std::to_string(entry.pid) + "/comm", comm);
+                    while (!comm.empty() && (comm.back() == '\n' || comm.back() == ' '))
+                        comm.pop_back();
+                    name = m_names.emplace(entry.pid, comm).first;
+                }
+                active.name = name->second;
+                totals.active.push_back(std::move(active));
+            }
+        }
+        times[key] = c.engineNs;
+    }
+    if (dt > 0) {
+        // Every engine a client names has a share, 0 while it idles.
+        for (const auto &e : totals.engineNs)
+            totals.busy[e.first] = 0;
+        for (Totals::Client &client : totals.active) {
+            for (auto &b : client.busy) {
+                const auto cap = capacity.find(b.first);
+                if (cap != capacity.end() && cap->second > 1)
+                    b.second /= double(cap->second);
+                totals.busy[b.first] += b.second;
+                client.total += b.second;
+            }
+        }
+        for (auto &b : totals.busy)
+            b.second = std::min(b.second, 100.0);
+        std::sort(totals.active.begin(), totals.active.end(),
+                  [](const Totals::Client &a, const Totals::Client &b) { return a.total > b.total; });
+    }
+    if (now_ns > 0) {
+        m_before = std::move(times);
+        m_beforeNs = now_ns;
     }
     m_totals = std::move(totals);
 }
@@ -231,11 +302,11 @@ const DrmClients::Totals &DrmClients::sample(int64_t now_ns)
         return m_handedOut;
     }
     if (!m_sampled || now_ns - m_discoverNs >= kDiscoverNs) {
-        discover();
+        discover(now_ns);
         m_discoverNs = m_refreshNs = now_ns;
         m_sampled = true;
     } else if (now_ns - m_refreshNs >= kRefreshNs) {
-        refresh();
+        refresh(now_ns);
         m_refreshNs = now_ns;
     }
     return m_totals;

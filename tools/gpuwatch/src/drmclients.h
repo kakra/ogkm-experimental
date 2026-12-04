@@ -36,8 +36,27 @@ public:
         std::map<std::string, uint64_t> engineNs;
         // Whether any client had a memory key: older kernels have none.
         bool memory = false;
+        // The share of time each engine worked since the read before, in
+        // %, over the clients seen in both; of all engines of its class
+        // where the driver says how many there are
+        // (drm-engine-capacity-<name>). Empty until the second read with
+        // a time.
+        std::map<std::string, double> busy;
+        // The clients an engine worked for in that time, the busiest
+        // first.
+        struct Client
+        {
+            int pid = 0;            // the first process found with it
+            std::string name;       // its comm
+            std::map<std::string, double> busy;     // %, as above
+            double total = 0;       // over all engines
+        };
+        std::vector<Client> active;
 
         uint64_t residentBytes() const;
+        // An engine's share, NaN if the driver has no such engine or
+        // there was no read before.
+        double busyOf(const std::string &engine) const;
     };
 
     // pdev: the GPU's PCI address as drm-pdev has it ("0000:00:02.0");
@@ -48,10 +67,11 @@ public:
     DrmClients &operator=(const DrmClients &) = delete;
 
     // Looks through the file descriptors of all processes for DRM devices
-    // and reads the clients' values.
-    void discover();
+    // and reads the clients' values. now_ns is the time of the read for
+    // the engines' shares, 0 for none.
+    void discover(int64_t now_ns = 0);
     // Reads the file descriptors found by discover() again.
-    void refresh();
+    void refresh(int64_t now_ns = 0);
     // What the last discover() or refresh() read.
     const Totals &totals() const { return m_totals; }
 
@@ -71,11 +91,20 @@ public:
     bool started() const { return m_thread.joinable(); }
 
 private:
-    void readAll();
+    void readAll(int64_t now_ns);
     void run(int64_t refresh_ns);
 
+    struct File
+    {
+        std::string path;   // the fdinfo file of a DRM file descriptor
+        int pid;
+    };
     std::string m_pdev, m_proc;
-    std::vector<std::string> m_files;   // fdinfo files of DRM file descriptors
+    std::vector<File> m_files;
+    std::map<int, std::string> m_names;     // comm by pid
+    // Each client's engine times at the read before, and its time.
+    std::map<std::string, std::map<std::string, uint64_t>> m_before;
+    int64_t m_beforeNs = 0;
     Totals m_totals;
     int64_t m_discoverNs = 0, m_refreshNs = 0;
     bool m_sampled = false;
