@@ -1367,9 +1367,11 @@ int GpuView::gridColumns() const
 void GpuView::relayoutGrid()
 {
     // The categories, GPU and CPU side by side in each, in a fixed order;
-    // Frames last, as it shows only while an application presents.
+    // Media and Frames last, as they show only while they have something
+    // to show.
     std::vector<SensorCard *> order;
-    const QString titles[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"), tr("Memory"), tr("Driver events"), tr("PCIe"), tr("Fans"), tr("Frames")};
+    const QString titles[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"), tr("Memory"),
+                              tr("Driver events"), tr("PCIe"), tr("Fans"), tr("Media"), tr("Frames")};
     for (const QString &title : titles) {
         for (SensorCard *card : m_cards) {
             if (card->title() == title)
