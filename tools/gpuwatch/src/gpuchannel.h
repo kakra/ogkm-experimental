@@ -26,10 +26,11 @@ class GpuChannel
 {
 public:
     // Opens the device's sensors: hwmon for nvidia (the device of the ogkm
-    // series), sysfs and RAPL for Intel. sys is the root of sysfs. Without
+    // series), sysfs and RAPL for Intel, with its clients' memory from
+    // procfs. sys is the root of sysfs, proc of procfs. Without
     // a source gpuwatch can read the channel has no sensors and problem()
     // says why.
-    explicit GpuChannel(const GpuDevice &device, const std::string &sys = "/sys");
+    explicit GpuChannel(const GpuDevice &device, const std::string &sys = "/sys", const std::string &proc = "/proc");
     ~GpuChannel();
     GpuChannel(const GpuChannel &) = delete;
     GpuChannel &operator=(const GpuChannel &) = delete;

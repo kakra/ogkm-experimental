@@ -182,6 +182,7 @@ values come from the DRM card:
 | i915 `gt_act_freq_mhz`, xe `tile0/gt0/freq0/act_freq` | Clocks (GPU) |
 | i915 `power/rc6_residency_ms`, xe `tile0/gt0/gtidle/idle_residency_ms` | Utilization (GPU): the share of time the GT was out of RC6 |
 | RAPL zone `uncore` (`/sys/class/powercap/intel-rapl:0:N`), integrated GPUs only | Power (GPU) |
+| `drm-resident-*` of the GPU's clients in `/proc/<pid>/fdinfo/<fd>` | Memory (GPU): the memory its clients hold |
 
 Time out of RC6 is time awake, not the engines' busy time: a GT that keeps
 the display fed or waits briefly counts as awake. The engines' busy time is
@@ -191,7 +192,19 @@ The uncore zone needs a kernel with `CONFIG_POWERCAP` and
 `CONFIG_INTEL_RAPL`, and is readable by root only like the package zone
 (see [CPU power and the udev rule](#cpu-power-and-the-udev-rule)); the
 header's tooltip says why the GPU power is missing. An integrated GPU has
-no temperature and no memory of its own. NVML, the PCIe throughput and the
+no temperature and no memory of its own; what the Memory card shows for
+it is the memory of its clients, the resident pages of their buffers
+summed over the clients (each counted once by `drm-client-id`). It is
+part of the RAM, and of what the card shows as RAM used, and has no
+total. A buffer shared between clients (a window's, held by the
+application and the compositor) counts for each, so the sum is an upper
+bound, and pages swapped out are not in it. Only the user's own
+processes are seen, as the fdinfo of other users' is not readable, and
+the kernel has to write the memory keys (i915 on recent kernels); else
+the card shows the RAM alone. gpuwatch itself, not its Vulkan layer,
+looks through the processes' file descriptors for DRM devices every 2 s
+(15 to 45 ms for 640 processes on the test system) and reads the ones
+it found again in between, once a second, in a thread of its own. NVML, the PCIe throughput and the
 clock event reasons are NVIDIA only.
 
 The CPU comes from sysfs: on Intel the package and core temperatures
@@ -626,7 +639,7 @@ What applies to other GPUs, from the code:
 |---|---|
 | Vulkan layer, Frames and Bottleneck pages, GPU time | No: plain Vulkan, timestamp queries as every driver offers them. Untested on other drivers. |
 | CPU time of an application's threads | No: `/proc/<pid>/task/*/schedstat` and `stat`. |
-| Intel GPUs (i915, xe) | Clock, time out of RC6 and, integrated, power from RAPL; see [Data sources](#data-sources). Tested on an i915 iGPU (UHD Graphics 630); xe only against a fake sysfs. Intel dGPUs' own hwmon device (power, temperature, fans) is not read yet. |
+| Intel GPUs (i915, xe) | Clock, time out of RC6, the memory of its clients and, integrated, power from RAPL; see [Data sources](#data-sources). Tested on an i915 iGPU (UHD Graphics 630); xe only against a fake sysfs. Intel dGPUs' own hwmon device (power, temperature, fans) is not read yet. |
 | AMD GPUs (amdgpu) | Power (`power1_average`, the PPT, and its cap), the edge and memory temperatures, the GPU and memory clocks (`sclk`, `mclk`) and the fans' duty from the GPU's hwmon device; busy, memory controller busy and VRAM from its PCI device directory. Written from the sysfs dump of an RX 9060 XT and tested against it; not run on AMD hardware here. The junction (hotspot) temperature and the throttle status in `gpu_metrics` are not shown yet. |
 | hwmon sensor cards | The nvidia device of the ogkm series; `--hwmon DIR` can point at another device, whose sensors are read by the nvidia device's labels (`gpu`, `mem`). |
 | Clock event reasons, P-state, PCIe throughput, fans | Yes: NVML. |

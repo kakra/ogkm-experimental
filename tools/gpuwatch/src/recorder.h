@@ -59,7 +59,7 @@ public:
     GpuChannel *addNvml(const NvmlSample &sample, int64_t interval_ns);
 
 private:
-    std::string m_sys;
+    std::string m_sys, m_proc;
     CpuChannel m_cpu;
     MemoryChannel m_memory;
     FanChannel m_fans;

@@ -4,6 +4,7 @@
 Recorder::Recorder(const std::string &fanConfig, const std::string &sys, const std::string &proc,
                    const std::string &shm)
     : m_sys(sys)
+    , m_proc(proc)
     , m_cpu(sys, proc + "/stat")
     , m_memory(proc)
     , m_fans(sys + "/class/hwmon", fanConfig)
@@ -15,7 +16,7 @@ Recorder::~Recorder() = default;
 
 GpuChannel &Recorder::addGpu(const GpuDevice &device)
 {
-    m_gpus.push_back(std::make_unique<GpuChannel>(device, m_sys));
+    m_gpus.push_back(std::make_unique<GpuChannel>(device, m_sys, m_proc));
     return *m_gpus.back();
 }
 

@@ -115,6 +115,59 @@ private slots:
         QCOMPARE(v[size_t(find(gpu, "busy", "input"))], 90.0);
     }
 
+    void clientMemory()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QDir dir(root.path());
+        QVERIFY(dir.mkpath(QStringLiteral("sys/class/drm/card0")));
+        QVERIFY(dir.mkpath(QStringLiteral("proc/100/fd")));
+        QVERIFY(dir.mkpath(QStringLiteral("proc/100/fdinfo")));
+        const QString card = dir.filePath(QStringLiteral("sys/class/drm/card0"));
+        writeFile(card + QStringLiteral("/gt_act_freq_mhz"), "350\n");
+        const QString proc = dir.filePath(QStringLiteral("proc"));
+        QVERIFY(QFile::link(QStringLiteral("/dev/dri/renderD128"), proc + QStringLiteral("/100/fd/7")));
+        const QByteArray head = "drm-driver:\ti915\ndrm-client-id:\t3\ndrm-pdev:\t0000:00:02.0\n";
+        writeFile(proc + QStringLiteral("/100/fdinfo/7"),
+                  head + "drm-resident-system0:\t512 MiB\ndrm-resident-stolen-system0:\t0\n");
+
+        const auto used = [](const IntelGpu &gpu) {
+            const auto &s = gpu.sensors();
+            for (size_t i = 0; i < s.size(); ++i)
+                if (s[i].type == "vram" && s[i].attr == "input" && s[i].label == "used")
+                    return int(i);
+            return -1;
+        };
+        IntelGpu gpu;
+        std::string error;
+        const std::string sys = dir.filePath(QStringLiteral("sys")).toStdString();
+        QVERIFY(gpu.open(card.toStdString(), "i915", sys, false, error, "0000:00:02.0", proc.toStdString()));
+        QVERIFY(used(gpu) >= 0);
+        QCOMPARE(gpu.sensors()[size_t(used(gpu))].unit, std::string("GiB"));
+        std::vector<double> v;
+        gpu.readAt(v, 10 * kSecond);
+        QCOMPARE(v[size_t(used(gpu))], 0.5);
+        // Read again after a second, not with every sample.
+        writeFile(proc + QStringLiteral("/100/fdinfo/7"), head + "drm-resident-system0:\t1 GiB\n");
+        gpu.readAt(v, 10 * kSecond + kSecond / 4);
+        QCOMPARE(v[size_t(used(gpu))], 0.5);
+        gpu.readAt(v, 11 * kSecond);
+        QCOMPARE(v[size_t(used(gpu))], 1.0);
+
+        // A kernel whose fdinfo has no memory, another GPU's clients, or
+        // no address to find them by: no sensor.
+        IntelGpu other;
+        QVERIFY(other.open(card.toStdString(), "i915", sys, false, error, "0000:01:00.0", proc.toStdString()));
+        QVERIFY(used(other) < 0);
+        IntelGpu unnamed;
+        QVERIFY(unnamed.open(card.toStdString(), "i915", sys, false, error));
+        QVERIFY(used(unnamed) < 0);
+        writeFile(proc + QStringLiteral("/100/fdinfo/7"), head + "drm-engine-render:\t5 ns\n");
+        IntelGpu old;
+        QVERIFY(old.open(card.toStdString(), "i915", sys, false, error, "0000:00:02.0", proc.toStdString()));
+        QVERIFY(used(old) < 0);
+    }
+
     void nothing()
     {
         QTemporaryDir root;

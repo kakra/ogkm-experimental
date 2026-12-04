@@ -33,13 +33,13 @@ int reasonIndex(uint64_t bit)
 
 } // namespace
 
-GpuChannel::GpuChannel(const GpuDevice &device, const std::string &sys)
+GpuChannel::GpuChannel(const GpuDevice &device, const std::string &sys, const std::string &proc)
     : m_device(device)
 {
     std::string error;
     if (m_device.driver == "i915" || m_device.driver == "xe") {
         auto intel = std::make_unique<IntelGpu>();
-        if (intel->open(m_device.card, m_device.driver, sys, m_device.integrated, error)) {
+        if (intel->open(m_device.card, m_device.driver, sys, m_device.integrated, error, m_device.pci, proc)) {
             m_powerProblem = intel->powerProblem();
             m_sensors = std::move(intel);
         }

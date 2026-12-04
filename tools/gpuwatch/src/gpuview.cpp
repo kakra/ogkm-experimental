@@ -1454,8 +1454,13 @@ void GpuView::buildDetails()
         }
         if (memory && m_vramStore) {
             const QString usage = tr("Usage");
-            series.insert(series.begin(), {{tr("VRAM used"), m_vramStore, tr("GiB"), 2, false, 1.0, usage},
-                                           {tr("VRAM total"), m_vramTotalStore, tr("GiB"), 1, false, 1.0, usage}});
+            // A GPU that shares the RAM (Intel) has its clients' memory
+            // and no total.
+            if (m_channel->has(GpuQuantity::VramTotal))
+                series.insert(series.begin(), {{tr("VRAM used"), m_vramStore, tr("GiB"), 2, false, 1.0, usage},
+                                               {tr("VRAM total"), m_vramTotalStore, tr("GiB"), 1, false, 1.0, usage}});
+            else
+                series.insert(series.begin(), {tr("GPU memory"), m_vramStore, tr("GiB"), 2, false, 1.0, usage});
         }
         // Which way is better, for the rows' trend colours; the
         // temperatures are lower-is-better by their unit.
@@ -1627,6 +1632,8 @@ void GpuView::buildDetails()
             label = tr("CPU clock");
         else if (label == tr("Video memory") && !m_vramStore)
             label = tr("RAM");
+        else if (label == tr("Video memory") && !hasGpu(GpuQuantity::VramTotal))
+            label = tr("GPU memory");
         page->addReference(label, source->card(), r.only, source->series().front());
     }
 
@@ -2914,6 +2921,7 @@ void GpuView::buildCards()
     m_vramTotalStore = newStore();
     {
         const bool used = hasGpu(GpuQuantity::VramUsed);
+        const bool total = hasGpu(GpuQuantity::VramTotal);
         const bool gpu = used;
         m_ramSlot = gpu ? 1 : 0;
         auto *card = m_memoryCard = addCard(tr("Memory"), gpu ? tr("GPU: %1 · RAM: meminfo").arg(gpuSource) : tr("RAM: meminfo"),
@@ -2926,14 +2934,21 @@ void GpuView::buildCards()
             setAverageSource(card, {m_vramStore}, tr("GiB"), 1, false);
             card->chart()->addSeries({m_recorder->memory().used(), Category::Clock, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_recorder->memory().used();
-            card->setSeriesKeys(tr("VRAM"), tr("Video memory used"), tr("RAM"), Category::Clock, ramTip);
+            if (total)
+                card->setSeriesKeys(tr("VRAM"), tr("Video memory used"), tr("RAM"), Category::Clock, ramTip);
+            else
+                card->setSeriesKeys(tr("GPU"),
+                                    tr("Memory of the GPU's clients: the resident pages of their buffers, summed "
+                                       "over the clients (fdinfo of your own processes). It is part of the RAM "
+                                       "used, not memory of the GPU's own. A buffer shared between clients "
+                                       "counts for each, so this is an upper bound."),
+                                    tr("RAM"), Category::Clock, ramTip);
         } else {
             card->chart()->addSeries({m_recorder->memory().used(), Category::Memory, ChartSeries::Kind::Gauge, false});
             setAverageSource(card, {m_recorder->memory().used()}, tr("GiB"), 1, false);
             card->setToolTip(ramTip);
         }
         card->chart()->setRange(0, 0, tr("GiB"), true);
-        const bool total = hasGpu(GpuQuantity::VramTotal);
         m_valueUpdaters.push_back([this, card, used, total]() {
             const double t = total ? gpuValue(GpuQuantity::VramTotal) : NAN;
             m_vramTotalStore->add(m_sampleNs, t, kSampleMs * int64_t(1000000));

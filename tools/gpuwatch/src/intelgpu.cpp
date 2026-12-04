@@ -93,7 +93,7 @@ void IntelGpu::add(const std::string &path, Kind kind, const char *type, const c
 }
 
 bool IntelGpu::open(const std::string &card, const std::string &driver, const std::string &sys, bool integrated,
-                    std::string &error)
+                    std::string &error, const std::string &pdev, const std::string &proc)
 {
     m_card = card;
     m_driver = driver;
@@ -152,6 +152,18 @@ bool IntelGpu::open(const std::string &card, const std::string &driver, const st
         }
     }
 
+    // The clients' memory, where the kernel's fdinfo has it (older
+    // kernels have the engines' times only) and a client is there to tell.
+    m_clients.reset();
+    if (!pdev.empty() && !m_sensors.empty()) {
+        m_clients = std::make_unique<DrmClients>(pdev, proc);
+        m_clients->discover();
+        if (m_clients->totals().memory)
+            add(proc + "/*/fdinfo", Kind::ClientMemory, "vram", "input", "used", "GiB", 1.0 / (1u << 30));
+        else
+            m_clients.reset();
+    }
+
     if (m_sensors.empty()) {
         error = card + ": no clock or RC6 files of " + driver;
         return false;
@@ -161,6 +173,8 @@ bool IntelGpu::open(const std::string &card, const std::string &driver, const st
 
 void IntelGpu::read(std::vector<double> &values)
 {
+    if (m_clients && !m_clients->started())
+        m_clients->start();
     readAt(values, monotonicNs());
 }
 
@@ -169,6 +183,12 @@ void IntelGpu::readAt(std::vector<double> &values, int64_t now_ns)
     values.assign(m_sources.size(), NAN);
     for (size_t i = 0; i < m_sources.size(); ++i) {
         Source &s = m_sources[i];
+        if (s.kind == Kind::ClientMemory) {
+            const DrmClients::Totals &t = m_clients->sample(now_ns);
+            if (t.memory)
+                values[i] = double(t.residentBytes()) * s.scale;
+            continue;
+        }
         uint64_t raw = 0;
         if (!readNumber(s.path, raw)) {
             s.haveLast = false;
