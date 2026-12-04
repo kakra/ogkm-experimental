@@ -45,6 +45,15 @@ struct nvmlFieldValue_t
     nvmlValue_t value;
 };
 
+struct nvmlSample_t
+{
+    unsigned long long timeStamp;   // CPU time, µs
+    nvmlValue_t sampleValue;
+};
+
+// nvmlSamplingType_t of the video engines, in NvmlEngine bit order.
+constexpr int kEngineSamplingTypes[] = {3, 4, 8, 9};   // ENC, DEC, JPG, OFA
+
 struct nvmlProcessUtilizationSample_t
 {
     unsigned int pid;
@@ -99,6 +108,7 @@ struct Nvml::Api
     nvmlReturn_t (*jpgUtilization)(nvmlDevice_t, unsigned int *, unsigned int *);
     nvmlReturn_t (*ofaUtilization)(nvmlDevice_t, unsigned int *, unsigned int *);
     nvmlReturn_t (*processesUtilizationInfo)(nvmlDevice_t, nvmlProcessesUtilizationInfo_v1_t *);
+    nvmlReturn_t (*samples)(nvmlDevice_t, int, unsigned long long, int *, unsigned int *, nvmlSample_t *);
     nvmlReturn_t (*processUtilization)(nvmlDevice_t, nvmlProcessUtilizationSample_t *, unsigned int *,
                                        unsigned long long);
 };
@@ -162,6 +172,7 @@ bool Nvml::load(std::string &error, const char *library)
     m_api->ofaUtilization = reinterpret_cast<decltype(Api::ofaUtilization)>(sym("nvmlDeviceGetOfaUtilization"));
     m_api->processesUtilizationInfo = reinterpret_cast<decltype(Api::processesUtilizationInfo)>(
         sym("nvmlDeviceGetProcessesUtilizationInfo"));
+    m_api->samples = reinterpret_cast<decltype(Api::samples)>(sym("nvmlDeviceGetSamples"));
     m_api->processUtilization =
         reinterpret_cast<decltype(Api::processUtilization)>(sym("nvmlDeviceGetProcessUtilization"));
 
@@ -252,6 +263,30 @@ int Nvml::addDevice(const std::string &pciAddress, std::string &error)
         unsigned int percent = 0, period = 0;
         if (check(what, query != nullptr, query ? query(handle, &percent, &period) : 0))
             d.engines |= bit;
+    }
+    // The driver's own samples of the engines, where it keeps them: read
+    // from now on, so the first reading has the samples since.
+    for (int i = 0; i < 4; ++i) {
+        if (!(d.engines & 1u << i) || !m_api->samples)
+            continue;
+        int type = 0;
+        unsigned int count = 0;
+        const nvmlReturn_t r = m_api->samples(handle, kEngineSamplingTypes[i], 0, &type, &count, nullptr);
+        if (r != NVML_SUCCESS)
+            continue;
+        d.engineSamples[i] = true;
+        if (count == 0)
+            continue;
+        std::vector<nvmlSample_t> samples(count);
+        if (m_api->samples(handle, kEngineSamplingTypes[i], 0, &type, &count, samples.data()) != NVML_SUCCESS)
+            continue;
+        for (unsigned j = 0; j < std::min<size_t>(count, samples.size()); ++j)
+            d.lastEngineSampleUs[i] = std::max(d.lastEngineSampleUs[i], samples[j].timeStamp);
+    }
+    if (d.engines) {
+        const bool any = std::any_of(std::begin(d.engineSamples), std::end(d.engineSamples), [](bool b) { return b; });
+        d.report.push_back(std::string("engine samples: ")
+                           + (!m_api->samples ? "missing" : any ? "OK" : "none kept, the latest value is read"));
     }
     // The processes: the newer query has NVJPG and the OFA too. Neither
     // finding a sample is no error.
@@ -344,17 +379,24 @@ NvmlSample Nvml::read(int device, bool slow)
             s.rxBytesPerSec = rx * 1024.0;
     }
 
-    // The engines' utilization averaged over NVML's sampling period,
-    // which is shorter than our interval on current GPUs.
+    // The engines' utilization: the mean of the driver's samples since the
+    // last reading (every 200 ms on the RTX 3080 Ti), so none is lost or
+    // counted twice, as happened when only the latest one was read every
+    // 250 ms; else that latest one.
     const std::tuple<unsigned, decltype(Api::encoderUtilization), double *> engines[] = {
         {NvmlEngine::Encoder, m_api->encoderUtilization, &s.encoderPercent},
         {NvmlEngine::Decoder, m_api->decoderUtilization, &s.decoderPercent},
         {NvmlEngine::Jpeg, m_api->jpgUtilization, &s.jpegPercent},
         {NvmlEngine::Ofa, m_api->ofaUtilization, &s.ofaPercent},
     };
-    for (const auto &[bit, query, out] : engines) {
+    for (int i = 0; i < 4; ++i) {
+        const auto &[bit, query, out] = engines[i];
+        if (!(d.engines & bit))
+            continue;
+        if (d.engineSamples[i] && readEngineSamples(d, i, *out))
+            continue;
         unsigned int percent = 0, period = 0;
-        if ((d.engines & bit) && query(d.handle, &percent, &period) == NVML_SUCCESS)
+        if (query(d.handle, &percent, &period) == NVML_SUCCESS)
             *out = double(percent);
     }
 
@@ -437,5 +479,41 @@ bool Nvml::readProcesses(Device &d, std::vector<NvmlProcess> &out)
             out.push_back(p);
         }
     }
+    return true;
+}
+
+bool Nvml::readEngineSamples(Device &d, int engine, double &out)
+{
+    // As many as the driver keeps (about 70 here); a long pause, such as
+    // a suspend, only loses the oldest.
+    nvmlSample_t samples[128];
+    unsigned int count = 128;
+    int type = 0;
+    const nvmlReturn_t r = m_api->samples(d.handle, kEngineSamplingTypes[engine], d.lastEngineSampleUs[engine], &type,
+                                          &count, samples);
+    if (r != NVML_SUCCESS && r != NVML_ERROR_NOT_FOUND)
+        return false;
+    auto &window = d.engineWindow[engine];
+    if (r == NVML_SUCCESS && type == NVML_VALUE_TYPE_UNSIGNED_INT) {
+        for (unsigned i = 0; i < std::min(count, 128u); ++i) {
+            if (samples[i].timeStamp <= d.lastEngineSampleUs[engine])
+                continue;
+            window.emplace_back(samples[i].timeStamp, samples[i].sampleValue.uiVal);
+            d.lastEngineSampleUs[engine] = samples[i].timeStamp;
+        }
+    }
+    // The mean of the last second of samples, a box filter: the driver's
+    // samples of a steady load jump (a 4K AV1 video at 25 fps on NVDEC:
+    // 4 5 0 4 0 4 4 0 5 …, a 0 in about every third), where 5 frames fall
+    // in each of its 200 ms. A reading without a new sample keeps the
+    // window; before the first, the latest value is read.
+    while (!window.empty() && window.front().first + kEngineWindowUs <= d.lastEngineSampleUs[engine])
+        window.pop_front();
+    if (window.empty())
+        return false;
+    double sum = 0;
+    for (const auto &sample : window)
+        sum += sample.second;
+    out = sum / double(window.size());
     return true;
 }

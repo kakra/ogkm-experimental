@@ -49,6 +49,12 @@ private slots:
         auto inits = reinterpret_cast<int (*)()>(dlsym(fake, "fakeNvmlInits"));
         auto shutdowns = reinterpret_cast<int (*)()>(dlsym(fake, "fakeNvmlShutdowns"));
         QVERIFY(inits && shutdowns);
+        auto addDecoderSamples = reinterpret_cast<void (*)(const unsigned *, unsigned)>(
+            dlsym(fake, "fakeNvmlAddDecoderSamples"));
+        QVERIFY(addDecoderSamples);
+        // The driver's samples from before gpuwatch came are not read.
+        const unsigned before[] = {50, 50};
+        addDecoderSamples(before, 2);
         const int initsBefore = inits(), shutdownsBefore = shutdowns();
         {
             Nvml nvml;
@@ -102,6 +108,23 @@ private slots:
             s = nvml.read(a, true);
             QVERIFY(s.haveProcesses);
             QVERIFY(s.processes.empty());
+
+            // The decoder from the driver's samples (200 ms apart): the
+            // mean of the last second of them, held while none came; the
+            // latest value before the first.
+            QCOMPARE(s.decoderPercent, 60.0);
+            const unsigned flicker[] = {0, 1, 0, 1};
+            addDecoderSamples(flicker, 4);
+            s = nvml.read(a, false);
+            QCOMPARE(s.decoderPercent, 0.5);
+            QCOMPARE(s.encoderPercent, 25.0);   // no samples kept: the latest value
+            s = nvml.read(a, false);
+            QCOMPARE(s.decoderPercent, 0.5);
+            // Five more: the window has the last five, 1 s.
+            const unsigned steady[] = {5, 5, 0, 5, 5};
+            addDecoderSamples(steady, 5);
+            s = nvml.read(a, false);
+            QCOMPARE(s.decoderPercent, 4.0);
 
             s = nvml.read(b, true);
             QCOMPARE(s.pci, std::string("0000:02:00.0"));

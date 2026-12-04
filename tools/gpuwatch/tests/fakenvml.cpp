@@ -2,6 +2,7 @@
 // A stand-in for libnvidia-ml with two GPUs, loaded by test_nvml with
 // dlopen like the real one. Only the functions gpuwatch looks up exist,
 // with the types of nvml.h reduced to what they need.
+#include <algorithm>
 #include <cstring>
 
 namespace {
@@ -184,6 +185,53 @@ __attribute__((visibility("default"))) int nvmlDeviceGetJpgUtilization(void *dev
 __attribute__((visibility("default"))) int nvmlDeviceGetOfaUtilization(void *, unsigned *, unsigned *)
 {
     return kNotSupported;
+}
+
+// The decoder's samples of the first GPU, kept as the driver does; the
+// test adds them with fakeNvmlAddDecoderSamples(). The other engines keep
+// none.
+struct Sample
+{
+    unsigned long long timeStamp;
+    unsigned long long value;   // nvmlValue_t, uiVal in its first bytes
+};
+
+Sample decoderSamples[128];
+unsigned decoderSampleCount = 0;
+unsigned long long sampleClock = 1000;
+
+} // extern "C"
+
+extern "C" {
+
+__attribute__((visibility("default"))) void fakeNvmlAddDecoderSamples(const unsigned *values, unsigned count)
+{
+    for (unsigned i = 0; i < count && decoderSampleCount < 128; ++i) {
+        sampleClock += 200000;
+        decoderSamples[decoderSampleCount++] = {sampleClock, values[i]};
+    }
+}
+
+__attribute__((visibility("default"))) int nvmlDeviceGetSamples(void *device, int type, unsigned long long lastSeen,
+                                                                int *valueType, unsigned *count, Sample *samples)
+{
+    if (gpu(device) != &gpus[0] || type != 4)
+        return kNotSupported;
+    *valueType = 1;     // unsigned int
+    unsigned n = 0;
+    for (unsigned i = 0; i < decoderSampleCount; ++i) {
+        if (decoderSamples[i].timeStamp <= lastSeen)
+            continue;
+        if (samples && n < *count)
+            samples[n] = decoderSamples[i];
+        ++n;
+    }
+    if (!samples) {
+        *count = n;
+        return kSuccess;
+    }
+    *count = std::min(n, *count);
+    return n ? kSuccess : kNotFound;
 }
 
 struct ProcessUtil

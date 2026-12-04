@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <cmath>
 #include <cstdint>
+#include <deque>
+#include <utility>
 #include <limits>
 #include <string>
 #include <vector>
@@ -128,6 +131,12 @@ private:
         bool reasons = false, pstate = false, replay = false;
         bool pcieCounters = false, pcieThroughput = false;
         unsigned engines = 0;
+        // Per engine, in NvmlEngine bit order: whether the driver's samples
+        // are read, the newest read (CPU time, µs) and those of the last
+        // kEngineWindowUs, (time, %).
+        bool engineSamples[4] = {};
+        unsigned long long lastEngineSampleUs[4] = {};
+        std::deque<std::pair<unsigned long long, unsigned>> engineWindow[4];
         // 2: nvmlDeviceGetProcessesUtilizationInfo, 1: the older
         // nvmlDeviceGetProcessUtilization, 0: neither works.
         int processQuery = 0;
@@ -140,6 +149,10 @@ private:
 
     std::string text(int result) const;
     bool readProcesses(Device &d, std::vector<NvmlProcess> &out);
+    // The mean of the engine's samples of the last kEngineWindowUs; false
+    // where the latest value has to be read instead.
+    static constexpr unsigned long long kEngineWindowUs = 1'000'000;
+    bool readEngineSamples(Device &d, int engine, double &out);
 
     Api *m_api = nullptr;
     void *m_lib = nullptr;

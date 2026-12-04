@@ -174,9 +174,14 @@ NVML is optional: gpuwatch loads `libnvidia-ml.so.1` at run time with
 250 ms: clock event reasons, performance state, the PCIe byte counters
 (field values 197/198, falling back to the sampled throughput query), the
 utilization of the video engines (NVDEC, NVENC and, where the GPU has
-them, NVJPG and the optical flow accelerator), and once a second the fan
-speeds, the PCIe replay counter and the processes that used the GPU
-since (`nvmlDeviceGetProcessesUtilizationInfo`).
+them, NVJPG and the optical flow accelerator: the mean of the driver's
+own samples of the last second, `nvmlDeviceGetSamples`, which it takes
+every 200 ms on the RTX 3080 Ti; reading only the latest every 250 ms
+counted some twice and missed others, and the samples themselves jump
+under a steady load, a 4K AV1 video at 25 fps ran 4 5 0 4 0 4 4 0 5 …),
+and once a second the fan speeds, the PCIe replay counter and the
+processes that used the GPU since
+(`nvmlDeviceGetProcessesUtilizationInfo`).
 
 The Media card has the decoder and the encoder; it shows while one of
 the video engines works and for half a minute after, as for Intel. Its
