@@ -395,7 +395,7 @@ bool Nvml::readProcesses(Device &d, std::vector<NvmlProcess> &out)
             if (r == NVML_SUCCESS) {
                 for (unsigned i = 0; i < std::min(info.processSamplesCount, size); ++i) {
                     const auto &p = samples[i];
-                    found.push_back({p.pid, p.smUtil, p.memUtil, p.encUtil, p.decUtil, p.jpgUtil, p.ofaUtil});
+                    found.push_back({p.pid, p.smUtil, p.memUtil, p.encUtil, p.decUtil, p.jpgUtil, p.ofaUtil, {}});
                     latest = std::max(latest, p.timeStamp);
                 }
             }
@@ -407,7 +407,7 @@ bool Nvml::readProcesses(Device &d, std::vector<NvmlProcess> &out)
             if (r == NVML_SUCCESS) {
                 for (unsigned i = 0; i < std::min(count, size); ++i) {
                     const auto &p = samples[i];
-                    found.push_back({p.pid, p.smUtil, p.memUtil, p.encUtil, p.decUtil, 0, 0});
+                    found.push_back({p.pid, p.smUtil, p.memUtil, p.encUtil, p.decUtil, 0, 0, {}});
                     latest = std::max(latest, p.timeStamp);
                 }
             }

@@ -111,12 +111,23 @@ private slots:
 
     void recordsNvml()
     {
-        GpuChannel gpu(nvidia(), m_root.path().toStdString());
+        // A procfs with the player's comm.
+        QDir root(m_root.path());
+        QVERIFY(root.mkpath(QStringLiteral("proc/4242")));
+        QFile comm(root.filePath(QStringLiteral("proc/4242/comm")));
+        QVERIFY(comm.open(QIODevice::WriteOnly));
+        comm.write("mpv\n");
+        comm.close();
+        GpuChannel gpu(nvidia(), m_root.path().toStdString(), root.filePath(QStringLiteral("proc")).toStdString());
         QCOMPARE(gpu.nvmlStatus(), GpuChannel::NvmlStatus::Starting);
         QVERIFY(!gpu.rxStore());
         QVERIFY(gpu.pstateStore());
-        gpu.setNvml(GpuChannel::NvmlStatus::Ok, "fan speed: OK", 2);
+        gpu.setNvml(GpuChannel::NvmlStatus::Ok, "fan speed: OK", 2, NvmlEngine::Encoder | NvmlEngine::Decoder);
         QCOMPARE(gpu.gpuFans(), 2);
+        QCOMPARE(gpu.nvmlEngines(), NvmlEngine::Encoder | NvmlEngine::Decoder);
+        QVERIFY(gpu.engineStore(NvmlEngine::Encoder) && gpu.engineStore(NvmlEngine::Decoder));
+        QVERIFY(!gpu.engineStore(NvmlEngine::Jpeg));
+        QVERIFY(!gpu.engineStore(0x3));
         QVERIFY(gpu.rxStore() && gpu.txStore());
 
         NvmlSample s;
@@ -128,10 +139,17 @@ private slots:
         s.rxBytesPerSec = 3e6;
         s.txBytesPerSec = 1e6;
         s.fanPercent = {30, 40};
+        s.encoderPercent = 20;
+        s.decoderPercent = 70;
+        s.haveProcesses = true;
+        s.processes = {{4242, 5, 2, 0, 70, 0, 0, {}}};
         gpu.addNvml(s, kInterval);
         s.t_ns = 2 * kInterval;
         s.reasons = NvmlReason::SwPowerCap;
         s.fanPercent.clear();       // fans come only every fourth time
+        s.encoderPercent = 30;
+        s.haveProcesses = false;    // and the processes too
+        s.processes.clear();
         gpu.addNvml(s, kInterval);
 
         QCOMPARE(gpu.nvml().pstate, 2);
@@ -147,6 +165,11 @@ private slots:
         QCOMPARE(gpu.reasonActivity(NvmlReason::HwThermal).level(2 * kInterval), Activity::Level::Afterglow);
         QCOMPARE(gpu.reasonActivity(NvmlReason::GpuIdle).lastActiveNs(), int64_t(-1));
         QVERIFY(!gpu.reasonStore(0x3));     // not a single reason
+        QCOMPARE(gpu.engineStore(NvmlEngine::Encoder)->tier(0).back().last, 30.0);
+        QCOMPARE(gpu.engineStore(NvmlEngine::Decoder)->tier(0).back().last, 70.0);
+        QCOMPARE(gpu.nvmlProcesses().size(), size_t(1));    // kept from the slow reading
+        QCOMPARE(gpu.nvmlProcesses()[0].decoder, 70u);
+        QCOMPARE(gpu.nvmlProcesses()[0].name, std::string("mpv"));
     }
 
     void nvmlUnavailable()
@@ -156,6 +179,8 @@ private slots:
         QCOMPARE(gpu.nvmlInfo(), std::string("no NVML"));
         QCOMPARE(gpu.gpuFans(), 0);
         QVERIFY(!gpu.rxStore());
+        QCOMPARE(gpu.nvmlEngines(), 0u);
+        QVERIFY(!gpu.engineStore(NvmlEngine::Encoder));
     }
 
     void readsThePcieLink()

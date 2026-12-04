@@ -38,6 +38,9 @@ struct NvmlProcess
     unsigned sm = 0;        // 3D and compute
     unsigned mem = 0;       // memory controller
     unsigned encoder = 0, decoder = 0, jpeg = 0, ofa = 0;
+    // Its comm, which NVML does not give: GpuChannel reads it from procfs;
+    // empty where it is unreadable.
+    std::string name;
 };
 
 // One reading of the NVML values gpuwatch shows, of the GPU at pci.

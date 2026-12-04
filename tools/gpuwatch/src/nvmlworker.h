@@ -36,9 +36,9 @@ public:
 
 signals:
     // Once for each GPU. ok false: NVML is unavailable for it, error says
-    // why.
+    // why. engines: the video engines it reads, NvmlEngine bits.
     void opened(const QString &pci, bool ok, const QString &error, int fans,
-                const QStringList &report, const QString &name);
+                const QStringList &report, const QString &name, unsigned engines);
     // Each GPU's reading, sample.pci says whose.
     void sampled(const NvmlSample &sample);
 

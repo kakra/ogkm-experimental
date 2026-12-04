@@ -75,7 +75,7 @@ private:
     GpuChannel *openGpus();
     void startNvml();
     void nvmlOpened(const QString &pci, bool ok, const QString &error, int fans, const QStringList &report,
-                    const QString &name);
+                    const QString &name, unsigned engines);
     void nvmlSampled(const NvmlSample &sample);
     void sample();
 

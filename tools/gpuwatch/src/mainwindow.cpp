@@ -176,13 +176,13 @@ void MainWindow::startNvml()
 }
 
 void MainWindow::nvmlOpened(const QString &pci, bool ok, const QString &error, int fans, const QStringList &report,
-                            const QString &name)
+                            const QString &name, unsigned engines)
 {
     GpuChannel *channel = m_recorder->gpu(pci.toStdString());
     if (!channel)
         return;
     channel->setNvml(ok ? GpuChannel::NvmlStatus::Ok : GpuChannel::NvmlStatus::Unavailable,
-                     (ok ? report.join(QLatin1Char('\n')) : error).toStdString(), fans);
+                     (ok ? report.join(QLatin1Char('\n')) : error).toStdString(), fans, engines);
     for (GpuView *view : m_views)
         view->nvmlOpened(*channel, name);
 }

@@ -31,10 +31,21 @@ int reasonIndex(uint64_t bit)
     return -1;
 }
 
+// The slot of an NvmlEngine bit in the channel's engine stores.
+int engineIndex(unsigned engine)
+{
+    for (int i = 0; i < 4; ++i) {
+        if (engine == 1u << i)
+            return i;
+    }
+    return -1;
+}
+
 } // namespace
 
 GpuChannel::GpuChannel(const GpuDevice &device, const std::string &sys, const std::string &proc)
     : m_device(device)
+    , m_proc(proc)
 {
     std::string error;
     if (m_device.driver == "i915" || m_device.driver == "xe") {
@@ -112,7 +123,7 @@ void GpuChannel::sample(int64_t now_ns, int64_t interval_ns)
     }
 }
 
-void GpuChannel::setNvml(NvmlStatus status, const std::string &info, int fans)
+void GpuChannel::setNvml(NvmlStatus status, const std::string &info, int fans, unsigned engines)
 {
     m_nvmlStatus = status;
     m_nvmlInfo = info;
@@ -122,6 +133,17 @@ void GpuChannel::setNvml(NvmlStatus status, const std::string &info, int fans)
     m_txStore = std::make_unique<SeriesStore>();
     for (int i = 0; i < fans; ++i)
         m_fanStores.push_back(std::make_unique<SeriesStore>());
+    m_nvmlEngines = engines;
+    for (int i = 0; i < 4; ++i) {
+        if (engines & 1u << i)
+            m_engineStores[i] = std::make_unique<SeriesStore>();
+    }
+}
+
+SeriesStore *GpuChannel::engineStore(unsigned engine) const
+{
+    const int i = engineIndex(engine);
+    return i >= 0 ? m_engineStores[i].get() : nullptr;
 }
 
 void GpuChannel::addNvml(const NvmlSample &s, int64_t interval_ns)
@@ -143,6 +165,18 @@ void GpuChannel::addNvml(const NvmlSample &s, int64_t interval_ns)
         m_reasonStores[i]->add(s.t_ns, s.haveReasons ? double(on) : NAN, interval_ns);
     }
     m_pstateStore->add(s.t_ns, s.pstate >= 0 ? double(s.pstate) : NAN, interval_ns);
+    const double engines[] = {s.encoderPercent, s.decoderPercent, s.jpegPercent, s.ofaPercent};
+    for (int i = 0; i < 4; ++i) {
+        if (m_engineStores[i])
+            m_engineStores[i]->add(s.t_ns, engines[i], interval_ns);
+    }
+    if (s.haveProcesses) {
+        m_nvmlProcesses = s.processes;
+        for (NvmlProcess &p : m_nvmlProcesses) {
+            std::ifstream f(m_proc + '/' + std::to_string(p.pid) + "/comm");
+            std::getline(f, p.name);
+        }
+    }
 }
 
 SeriesStore *GpuChannel::reasonStore(uint64_t bit) const

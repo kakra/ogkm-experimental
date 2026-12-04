@@ -62,8 +62,9 @@ public:
     // channel records what it is handed. Until then it is Starting.
     enum class NvmlStatus { Starting, Ok, Unavailable };
     // info: what each query returned when it is Ok, else why NVML is not
-    // there. fans: how many fans NVML reads.
-    void setNvml(NvmlStatus status, const std::string &info, int fans = 0);
+    // there. fans: how many fans NVML reads, engines: which video engines
+    // (NvmlEngine bits).
+    void setNvml(NvmlStatus status, const std::string &info, int fans = 0, unsigned engines = 0);
     NvmlStatus nvmlStatus() const { return m_nvmlStatus; }
     const std::string &nvmlInfo() const { return m_nvmlInfo; }
     // The GPU's own fans, in %: from NVML once it is Ok, from the pwm
@@ -83,6 +84,13 @@ public:
     SeriesStore *rxStore() const { return m_rxStore.get(); }
     SeriesStore *txStore() const { return m_txStore.get(); }
     SeriesStore *fanStore(int fan) const { return m_fanStores[size_t(fan)].get(); }
+    // The video engines NVML reads (NvmlEngine bits), and each one's
+    // utilization in %, null for one it does not read.
+    unsigned nvmlEngines() const { return m_nvmlEngines; }
+    SeriesStore *engineStore(unsigned engine) const;
+    // The processes that used the GPU in NVML's last reading of them,
+    // with their names.
+    const std::vector<NvmlProcess> &nvmlProcesses() const { return m_nvmlProcesses; }
 
     // Reads the PCIe link from the device's sysfs directory and adds it,
     // gen * 100 + width, to its store.
@@ -95,6 +103,7 @@ private:
     void bind();
 
     GpuDevice m_device;
+    std::string m_proc;
     std::unique_ptr<GpuSensors> m_sensors;
     std::string m_problem, m_powerProblem;
     std::vector<double> m_raw;
@@ -111,6 +120,9 @@ private:
     std::unique_ptr<SeriesStore> m_rxStore, m_txStore;
     std::vector<std::unique_ptr<SeriesStore>> m_fanStores;
     std::vector<double> m_fanPercent;
+    unsigned m_nvmlEngines = 0;
+    std::unique_ptr<SeriesStore> m_engineStores[4];     // encoder, decoder, JPEG, OFA
+    std::vector<NvmlProcess> m_nvmlProcesses;
     // amdgpu: pwmN of its hwmon device and its maximum.
     struct Pwm
     {

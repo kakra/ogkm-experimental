@@ -49,7 +49,8 @@ void NvmlWorker::open()
         }
         emit opened(QString::fromStdString(pci), device >= 0, QString::fromStdString(error),
                     device >= 0 ? m_nvml.fanCount(device) : 0, report,
-                    device >= 0 ? QString::fromStdString(m_nvml.name(device)) : QString());
+                    device >= 0 ? QString::fromStdString(m_nvml.name(device)) : QString(),
+                    device >= 0 ? m_nvml.engines(device) : 0u);
     }
     if (m_nvml.deviceCount() == 0)
         return;
