@@ -9,6 +9,7 @@ namespace {
 constexpr int kSuccess = 0;
 constexpr int kNotSupported = 3;
 constexpr int kNotFound = 6;
+constexpr int kInsufficientSize = 7;
 constexpr int kUninitialized = 1;
 
 struct FakeGpu
@@ -19,11 +20,12 @@ struct FakeGpu
     unsigned long long reasons;
     int pstate;
     unsigned txBytes, rxBytes;  // the PCIe counters, advanced on each read
+    unsigned encoder, decoder;  // the video engines, %
 };
 
 FakeGpu gpus[] = {
-    {"0000:01:00.0", "NVIDIA GeForce RTX Fake", 2, 0x4, 2, 0xFFFFFF00u, 1000},
-    {"0000:02:00.0", "NVIDIA Fake Headless", 0, 0x1, 8, 0, 0},
+    {"0000:01:00.0", "NVIDIA GeForce RTX Fake", 2, 0x4, 2, 0xFFFFFF00u, 1000, 25, 60},
+    {"0000:02:00.0", "NVIDIA Fake Headless", 0, 0x1, 8, 0, 0, 0, 0},
 };
 
 int inits = 0, shutdowns = 0;
@@ -150,6 +152,79 @@ __attribute__((visibility("default"))) int nvmlDeviceGetFieldValues(void *device
 __attribute__((visibility("default"))) int nvmlDeviceGetPcieThroughput(void *, int, unsigned *)
 {
     return kNotSupported;
+}
+
+// The video engines: both GPUs have NVENC and NVDEC, the first NVJPG
+// too, neither the OFA.
+__attribute__((visibility("default"))) int nvmlDeviceGetEncoderUtilization(void *device, unsigned *util,
+                                                                           unsigned *period)
+{
+    *util = gpu(device)->encoder;
+    *period = 100000;
+    return kSuccess;
+}
+
+__attribute__((visibility("default"))) int nvmlDeviceGetDecoderUtilization(void *device, unsigned *util,
+                                                                           unsigned *period)
+{
+    *util = gpu(device)->decoder;
+    *period = 100000;
+    return kSuccess;
+}
+
+__attribute__((visibility("default"))) int nvmlDeviceGetJpgUtilization(void *device, unsigned *util, unsigned *period)
+{
+    if (gpu(device) != &gpus[0])
+        return kNotSupported;
+    *util = 5;
+    *period = 100000;
+    return kSuccess;
+}
+
+__attribute__((visibility("default"))) int nvmlDeviceGetOfaUtilization(void *, unsigned *, unsigned *)
+{
+    return kNotSupported;
+}
+
+struct ProcessUtil
+{
+    unsigned long long timeStamp;
+    unsigned pid, sm, mem, enc, dec, jpg, ofa;
+};
+
+struct ProcessesUtilInfo
+{
+    unsigned version;
+    unsigned count;
+    unsigned long long lastSeen;
+    ProcessUtil *array;
+};
+
+// The first GPU has a player that decodes, with two samples, and an
+// encoder; it asks for more room than it fills, as the real one does.
+// The second GPU has no samples.
+__attribute__((visibility("default"))) int nvmlDeviceGetProcessesUtilizationInfo(void *device, ProcessesUtilInfo *info)
+{
+    if (info->version != (sizeof(ProcessesUtilInfo) | 1u << 24))
+        return 25;  // NVML_ERROR_ARGUMENT_VERSION_MISMATCH
+    if (gpu(device) != &gpus[0])
+        return kNotFound;
+    const ProcessUtil samples[] = {
+        {1000, 4242, 3, 1, 0, 40, 0, 0},
+        {2000, 4242, 5, 2, 0, 55, 0, 0},
+        {2000, 777, 9, 4, 25, 0, 0, 0},
+    };
+    if (!info->array || info->count < 70) {
+        info->count = 70;
+        return kInsufficientSize;
+    }
+    unsigned n = 0;
+    for (const ProcessUtil &p : samples) {
+        if (p.timeStamp > info->lastSeen)
+            info->array[n++] = p;
+    }
+    info->count = n;
+    return n ? kSuccess : kNotFound;
 }
 
 } // extern "C"

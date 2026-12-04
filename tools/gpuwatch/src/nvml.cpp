@@ -4,7 +4,9 @@
 #include <dlfcn.h>
 #include <time.h>
 
+#include <algorithm>
 #include <cmath>
+#include <tuple>
 
 namespace {
 
@@ -12,6 +14,8 @@ namespace {
 using nvmlReturn_t = int;
 using nvmlDevice_t = void *;
 constexpr nvmlReturn_t NVML_SUCCESS = 0;
+constexpr nvmlReturn_t NVML_ERROR_NOT_FOUND = 6;
+constexpr nvmlReturn_t NVML_ERROR_INSUFFICIENT_SIZE = 7;
 constexpr int NVML_PCIE_UTIL_TX_BYTES = 0;
 constexpr int NVML_PCIE_UTIL_RX_BYTES = 1;
 constexpr unsigned NVML_FI_DEV_PCIE_COUNT_TX_BYTES = 197;
@@ -41,6 +45,31 @@ struct nvmlFieldValue_t
     nvmlValue_t value;
 };
 
+struct nvmlProcessUtilizationSample_t
+{
+    unsigned int pid;
+    unsigned long long timeStamp;   // CPU time, µs
+    unsigned int smUtil, memUtil, encUtil, decUtil;
+};
+
+struct nvmlProcessUtilizationInfo_v1_t
+{
+    unsigned long long timeStamp;
+    unsigned int pid;
+    unsigned int smUtil, memUtil, encUtil, decUtil, jpgUtil, ofaUtil;
+};
+
+struct nvmlProcessesUtilizationInfo_v1_t
+{
+    unsigned int version;
+    unsigned int processSamplesCount;
+    unsigned long long lastSeenTimeStamp;
+    nvmlProcessUtilizationInfo_v1_t *procUtilArray;
+};
+
+// NVML_STRUCT_VERSION(ProcessesUtilizationInfo, 1)
+constexpr unsigned int kProcessesUtilizationInfoV1 = unsigned(sizeof(nvmlProcessesUtilizationInfo_v1_t)) | 1u << 24;
+
 int64_t monotonicNs()
 {
     timespec ts;
@@ -64,6 +93,14 @@ struct Nvml::Api
     nvmlReturn_t (*pcieReplayCounter)(nvmlDevice_t, unsigned int *);
     nvmlReturn_t (*fieldValues)(nvmlDevice_t, int, nvmlFieldValue_t *);
     nvmlReturn_t (*name)(nvmlDevice_t, char *, unsigned int);
+    // The video engines' utilization, each (device, %, sampling period µs).
+    nvmlReturn_t (*encoderUtilization)(nvmlDevice_t, unsigned int *, unsigned int *);
+    nvmlReturn_t (*decoderUtilization)(nvmlDevice_t, unsigned int *, unsigned int *);
+    nvmlReturn_t (*jpgUtilization)(nvmlDevice_t, unsigned int *, unsigned int *);
+    nvmlReturn_t (*ofaUtilization)(nvmlDevice_t, unsigned int *, unsigned int *);
+    nvmlReturn_t (*processesUtilizationInfo)(nvmlDevice_t, nvmlProcessesUtilizationInfo_v1_t *);
+    nvmlReturn_t (*processUtilization)(nvmlDevice_t, nvmlProcessUtilizationSample_t *, unsigned int *,
+                                       unsigned long long);
 };
 
 double counterRate(uint32_t previous, uint32_t current, double dt_s)
@@ -117,6 +154,16 @@ bool Nvml::load(std::string &error, const char *library)
     m_api->fieldValues =
         reinterpret_cast<decltype(Api::fieldValues)>(sym("nvmlDeviceGetFieldValues"));
     m_api->name = reinterpret_cast<decltype(Api::name)>(sym("nvmlDeviceGetName"));
+    m_api->encoderUtilization =
+        reinterpret_cast<decltype(Api::encoderUtilization)>(sym("nvmlDeviceGetEncoderUtilization"));
+    m_api->decoderUtilization =
+        reinterpret_cast<decltype(Api::decoderUtilization)>(sym("nvmlDeviceGetDecoderUtilization"));
+    m_api->jpgUtilization = reinterpret_cast<decltype(Api::jpgUtilization)>(sym("nvmlDeviceGetJpgUtilization"));
+    m_api->ofaUtilization = reinterpret_cast<decltype(Api::ofaUtilization)>(sym("nvmlDeviceGetOfaUtilization"));
+    m_api->processesUtilizationInfo = reinterpret_cast<decltype(Api::processesUtilizationInfo)>(
+        sym("nvmlDeviceGetProcessesUtilizationInfo"));
+    m_api->processUtilization =
+        reinterpret_cast<decltype(Api::processUtilization)>(sym("nvmlDeviceGetProcessUtilization"));
 
     if (!m_api->init || !m_api->shutdown || !m_api->handleByPciBusId) {
         error = "NVML lacks nvmlInit_v2, nvmlShutdown or nvmlDeviceGetHandleByPciBusId_v2";
@@ -193,6 +240,40 @@ int Nvml::addDevice(const std::string &pciAddress, std::string &error)
         d.pcieThroughput =
             check("PCIe throughput", true, m_api->pcieThroughput(handle, NVML_PCIE_UTIL_TX_BYTES, &kb));
     }
+
+    // The video engines, each on its own: a GPU may lack NVJPG or the OFA.
+    const std::tuple<const char *, decltype(Api::encoderUtilization), unsigned> engines[] = {
+        {"encoder utilization", m_api->encoderUtilization, NvmlEngine::Encoder},
+        {"decoder utilization", m_api->decoderUtilization, NvmlEngine::Decoder},
+        {"JPEG utilization", m_api->jpgUtilization, NvmlEngine::Jpeg},
+        {"OFA utilization", m_api->ofaUtilization, NvmlEngine::Ofa},
+    };
+    for (const auto &[what, query, bit] : engines) {
+        unsigned int percent = 0, period = 0;
+        if (check(what, query != nullptr, query ? query(handle, &percent, &period) : 0))
+            d.engines |= bit;
+    }
+    // The processes: the newer query has NVJPG and the OFA too. Neither
+    // finding a sample is no error.
+    std::vector<NvmlProcess> processes;
+    if (m_api->processesUtilizationInfo) {
+        d.processQuery = 2;
+        nvmlProcessesUtilizationInfo_v1_t info = {kProcessesUtilizationInfoV1, 0, 0, nullptr};
+        const nvmlReturn_t r = m_api->processesUtilizationInfo(handle, &info);
+        if (!check("process utilization", true,
+                   r == NVML_ERROR_INSUFFICIENT_SIZE || r == NVML_ERROR_NOT_FOUND ? NVML_SUCCESS : r))
+            d.processQuery = 0;
+    }
+    if (d.processQuery == 0 && m_api->processUtilization) {
+        d.processQuery = 1;
+        unsigned int count = 0;
+        const nvmlReturn_t r = m_api->processUtilization(handle, nullptr, &count, 0);
+        if (!check("process utilization (old query)", true,
+                   r == NVML_ERROR_INSUFFICIENT_SIZE || r == NVML_ERROR_NOT_FOUND ? NVML_SUCCESS : r))
+            d.processQuery = 0;
+    } else if (d.processQuery == 0 && !m_api->processesUtilizationInfo) {
+        check("process utilization", false, 0);
+    }
     m_devices.push_back(std::move(d));
     return int(m_devices.size()) - 1;
 }
@@ -263,7 +344,23 @@ NvmlSample Nvml::read(int device, bool slow)
             s.rxBytesPerSec = rx * 1024.0;
     }
 
+    // The engines' utilization averaged over NVML's sampling period,
+    // which is shorter than our interval on current GPUs.
+    const std::tuple<unsigned, decltype(Api::encoderUtilization), double *> engines[] = {
+        {NvmlEngine::Encoder, m_api->encoderUtilization, &s.encoderPercent},
+        {NvmlEngine::Decoder, m_api->decoderUtilization, &s.decoderPercent},
+        {NvmlEngine::Jpeg, m_api->jpgUtilization, &s.jpegPercent},
+        {NvmlEngine::Ofa, m_api->ofaUtilization, &s.ofaPercent},
+    };
+    for (const auto &[bit, query, out] : engines) {
+        unsigned int percent = 0, period = 0;
+        if ((d.engines & bit) && query(d.handle, &percent, &period) == NVML_SUCCESS)
+            *out = double(percent);
+    }
+
     if (slow) {
+        if (d.processQuery)
+            s.haveProcesses = readProcesses(d, s.processes);
         for (int i = 0; i < d.fans; ++i) {
             unsigned int speed = 0;
             s.fanPercent.push_back(m_api->fanSpeed(d.handle, unsigned(i), &speed) == NVML_SUCCESS
@@ -277,4 +374,68 @@ NvmlSample Nvml::read(int device, bool slow)
         }
     }
     return s;
+}
+
+bool Nvml::readProcesses(Device &d, std::vector<NvmlProcess> &out)
+{
+    // The samples since the last reading, one per process that used the
+    // GPU in it. The count NVML asks for can be far above what it then
+    // writes, so the buffer only grows when it is too small.
+    std::vector<NvmlProcess> found;
+    unsigned long long latest = d.lastProcessUs;
+    nvmlReturn_t r = NVML_ERROR_INSUFFICIENT_SIZE;
+    unsigned int size = 64;
+    for (int attempt = 0; attempt < 3 && r == NVML_ERROR_INSUFFICIENT_SIZE; ++attempt) {
+        found.clear();
+        if (d.processQuery == 2) {
+            std::vector<nvmlProcessUtilizationInfo_v1_t> samples(size);
+            nvmlProcessesUtilizationInfo_v1_t info = {kProcessesUtilizationInfoV1, size, d.lastProcessUs,
+                                                      samples.data()};
+            r = m_api->processesUtilizationInfo(d.handle, &info);
+            if (r == NVML_SUCCESS) {
+                for (unsigned i = 0; i < std::min(info.processSamplesCount, size); ++i) {
+                    const auto &p = samples[i];
+                    found.push_back({p.pid, p.smUtil, p.memUtil, p.encUtil, p.decUtil, p.jpgUtil, p.ofaUtil});
+                    latest = std::max(latest, p.timeStamp);
+                }
+            }
+            size = std::max(size * 2, info.processSamplesCount);
+        } else {
+            std::vector<nvmlProcessUtilizationSample_t> samples(size);
+            unsigned int count = size;
+            r = m_api->processUtilization(d.handle, samples.data(), &count, d.lastProcessUs);
+            if (r == NVML_SUCCESS) {
+                for (unsigned i = 0; i < std::min(count, size); ++i) {
+                    const auto &p = samples[i];
+                    found.push_back({p.pid, p.smUtil, p.memUtil, p.encUtil, p.decUtil, 0, 0});
+                    latest = std::max(latest, p.timeStamp);
+                }
+            }
+            size = std::max(size * 2, count);
+        }
+    }
+    if (r == NVML_ERROR_NOT_FOUND) {
+        out.clear();    // no process used the GPU since
+        return true;
+    }
+    if (r != NVML_SUCCESS)
+        return false;
+    d.lastProcessUs = latest;
+    // One entry per process, the highest of its samples.
+    std::sort(found.begin(), found.end(), [](const NvmlProcess &a, const NvmlProcess &b) { return a.pid < b.pid; });
+    out.clear();
+    for (const NvmlProcess &p : found) {
+        if (!out.empty() && out.back().pid == p.pid) {
+            NvmlProcess &q = out.back();
+            q.sm = std::max(q.sm, p.sm);
+            q.mem = std::max(q.mem, p.mem);
+            q.encoder = std::max(q.encoder, p.encoder);
+            q.decoder = std::max(q.decoder, p.decoder);
+            q.jpeg = std::max(q.jpeg, p.jpeg);
+            q.ofa = std::max(q.ofa, p.ofa);
+        } else {
+            out.push_back(p);
+        }
+    }
+    return true;
 }

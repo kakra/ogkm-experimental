@@ -37,6 +37,8 @@ private slots:
         QCOMPARE(s.pstate, -1);
         QVERIFY(std::isnan(s.rxBytesPerSec));
         QVERIFY(s.fanPercent.empty());
+        QVERIFY(std::isnan(s.encoderPercent));
+        QVERIFY(!s.haveProcesses);
     }
 
     // Two GPUs share one initialized library, each with what it supports.
@@ -75,12 +77,31 @@ private slots:
             QCOMPARE(s.pstate, 2);
             QCOMPARE(s.fanPercent, (std::vector<double>{30.0, 40.0}));
             QCOMPARE(s.replayCounter, int64_t(7));
+            QCOMPARE(nvml.engines(a), NvmlEngine::Encoder | NvmlEngine::Decoder | NvmlEngine::Jpeg);
+            QCOMPARE(s.encoderPercent, 25.0);
+            QCOMPARE(s.decoderPercent, 60.0);
+            QCOMPARE(s.jpegPercent, 5.0);
+            QVERIFY(std::isnan(s.ofaPercent));
+            // A process once, with the highest of its samples, by PID.
+            QVERIFY(s.haveProcesses);
+            QCOMPARE(s.processes.size(), size_t(2));
+            QCOMPARE(s.processes[0].pid, 777u);
+            QCOMPARE(s.processes[0].encoder, 25u);
+            QCOMPARE(s.processes[1].pid, 4242u);
+            QCOMPARE(s.processes[1].decoder, 55u);
+            QCOMPARE(s.processes[1].sm, 5u);
             QVERIFY(std::isnan(s.txBytesPerSec));   // the first counter reading
             s = nvml.read(a, false);
             QVERIFY(s.txBytesPerSec > 0);           // across the wrap of the fake's counter
             QVERIFY(s.rxBytesPerSec > 0);
             QVERIFY(s.fanPercent.empty());
             QCOMPARE(s.replayCounter, int64_t(-1));
+            QCOMPARE(s.encoderPercent, 25.0);
+            QVERIFY(!s.haveProcesses);
+            // Nothing new since the last reading.
+            s = nvml.read(a, true);
+            QVERIFY(s.haveProcesses);
+            QVERIFY(s.processes.empty());
 
             s = nvml.read(b, true);
             QCOMPARE(s.pci, std::string("0000:02:00.0"));
@@ -88,6 +109,11 @@ private slots:
             QCOMPARE(s.pstate, 8);
             QVERIFY(s.fanPercent.empty());
             QVERIFY(std::isnan(s.rxBytesPerSec));
+            QCOMPARE(nvml.engines(b), NvmlEngine::Encoder | NvmlEngine::Decoder);
+            QCOMPARE(s.encoderPercent, 0.0);
+            QVERIFY(std::isnan(s.jpegPercent));
+            QVERIFY(s.haveProcesses);
+            QVERIFY(s.processes.empty());
         }
         QCOMPARE(shutdowns() - shutdownsBefore, 1);
         dlclose(fake);
