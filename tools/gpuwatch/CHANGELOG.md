@@ -117,6 +117,10 @@ Unreleased.
   engine as the Utilization card's third value, and a Media card and
   page for the video and the video enhancement engine, with the
   processes they work for; the card shows while one of them works.
+- The Media card and page for NVIDIA GPUs from NVML: NVDEC and NVENC
+  on the card, NVJPG and the optical flow accelerator in the page's
+  table, and the processes that use the video engines, with their
+  share of each and of the SMs.
 - Where a compositor is among the user's processes whose fdinfo only
   root may read (KWin, with its file capability), the GPU memory and
   the render engine's value say "without kwin_wayland"; the Media page

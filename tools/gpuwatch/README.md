@@ -172,8 +172,19 @@ from `/proc/driver/nvidia/gpus/<pci-address>/information` and
 NVML is optional: gpuwatch loads `libnvidia-ml.so.1` at run time with
 `dlopen` (no build dependency) and reads it in a thread of its own, every
 250 ms: clock event reasons, performance state, the PCIe byte counters
-(field values 197/198, falling back to the sampled throughput query), and
-once a second the fan speeds and the PCIe replay counter.
+(field values 197/198, falling back to the sampled throughput query), the
+utilization of the video engines (NVDEC, NVENC and, where the GPU has
+them, NVJPG and the optical flow accelerator), and once a second the fan
+speeds, the PCIe replay counter and the processes that used the GPU
+since (`nvmlDeviceGetProcessesUtilizationInfo`).
+
+The Media card has the decoder and the encoder; it shows while one of
+the video engines works and for half a minute after, as for Intel. Its
+page has NVJPG and the OFA in the table too, and below the processes
+the video engines worked for in the last second, with their share of
+each engine and of the SMs (3D/compute). NVML names processes by PID,
+also those whose fdinfo only root may read (KWin); their names come from
+`/proc/<pid>/comm`. Processes of other users were not tried.
 
 An Intel GPU (i915 or xe) has no hwmon device when it is integrated; its
 values come from the DRM card:
@@ -306,7 +317,7 @@ Without a source, the parts that need it are left out and the rest works:
   alone; the header's tooltip says why.
 - **No `vram_pressure`/`fix_hits`:** no Driver events card or LEDs.
 - **No NVML:** no clock event reason LEDs and strips, no performance state,
-  no PCIe and Fans cards; the status bar says "NVML unavailable" and its
+  no PCIe, Fans and Media cards; the status bar says "NVML unavailable" and its
   tooltip says why. The PCIe link badge still works.
 
 ## Clock event reasons
@@ -675,7 +686,7 @@ What applies to other GPUs, from the code:
 | Intel GPUs (i915, xe) | Clock, time out of RC6, the memory of its clients, on i915 the engines' busy time (render, video) and, integrated, power from RAPL; see [Data sources](#data-sources). Tested on an i915 iGPU (UHD Graphics 630); xe only against a fake sysfs. Intel dGPUs' own hwmon device (power, temperature, fans) is not read yet. |
 | AMD GPUs (amdgpu) | Power (`power1_average`, the PPT, and its cap), the edge and memory temperatures, the GPU and memory clocks (`sclk`, `mclk`) and the fans' duty from the GPU's hwmon device; busy, memory controller busy and VRAM from its PCI device directory. Written from the sysfs dump of an RX 9060 XT and tested against it; not run on AMD hardware here. The junction (hotspot) temperature and the throttle status in `gpu_metrics` are not shown yet. |
 | hwmon sensor cards | The nvidia device of the ogkm series; `--hwmon DIR` can point at another device, whose sensors are read by the nvidia device's labels (`gpu`, `mem`). |
-| Clock event reasons, P-state, PCIe throughput, fans | Yes: NVML. |
+| Clock event reasons, P-state, PCIe throughput, fans, video engines | Yes: NVML. |
 | GPU name, driver version | Name from `pci.ids` for all GPUs; the NVIDIA name, minor, VBIOS and driver version from `/proc/driver/nvidia`. |
 | Driver events (`vram_pressure`, `fix_hits`) | Yes: counters of the ogkm series. |
 | PCIe link badge | No: the PCI device's `current_link_speed` and `current_link_width`; integrated GPUs have no link. |
@@ -684,7 +695,7 @@ What applies to other GPUs, from the code:
 
 - GPU sensors for NVIDIA with the hwmon device of the ogkm series, Intel
   and AMD GPUs; see [Other GPUs](#other-gpus). NVML's values (clock event
-  reasons, P-state, PCIe traffic) are NVIDIA only.
+  reasons, P-state, PCIe traffic, NVDEC and NVENC) are NVIDIA only.
 - A view for each GPU: every GPU's cards and pages exist side by side.
 - No recording or export of the data yet; only screenshots.
 - Frame data only from Vulkan applications (which covers DXVK and

@@ -213,6 +213,12 @@ private:
     // engines under it.
     QWidget *buildMediaPage(DetailView *detail);
     void updateMediaClients();
+    void updateNvmlMediaClients();
+    // Shows the Media card while a video engine works (active) and for
+    // half a minute after.
+    void showMediaCard(bool active, int64_t now);
+    // NVIDIA: the Media card from NVML's NVDEC and NVENC.
+    void addNvmlMediaCard();
     // The compositors among the user's processes that gpuwatch may not
     // read ("kwin_wayland"): clients for sure, and missing from the
     // GPU's memory and engine values. Empty if there are none.
