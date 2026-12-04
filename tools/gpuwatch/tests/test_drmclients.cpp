@@ -6,6 +6,8 @@
 
 #include <cmath>
 
+#include <unistd.h>
+
 #include "drmclients.h"
 
 namespace {
@@ -176,6 +178,48 @@ private slots:
         QCOMPARE(clients.totals().busyOf("video"), 0.0);
         QCOMPARE(clients.totals().active.size(), size_t(1));
         QCOMPARE(clients.totals().active[0].pid, 300);
+    }
+
+    void namesWhatItMayNotRead()
+    {
+        if (geteuid() == 0)
+            QSKIP("root reads every directory");
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString proc = root.path();
+        const QByteArray own = "Name:\tx\nUid:\t" + QByteArray::number(getuid()) + "\t" +
+                               QByteArray::number(getuid()) + "\t0\t0\nGid:\t0\n";
+        addFd(proc, 100, 5, "/dev/dri/renderD128", i915Client(7, "1 MiB", "0"));
+        // The compositor with a file capability, twice; sudo, the user's
+        // by its real id only; and another user's process.
+        const auto hidden = [&](int pid, const QByteArray &comm, const QByteArray &status) {
+            const QString dir = QStringLiteral("%1/%2").arg(proc).arg(pid);
+            QVERIFY(QDir().mkpath(dir + QStringLiteral("/fd")));
+            writeFile(dir + QStringLiteral("/comm"), comm + "\n");
+            writeFile(dir + QStringLiteral("/status"), status);
+            QVERIFY(QFile::setPermissions(dir + QStringLiteral("/fd"), QFileDevice::Permissions()));
+        };
+        hidden(200, "kwin_wayland", own);
+        hidden(201, "kwin_wayland", own);
+        hidden(202, "keepassxc", own);
+        hidden(300, "sudo", "Name:\tsudo\nUid:\t" + QByteArray::number(getuid()) + "\t0\t0\t0\n");
+        hidden(400, "sddm", "Name:\tsddm\nUid:\t0\t0\t0\t0\n");
+
+        DrmClients clients("0000:00:02.0", proc.toStdString());
+        clients.discover();
+        QCOMPARE(clients.totals().clients, 1);
+        const std::vector<std::string> expected{"keepassxc", "kwin_wayland"};
+        QCOMPARE(clients.totals().unreadable, expected);
+        QVERIFY(DrmClients::isCompositor("kwin_wayland"));
+        QVERIFY(!DrmClients::isCompositor("keepassxc"));
+
+        // Gone with its process.
+        for (int pid : {200, 201, 202, 300, 400})
+            QFile::setPermissions(QStringLiteral("%1/%2/fd").arg(proc).arg(pid), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner);
+        QVERIFY(QDir(proc + QStringLiteral("/200")).removeRecursively());
+        QVERIFY(QDir(proc + QStringLiteral("/201")).removeRecursively());
+        clients.discover();
+        QCOMPARE(clients.totals().unreadable, std::vector<std::string>{});
     }
 
     void readsInItsThread()

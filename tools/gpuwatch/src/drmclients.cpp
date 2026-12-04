@@ -10,6 +10,8 @@
 #include <set>
 #include <string_view>
 
+#include <cerrno>
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -65,6 +67,34 @@ uint64_t parseValue(std::string_view text)
     else if (unit == "GiB")
         v <<= 30;
     return v;
+}
+
+// The first line of a file without its newline; empty if unreadable.
+std::string firstLine(const std::string &path)
+{
+    std::string text;
+    readFile(path, text);
+    const size_t end = text.find('\n');
+    if (end != std::string::npos)
+        text.resize(end);
+    return text;
+}
+
+// Whether a process runs as this user and nothing else, by the Uid line
+// of its status file ("Uid:\t<real>\t<effective>\t..."): sudo is the
+// user's by its real id only.
+bool ownProcess(const std::string &statusFile)
+{
+    std::string text;
+    if (!readFile(statusFile, text))
+        return false;
+    const size_t at = text.find("\nUid:");
+    if (at == std::string::npos)
+        return false;
+    char *end = nullptr;
+    const unsigned long real = std::strtoul(text.c_str() + at + 5, &end, 10);
+    const unsigned long effective = std::strtoul(end, nullptr, 10);
+    return real == getuid() && effective == getuid();
 }
 
 struct Client
@@ -172,19 +202,41 @@ void DrmClients::run(int64_t refresh_ns)
     }
 }
 
+bool DrmClients::isCompositor(const std::string &name)
+{
+    // As comm has them, 15 characters at most.
+    static const char *const known[] = {"kwin_wayland", "kwin_x11", "gnome-shell", "mutter", "sway", "Hyprland",
+                                        "weston", "labwc", "wayfire", "river", "niri", "cosmic-comp", "gamescope",
+                                        "gamescope-wl", "Xorg", "Xwayland", "X"};
+    for (const char *k : known)
+        if (name == k)
+            return true;
+    return false;
+}
+
 void DrmClients::discover(int64_t now_ns)
 {
     m_files.clear();
     m_names.clear();
+    std::map<int, std::string> unreadable;
     if (DIR *procDir = opendir(m_proc.c_str())) {
         while (dirent *p = readdir(procDir)) {
             if (!isNumber(p->d_name))
                 continue;
             const std::string pid = m_proc + '/' + p->d_name;
-            // Not readable for the processes of other users.
+            // Not readable for the processes of other users, nor for the
+            // user's own that the kernel keeps to root.
             DIR *fds = opendir((pid + "/fd").c_str());
-            if (!fds)
+            if (!fds) {
+                if (errno == EACCES) {
+                    const int id = std::atoi(p->d_name);
+                    const auto known = m_unreadable.find(id);
+                    unreadable[id] = known != m_unreadable.end()         ? known->second
+                                     : ownProcess(pid + "/status") ? firstLine(pid + "/comm")
+                                                                   : std::string();
+                }
                 continue;
+            }
             while (dirent *f = readdir(fds)) {
                 if (!isNumber(f->d_name))
                     continue;
@@ -200,6 +252,7 @@ void DrmClients::discover(int64_t now_ns)
         }
         closedir(procDir);
     }
+    m_unreadable = std::move(unreadable);
     readAll(now_ns);
 }
 
@@ -291,6 +344,12 @@ void DrmClients::readAll(int64_t now_ns)
         m_before = std::move(times);
         m_beforeNs = now_ns;
     }
+    for (const auto &u : m_unreadable) {
+        if (!u.second.empty())
+            totals.unreadable.push_back(u.second);
+    }
+    std::sort(totals.unreadable.begin(), totals.unreadable.end());
+    totals.unreadable.erase(std::unique(totals.unreadable.begin(), totals.unreadable.end()), totals.unreadable.end());
     m_totals = std::move(totals);
 }
 

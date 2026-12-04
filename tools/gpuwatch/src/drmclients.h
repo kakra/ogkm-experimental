@@ -15,7 +15,11 @@
 // that writes the keys is read, i915, xe and amdgpu among them.
 //
 // What it sees are the processes whose fdinfo the user may read, his own
-// unless he is root. A client is counted once, by drm-client-id, however
+// unless he is root, and of those not the ones the kernel keeps to root:
+// a program with file capabilities or one that made itself undumpable.
+// KWin is one (cap_sys_nice), so on a Plasma desktop the compositor's
+// memory and engine time are missing; Totals::unreadable names such
+// processes. A client is counted once, by drm-client-id, however
 // many file descriptors and processes share it. A buffer shared between
 // clients (a window's buffer, held by the application and the compositor)
 // counts for each of them: fdinfo has sums per client and no buffers, so
@@ -52,6 +56,11 @@ public:
             double total = 0;       // over all engines
         };
         std::vector<Client> active;
+        // The user's own processes whose file descriptors he may not
+        // read, by comm, sorted and each once: clients among them are
+        // missing from everything above. Whether one uses the GPU can't
+        // be seen.
+        std::vector<std::string> unreadable;
 
         uint64_t residentBytes() const;
         // An engine's share, NaN if the driver has no such engine or
@@ -62,6 +71,10 @@ public:
     // pdev: the GPU's PCI address as drm-pdev has it ("0000:00:02.0");
     // proc: the root of procfs.
     explicit DrmClients(std::string pdev = std::string(), std::string proc = "/proc");
+    // Whether a process of this name draws the desktop, and so is a
+    // client for sure: the Wayland compositors and X servers gpuwatch
+    // knows.
+    static bool isCompositor(const std::string &name);
     ~DrmClients();
     DrmClients(const DrmClients &) = delete;
     DrmClients &operator=(const DrmClients &) = delete;
@@ -102,6 +115,10 @@ private:
     std::string m_pdev, m_proc;
     std::vector<File> m_files;
     std::map<int, std::string> m_names;     // comm by pid
+    // Processes whose fd directory can't be read, by pid: the comm of
+    // the user's own, empty for the others'. Kept from one search to the
+    // next, as most processes of a system are other users'.
+    std::map<int, std::string> m_unreadable;
     // Each client's engine times at the read before, and its time.
     std::map<std::string, std::map<std::string, uint64_t>> m_before;
     int64_t m_beforeNs = 0;
