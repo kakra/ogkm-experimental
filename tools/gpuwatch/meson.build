@@ -20,7 +20,7 @@ dl_dep = dependency('dl')
 
 # Everything that does not need a window, so the tests can link it.
 core_lib = static_library('gpuwatch-core',
-  files('src/activity.cpp', 'src/amdgpu.cpp', 'src/bottleneck.cpp', 'src/configlines.cpp', 'src/cpuchannel.cpp', 'src/cpusensors.cpp', 'src/drivercounters.cpp', 'src/ema.cpp', 'src/fanchannel.cpp', 'src/frameclients.cpp',
+  files('src/activity.cpp', 'src/amdgpu.cpp', 'src/bottleneck.cpp', 'src/configlines.cpp', 'src/cpuchannel.cpp', 'src/cpusensors.cpp', 'src/drivercounters.cpp', 'src/drmclients.cpp', 'src/ema.cpp', 'src/fanchannel.cpp', 'src/frameclients.cpp',
         'src/framerecorder.cpp', 'src/framering.cpp', 'src/gpuchannel.cpp', 'src/gpudevices.cpp', 'src/gridcolumns.cpp', 'src/gpuinfo.cpp', 'src/gpuquantity.cpp', 'src/hwmon.cpp', 'src/intelgpu.cpp', 'src/labelmode.cpp', 'src/memorychannel.cpp', 'src/memstats.cpp',
         'src/nvml.cpp', 'src/pcilink.cpp', 'src/pressure.cpp', 'src/proccounters.cpp', 'src/recorder.cpp',
         'src/seriesstore.cpp', 'src/settingsundo.cpp', 'src/statusfit.cpp', 'src/systemfans.cpp', 'src/threadcpu.cpp', 'src/timeaxis.cpp', 'src/trend.cpp'),
