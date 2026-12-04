@@ -7,7 +7,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
+#include "bandfill.h"
 #include "seriesstore.h"
 #include "theme.h"
 
@@ -330,24 +332,29 @@ void ChartWidget::paintEvent(QPaintEvent *)
 
     QPainter p(this);
     updateStaticLayer(left, right, p.deviceTransform());
-    // Blit in device pixels: under a fractional scale Qt would send the
-    // layer through its transformed (resampling) path.
-    p.save();
-    p.setWorldTransform(QTransform::fromTranslate(m_staticOrigin.x(), m_staticOrigin.y())
-                        * p.deviceTransform().inverted());
-    p.drawImage(0, 0, m_staticView);
-    p.restore();
-    // The card's frosted ornament, over the plot too, under the lines.
-    paintGlass(p, this, QRectF(rect()));
+    if (m_static.isNull())
+        return;
+    // This frame: the static layer, copied into an image that stays.
+    if (m_frame.size() != m_static.size() || m_frame.format() != m_static.format()) {
+        m_frame = QImage(m_static.size(), m_static.format());
+        m_frameView = QImage(m_frame.constBits(), m_frame.width(), m_frame.height(), m_frame.bytesPerLine(),
+                             m_frame.format());
+    }
+    std::memcpy(m_frame.bits(), m_static.constBits(), size_t(m_static.sizeInBytes()));
+    m_frame.setDevicePixelRatio(m_static.devicePixelRatio());
+    // The card's frosted ornament, over the plot too, under the bands
+    // and lines.
+    {
+        const QPointF fraction = p.deviceTransform().map(QPointF(0, 0)) - QPointF(m_staticOrigin);
+        QPainter g(&m_frame);
+        g.translate(fraction / m_frame.devicePixelRatio());
+        paintGlass(g, this, QRectF(rect()));
+    }
 
     const QRectF plot(0, 0, width(), height() - kTickHeight);
     const double w = plot.width(), h = plot.height();
     auto xOf = [&](double age) { return plot.left() + m_axis.xOf(age) * w; };
     auto ageOf = [&](int64_t t) { return double(m_now - t) / 1e9; };
-
-    // A rectangle clip stays on the fast path; a rounded path clip would
-    // send every primitive through the mask.
-    p.setClipRect(plot.adjusted(1, 1, -1, -1));
 
     // The series are drawn in device pixels: under a fractional scale a
     // 1 px line in logical coordinates falls between two pixel rows with
@@ -355,7 +362,6 @@ void ChartWidget::paintEvent(QPaintEvent *)
     // points and band edges sit on pixel row centres (y snapped, x free),
     // so a flat line is one even row.
     const QTransform device = p.deviceTransform();
-    p.setWorldTransform(device.inverted());
     auto onRow = [](double y) { return std::floor(y) + 0.5; };
     auto dev = [&](double x, double y) {
         const QPointF d = device.map(QPointF(x, y));
@@ -399,6 +405,66 @@ void ChartWidget::paintEvent(QPaintEvent *)
     if (m_highlight >= 0 && size_t(m_highlight) < m_series.size())
         order.push_back(size_t(m_highlight));
 
+    auto bandColor = [&](size_t index) {
+        QColor band = theme.color(m_series[index].category);
+        band.setAlphaF(theme.bandAlpha * (m_highlight >= 0 && int(index) != m_highlight ? 0.2 : 1.0));
+        return band;
+    };
+    auto yIn = [&](const Range &r, double v) {
+        double f = (v - r.lo) / (r.hi - r.lo);
+        return plot.bottom() - 2 - std::clamp(f, 0.0, 1.0) * (h - 4);
+    };
+
+    // The bands, written into the frame's pixels column by column: Qt's
+    // polygon fill took most of a repaint's time, and the more the longer
+    // and the less even the series. "Smooth" has them antialiased, from
+    // Qt, with the lines below.
+    if (!m_smooth) {
+        const QRectF inside = device.mapRect(plot.adjusted(1, 1, -1, -1)).translated(-QPointF(m_staticOrigin));
+        // Rounded as QPainter rounds the clip of the lines.
+        const BandClip clip{std::max(0, qRound(inside.left())), std::max(0, qRound(inside.top())),
+                            std::min(m_frame.width(), qRound(inside.right())),
+                            std::min(m_frame.height(), qRound(inside.bottom()))};
+        auto *pixels = reinterpret_cast<uint32_t *>(m_frame.bits());
+        const std::ptrdiff_t stride = m_frame.bytesPerLine() / 4;
+        std::vector<BandPoint> points;
+        for (size_t index : order) {
+            const ChartSeries &s = m_series[index];
+            if (!s.store || s.kind != ChartSeries::Kind::Gauge)
+                continue;
+            const Range &r = s.rightAxis ? right : left;
+            const QColor band = bandColor(index);
+            auto flush = [&]() {
+                fillBand(pixels, stride, clip, points.data(), points.size(), band.rgb() & 0xffffff,
+                         int(std::lround(band.alphaF() * 256)));
+                points.clear();
+            };
+            s.store->forEachNewestFirst([&](const Bucket &b, int) {
+                const double age = ageOf(b.end_ns);
+                if (age > m_axis.span)
+                    return;
+                if (b.empty()) {
+                    flush();
+                    return;
+                }
+                const double x = xOf(age);
+                const QPointF top = dev(x, yIn(r, b.max)) - m_staticOrigin, bottom = dev(x, yIn(r, b.min)) - m_staticOrigin;
+                points.push_back({top.x(), top.y(), bottom.y()});
+            });
+            flush();
+        }
+    }
+
+    // Blit in device pixels: under a fractional scale Qt would send the
+    // frame through its transformed (resampling) path.
+    p.setWorldTransform(device.inverted());
+    p.drawImage(m_staticOrigin, m_frameView);
+    // A rectangle clip stays on the fast path; a rounded path clip would
+    // send every primitive through the mask.
+    p.resetTransform();
+    p.setClipRect(plot.adjusted(1, 1, -1, -1));
+    p.setWorldTransform(device.inverted());
+
     for (size_t index : order) {
         const ChartSeries &s = m_series[index];
         if (!s.store)
@@ -407,8 +473,7 @@ void ChartWidget::paintEvent(QPaintEvent *)
         QColor color = theme.color(s.category);
         if (dimmed)
             color.setAlphaF(0.2);
-        QColor band = theme.color(s.category);
-        band.setAlphaF(theme.bandAlpha * (dimmed ? 0.2 : 1.0));
+        const QColor band = bandColor(index);
 
         if (s.kind == ChartSeries::Kind::Counter) {
             // Scaled to the bars in sight, not to a burst older than the
@@ -429,20 +494,18 @@ void ChartWidget::paintEvent(QPaintEvent *)
         }
 
         const Range &r = s.rightAxis ? right : left;
-        auto yOf = [&](double v) {
-            double f = (v - r.lo) / (r.hi - r.lo);
-            return plot.bottom() - 2 - std::clamp(f, 0.0, 1.0) * (h - 4);
-        };
+        auto yOf = [&](double v) { return yIn(r, v); };
 
         QPolygonF line, upper, lower;
         auto flush = [&]() {
             // The translucent band shows little difference with antialiasing
-            // but costs about five times as much.
-            if (upper.size() > 1) {
+            // but costs about five times as much. Without, it is in the
+            // frame already.
+            if (m_smooth && upper.size() > 1) {
                 QPolygonF poly = upper;
                 for (auto it = lower.rbegin(); it != lower.rend(); ++it)
                     poly << *it;
-                p.setRenderHint(QPainter::Antialiasing, m_smooth);
+                p.setRenderHint(QPainter::Antialiasing, true);
                 p.setPen(Qt::NoPen);
                 p.setBrush(band);
                 p.drawPolygon(poly);

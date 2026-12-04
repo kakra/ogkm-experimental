@@ -124,6 +124,16 @@ Unreleased.
 
 ### Changed
 
+- The charts' min..max bands are filled column by column by gpuwatch
+  itself instead of as polygons by Qt, whose time grew with the length
+  and the unrest of the series; "Smooth" keeps Qt's antialiased bands.
+  At 30 fps this halves gpuwatch's CPU time and more (42 to 20 % of a
+  core after 5 minutes, 43 to 55 % against 19 to 21 % after 16, in a
+  window of 1600×1000 on a Core i5-9500), and it no longer grows with
+  the time gpuwatch runs.
+  A column reaches every point in it, so a peak narrower than a pixel
+  keeps its height instead of rising and falling as it moves. The bands
+  lie under all lines now.
 - The 10 s average lines are switched on the Settings page only; the
   header's Avg button is gone.
 - The Fragmentation tile measures the free memory below 32 KiB (the

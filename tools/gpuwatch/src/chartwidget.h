@@ -32,7 +32,8 @@ struct ChartSeries
 
 // A chart on the logarithmic time axis: gauges as min..max band with the
 // average line, counters as bars of the sum per bucket. Empty buckets are
-// gaps. Newest on the right, with a marker on the current value.
+// gaps. Newest on the right, with a marker on the current value. The
+// bands lie under all lines.
 class ChartWidget : public QWidget
 {
     Q_OBJECT
@@ -119,4 +120,8 @@ private:
     QImage m_static, m_staticView;
     QPoint m_staticOrigin;
     QString m_staticKey;
+    // What a repaint puts on the widget: the static layer with the
+    // card's ornament and the bands, which are written into its pixels
+    // (fillBand). As large as m_static, and with a view for the blit.
+    QImage m_frame, m_frameView;
 };
