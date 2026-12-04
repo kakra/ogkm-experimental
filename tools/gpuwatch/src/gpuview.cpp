@@ -2229,6 +2229,18 @@ constexpr double kRefaultsPerSecond = 1000;
 
 } // namespace
 
+QString GpuView::uncountedClients() const
+{
+    QStringList names;
+    if (const DrmClients::Totals *clients = m_channel->clients()) {
+        for (const std::string &name : clients->unreadable) {
+            if (DrmClients::isCompositor(name))
+                names << QString::fromStdString(name);
+        }
+    }
+    return names.join(QStringLiteral(", "));
+}
+
 QWidget *GpuView::buildMediaPage(DetailView *detail)
 {
     // Under the chart and its table: who the engines work for.
@@ -2251,6 +2263,14 @@ QWidget *GpuView::buildMediaPage(DetailView *detail)
     m_mediaClients->setTextFormat(Qt::RichText);
     m_mediaClients->setTextInteractionFlags(Qt::TextSelectableByMouse);
     box->addWidget(m_mediaClients);
+    m_mediaUncounted = new QLabel(page);
+    m_mediaUncounted->setWordWrap(true);
+    m_mediaUncounted->setEnabled(false);    // muted
+    m_mediaUncounted->setToolTip(tr("The kernel lets only root read the file descriptors of a program that has file "
+                                    "capabilities (KWin: cap_sys_nice) or made itself undumpable, also for its own "
+                                    "user. What the GPU does for such a process is in none of the values here."));
+    box->addSpacing(8);
+    box->addWidget(m_mediaUncounted);
     layout->addLayout(box);
     updateMediaClients();
     return page;
@@ -2286,6 +2306,17 @@ void GpuView::updateMediaClients()
                                    .arg(tr("Process"), tr("PID"), tr("Video"), tr("Enhance"), tr("Render"), rows);
     if (text != m_mediaClients->text())
         m_mediaClients->setText(text);
+
+    QString note;
+    if (clients && !clients->unreadable.empty()) {
+        QStringList names;
+        for (const std::string &name : clients->unreadable)
+            names << QString::fromStdString(name);
+        note = tr("Not readable, so not counted if they use the GPU: %1").arg(names.join(QStringLiteral(", ")));
+    }
+    if (note != m_mediaUncounted->text())
+        m_mediaUncounted->setText(note);
+    m_mediaUncounted->setVisible(!note.isEmpty());
 }
 
 QWidget *GpuView::buildMemoryPage(DetailView *detail)
@@ -2977,8 +3008,12 @@ void GpuView::buildCards()
         const bool render = gpu && !mem && hasGpu(GpuQuantity::EngineRender);
         if (render) {
             bind(card, GpuQuantity::EngineRender, Category::UtilizationAlt);
-            card->setThirdKey(tr("Render"), Category::UtilizationAlt,
-                              tr("Render engine busy for your processes (fdinfo): 3D, compute and compositing"));
+            QString tip = tr("Render engine busy for your processes (fdinfo): 3D, compute and compositing");
+            if (const QString without = uncountedClients(); !without.isEmpty())
+                tip += QLatin1Char('\n')
+                       + wrapText(tr("Without %1: the kernel lets only root read what the GPU does for a program "
+                                     "with file capabilities, so the true share is higher.").arg(without));
+            card->setThirdKey(tr("Render"), Category::UtilizationAlt, tip);
         }
         card->chart()->setRange(0, 100, tr("%"));
         m_valueUpdaters.push_back([this, card, gpuBusy, mem, render]() {
@@ -2991,8 +3026,11 @@ void GpuView::buildCards()
             card->setSecondValue(cpuValue, tr("%"));
             if (mem)
                 card->setThirdValue(number(smooth("membusy", gpuValue(GpuQuantity::MemBusy), m_sampleNs), 1), tr("%"));
-            else if (render)
+            else if (render) {
                 card->setThirdValue(number(smooth("render", gpuValue(GpuQuantity::EngineRender), m_sampleNs), 1), tr("%"));
+                const QString without = uncountedClients();
+                card->setValueNote(2, without.isEmpty() ? QString() : tr("without %1").arg(without));
+            }
         });
     }
 
@@ -3058,7 +3096,9 @@ void GpuView::buildCards()
                                     tr("Memory of the GPU's clients: the resident pages of their buffers, summed "
                                        "over the clients (fdinfo of your own processes). It is part of the RAM "
                                        "used, not memory of the GPU's own. A buffer shared between clients "
-                                       "counts for each, so this is an upper bound."),
+                                       "counts for each, so this is an upper bound; a process the kernel lets "
+                                       "only root read (KWin, with its file capability) is missing, as the note "
+                                       "under the value says."),
                                     tr("RAM"), Category::Clock, ramTip);
         } else {
             card->chart()->addSeries({m_recorder->memory().used(), Category::Memory, ChartSeries::Kind::Gauge, false});
@@ -3075,7 +3115,10 @@ void GpuView::buildCards()
             if (!used)
                 return;
             card->setValue(number(smooth("vram", gpuValue(GpuQuantity::VramUsed), m_sampleNs), 1), tr("GiB"));
-            card->setValueNote(0, std::isnan(t) ? QString() : tr("of %1").arg(number(t, 0)));
+            const QString without = total ? QString() : uncountedClients();
+            card->setValueNote(0, !std::isnan(t)        ? tr("of %1").arg(number(t, 0))
+                                  : without.isEmpty() ? QString()
+                                                      : tr("without %1").arg(without));
         });
     }
 

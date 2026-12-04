@@ -203,7 +203,8 @@ engine (the blitter) in its table and, below, the processes the video
 engines worked for in the last second: a player or browser listed there
 decodes or encodes in hardware. The card shows while a video engine
 works and for half a minute after. A client of another user is not
-seen, so its work is missing from the shares; xe counts cycles under
+seen, nor one the kernel keeps to root (the compositor, see above), so
+their work is missing from the shares; xe counts cycles under
 other keys and has no engine values yet.
 The uncore zone needs a kernel with `CONFIG_POWERCAP` and
 `CONFIG_INTEL_RAPL`, and is readable by root only like the package zone
@@ -217,6 +218,16 @@ total. A buffer shared between clients (a window's, held by the
 application and the compositor) counts for each, so the sum is an upper
 bound, and pages swapped out are not in it. Only the user's own
 processes are seen, as the fdinfo of other users' is not readable, and
+of those not the ones the kernel keeps to root: a program with file
+capabilities or one that made itself undumpable. KWin is one
+(`cap_sys_nice` on `kwin_wayland`), so on a Plasma desktop the
+compositor is missing from the memory and from the engines' busy time,
+and it is a large part of both: on the test system `intel_gpu_top`,
+as root, had KWin as the client with the most memory, and the render
+engine at 65 % where gpuwatch had 30 to 44 %. The cards say "without
+kwin_wayland" under such a value, and the Media page lists every
+process of the user it could not read. Reading them takes root or
+`CAP_SYS_PTRACE`; gpuwatch does not ask for either. Further,
 the kernel has to write the memory keys (i915 on recent kernels); else
 the card shows the RAM alone. gpuwatch itself, not its Vulkan layer,
 looks through the processes' file descriptors for DRM devices every 2 s

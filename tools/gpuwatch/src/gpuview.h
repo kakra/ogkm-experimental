@@ -213,10 +213,14 @@ private:
     // engines under it.
     QWidget *buildMediaPage(DetailView *detail);
     void updateMediaClients();
+    // The compositors among the user's processes that gpuwatch may not
+    // read ("kwin_wayland"): clients for sure, and missing from the
+    // GPU's memory and engine values. Empty if there are none.
+    QString uncountedClients() const;
     SensorCard *m_memoryCard = nullptr;
     // The video engines: shown while they work; when they last did.
     SensorCard *m_mediaCard = nullptr;
-    QLabel *m_mediaClients = nullptr;
+    QLabel *m_mediaClients = nullptr, *m_mediaUncounted = nullptr;
     int64_t m_mediaSeenNs = 0;
     SeriesStore *m_vramStore = nullptr, *m_vramTotalStore = nullptr;
     std::vector<SensorCard *> m_memoryRefCards;     // hidden sources of the page's references

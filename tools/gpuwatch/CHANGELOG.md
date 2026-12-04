@@ -117,6 +117,10 @@ Unreleased.
   engine as the Utilization card's third value, and a Media card and
   page for the video and the video enhancement engine, with the
   processes they work for; the card shows while one of them works.
+- Where a compositor is among the user's processes whose fdinfo only
+  root may read (KWin, with its file capability), the GPU memory and
+  the render engine's value say "without kwin_wayland"; the Media page
+  lists all such processes.
 - With several GPUs, a drop-down list in the header chooses the one
   shown. Every GPU is recorded all the time (NVML for all NVIDIA GPUs
   in one thread), each has its view, so the switch is immediate and

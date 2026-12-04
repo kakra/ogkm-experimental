@@ -177,7 +177,8 @@ private slots:
         };
         QVERIFY(engine("render") >= 0 && engine("video") >= 0);
         QVERIFY(engine("copy") < 0);
-        QVERIFY(!old.clients());
+        QVERIFY(old.clients() && old.clients()->busy.empty());
+        QVERIFY(!unnamed.clients() && !other.clients());
         old.readAt(v, 20 * kSecond);
         QVERIFY(std::isnan(v[size_t(engine("render"))]));
         // 300 ms of rendering in the next second.

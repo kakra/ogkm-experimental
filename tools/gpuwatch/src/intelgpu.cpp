@@ -161,6 +161,7 @@ bool IntelGpu::open(const std::string &card, const std::string &driver, const st
         m_clients = std::make_unique<DrmClients>(pdev, proc);
         m_clients->discover();
         const DrmClients::Totals &found = m_clients->totals();
+        m_totals = &found;
         if (found.memory)
             add(proc + "/*/fdinfo", Kind::ClientMemory, "vram", "input", "used", "GiB", 1.0 / (1u << 30));
         for (const char *engine : {"render", "video", "video-enhance", "copy"}) {
@@ -169,8 +170,10 @@ bool IntelGpu::open(const std::string &card, const std::string &driver, const st
             add(proc + "/*/fdinfo", Kind::ClientEngine, "busy", "input", engine, "%");
             m_sources.back().path = engine;
         }
-        if (!found.memory && m_sources.back().kind != Kind::ClientEngine)
+        if (!found.memory && m_sources.back().kind != Kind::ClientEngine) {
             m_clients.reset();
+            m_totals = nullptr;
+        }
     }
 
     if (m_sensors.empty()) {

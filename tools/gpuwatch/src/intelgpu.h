@@ -50,6 +50,7 @@ public:
     void readAt(std::vector<double> &values, int64_t now_ns);
     std::string source() const override { return m_driver; }
     std::string dir() const override { return m_card; }
+    // From open() on: what it found, then what the last read did.
     const DrmClients::Totals *clients() const override { return m_totals; }
 
     const std::string &powerProblem() const { return m_powerProblem; }
