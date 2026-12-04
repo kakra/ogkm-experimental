@@ -43,6 +43,10 @@ public:
     const std::string &problem() const { return m_problem; }
     const std::string &powerProblem() const { return m_powerProblem; }
 
+    // The GPU's clients as of the last sample, null where they are not
+    // read.
+    const DrmClients::Totals *clients() const { return m_sensors ? m_sensors->clients() : nullptr; }
+
     bool has(GpuQuantity quantity) const { return m_sensor[int(quantity)] >= 0; }
     // The latest value in the unit of gpuQuantityInfo(), NaN if there is
     // none.

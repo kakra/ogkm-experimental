@@ -16,6 +16,10 @@ const GpuQuantityInfo kInfo[kGpuQuantities] = {
     {"busy", "input", "mem", "%", 1.0},
     {"vram", "input", "used", "GiB", 1.0},
     {"vram", "input", "total", "GiB", 1.0},
+    {"busy", "input", "render", "%", 1.0},
+    {"busy", "input", "video", "%", 1.0},
+    {"busy", "input", "video-enhance", "%", 1.0},
+    {"busy", "input", "copy", "%", 1.0},
 };
 
 } // namespace

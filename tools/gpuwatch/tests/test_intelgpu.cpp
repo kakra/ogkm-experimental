@@ -162,10 +162,33 @@ private slots:
         IntelGpu unnamed;
         QVERIFY(unnamed.open(card.toStdString(), "i915", sys, false, error));
         QVERIFY(used(unnamed) < 0);
-        writeFile(proc + QStringLiteral("/100/fdinfo/7"), head + "drm-engine-render:\t5 ns\n");
+        // An older kernel: the engines without the memory.
+        writeFile(proc + QStringLiteral("/100/fdinfo/7"),
+                  head + "drm-engine-render:\t5000000000 ns\ndrm-engine-video:\t0 ns\n");
         IntelGpu old;
         QVERIFY(old.open(card.toStdString(), "i915", sys, false, error, "0000:00:02.0", proc.toStdString()));
         QVERIFY(used(old) < 0);
+        const auto engine = [&old](const char *name) {
+            const auto &s = old.sensors();
+            for (size_t i = 0; i < s.size(); ++i)
+                if (s[i].type == "busy" && s[i].label == name)
+                    return int(i);
+            return -1;
+        };
+        QVERIFY(engine("render") >= 0 && engine("video") >= 0);
+        QVERIFY(engine("copy") < 0);
+        QVERIFY(!old.clients());
+        old.readAt(v, 20 * kSecond);
+        QVERIFY(std::isnan(v[size_t(engine("render"))]));
+        // 300 ms of rendering in the next second.
+        writeFile(proc + QStringLiteral("/100/fdinfo/7"),
+                  head + "drm-engine-render:\t5300000000 ns\ndrm-engine-video:\t0 ns\n");
+        old.readAt(v, 21 * kSecond);
+        QCOMPARE(v[size_t(engine("render"))], 30.0);
+        QCOMPARE(v[size_t(engine("video"))], 0.0);
+        QVERIFY(old.clients());
+        QCOMPARE(old.clients()->active.size(), size_t(1));
+        QCOMPARE(old.clients()->active[0].pid, 100);
     }
 
     void nothing()

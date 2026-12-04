@@ -153,14 +153,23 @@ bool IntelGpu::open(const std::string &card, const std::string &driver, const st
     }
 
     // The clients' memory, where the kernel's fdinfo has it (older
-    // kernels have the engines' times only) and a client is there to tell.
+    // kernels have the engines' times only), and the engines' shares;
+    // both where a client is there to tell.
     m_clients.reset();
+    m_totals = nullptr;
     if (!pdev.empty() && !m_sensors.empty()) {
         m_clients = std::make_unique<DrmClients>(pdev, proc);
         m_clients->discover();
-        if (m_clients->totals().memory)
+        const DrmClients::Totals &found = m_clients->totals();
+        if (found.memory)
             add(proc + "/*/fdinfo", Kind::ClientMemory, "vram", "input", "used", "GiB", 1.0 / (1u << 30));
-        else
+        for (const char *engine : {"render", "video", "video-enhance", "copy"}) {
+            if (!found.engineNs.count(engine))
+                continue;
+            add(proc + "/*/fdinfo", Kind::ClientEngine, "busy", "input", engine, "%");
+            m_sources.back().path = engine;
+        }
+        if (!found.memory && m_sources.back().kind != Kind::ClientEngine)
             m_clients.reset();
     }
 
@@ -181,12 +190,17 @@ void IntelGpu::read(std::vector<double> &values)
 void IntelGpu::readAt(std::vector<double> &values, int64_t now_ns)
 {
     values.assign(m_sources.size(), NAN);
+    if (m_clients)
+        m_totals = &m_clients->sample(now_ns);
     for (size_t i = 0; i < m_sources.size(); ++i) {
         Source &s = m_sources[i];
         if (s.kind == Kind::ClientMemory) {
-            const DrmClients::Totals &t = m_clients->sample(now_ns);
-            if (t.memory)
-                values[i] = double(t.residentBytes()) * s.scale;
+            if (m_totals->memory)
+                values[i] = double(m_totals->residentBytes()) * s.scale;
+            continue;
+        }
+        if (s.kind == Kind::ClientEngine) {
+            values[i] = m_totals->busyOf(s.path);
             continue;
         }
         uint64_t raw = 0;

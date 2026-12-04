@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "drmclients.h"
 #include "hwmon.h"
 
 #include <string>
@@ -21,6 +22,9 @@ public:
     virtual std::string source() const = 0;
     // Where the values come from, for the status bar's tooltip.
     virtual std::string dir() const = 0;
+    // The GPU's clients as of the last read(), null where the source
+    // does not read them.
+    virtual const DrmClients::Totals *clients() const { return nullptr; }
 };
 
 // A hwmon device: the nvidia device of the ogkm series.

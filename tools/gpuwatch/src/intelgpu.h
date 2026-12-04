@@ -28,6 +28,10 @@
 //   of what /proc/meminfo counts as used (Shmem), and there is no total.
 //   Buffers shared between clients count for each, so it is an upper
 //   bound; only the user's own processes are seen.
+// - busy/render, busy/video, busy/video-enhance, busy/copy: the share of
+//   time each of i915's engine classes worked for those clients, from the
+//   same files (drm-engine-*). xe counts cycles under other keys and has
+//   none of these yet.
 class IntelGpu : public GpuSensors
 {
 public:
@@ -46,14 +50,15 @@ public:
     void readAt(std::vector<double> &values, int64_t now_ns);
     std::string source() const override { return m_driver; }
     std::string dir() const override { return m_card; }
+    const DrmClients::Totals *clients() const override { return m_totals; }
 
     const std::string &powerProblem() const { return m_powerProblem; }
 
 private:
-    enum class Kind { Value, IdleMs, EnergyUj, ClientMemory };
+    enum class Kind { Value, IdleMs, EnergyUj, ClientMemory, ClientEngine };
     struct Source
     {
-        std::string path;
+        std::string path;       // for ClientEngine the engine's name
         Kind kind = Kind::Value;
         double scale = 1.0;
         uint64_t last = 0;
@@ -69,5 +74,6 @@ private:
     std::vector<Source> m_sources;
     uint64_t m_energyRange = 0;
     std::string m_powerProblem;
-    std::unique_ptr<DrmClients> m_clients;   // null without their memory
+    std::unique_ptr<DrmClients> m_clients;   // null where fdinfo has nothing of them
+    const DrmClients::Totals *m_totals = nullptr;
 };

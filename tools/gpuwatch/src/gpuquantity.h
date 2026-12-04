@@ -21,6 +21,12 @@ enum class GpuQuantity
     MemBusy,    // memory controller busy, %
     VramUsed,   // video memory used, GiB
     VramTotal,  // video memory in all, GiB
+    // The engines' busy time, %, where the driver accounts it per client
+    // (Intel: the fdinfo of the user's processes).
+    EngineRender,       // 3D and compute
+    EngineVideo,        // decoding and encoding
+    EngineVideoEnhance, // video post-processing
+    EngineCopy,         // the blitter
     Count
 };
 
