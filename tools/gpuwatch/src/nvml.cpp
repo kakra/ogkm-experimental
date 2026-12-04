@@ -400,9 +400,15 @@ NvmlSample Nvml::read(int device, bool slow)
             *out = double(percent);
     }
 
+    // The processes every call: NVML gives a process's share over the
+    // time since the last reading in whole percent, so over a second a
+    // process that uses an engine a little rounds to 0 (Chrome playing a
+    // video: 0 in 20 of 20 readings a second apart, 1 in 32 of 79 a
+    // quarter second apart).
+    if (d.processQuery)
+        s.haveProcesses = readProcesses(d, s.processes);
+
     if (slow) {
-        if (d.processQuery)
-            s.haveProcesses = readProcesses(d, s.processes);
         for (int i = 0; i < d.fans; ++i) {
             unsigned int speed = 0;
             s.fanPercent.push_back(m_api->fanSpeed(d.handle, unsigned(i), &speed) == NVML_SUCCESS

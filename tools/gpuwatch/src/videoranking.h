@@ -9,12 +9,12 @@
 
 // A calm list of the processes on NVIDIA's video engines for the Media
 // page, as ThreadRanking is for threads: values smoothed over a few
-// seconds, and rows that keep their places. NVML has a sample of a
-// process at most once a second, and only now and then where it uses the
-// engines little (Chrome playing a video: NVDEC at 1 %, gaps of up to 8 s
-// in two minutes). A sample sets the row's target; advance(), called more
-// often, moves the shown values towards it, so they change as smoothly as
-// the charts. A row stays until none of its samples used a video engine
+// seconds, and rows that keep their places. NVML gives a process's share
+// in whole percent, so one that uses the engines little shows only now
+// and then (Chrome playing a video: NVDEC at 1 % in about two readings of
+// five a quarter second apart, at 0 in the others; gaps of up to 8 s). A
+// sample sets the row's target; advance() moves the shown values towards
+// it, so they change about as smoothly as the charts. A row stays until none of its samples used a video engine
 // for kGone. A process moves up past the one above it only once it is
 // ahead by kMargin points for kHold; new ones join at the bottom.
 class VideoRanking

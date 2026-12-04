@@ -65,8 +65,8 @@ struct NvmlSample
     double decoderPercent = std::numeric_limits<double>::quiet_NaN();
     double jpegPercent = std::numeric_limits<double>::quiet_NaN();
     double ofaPercent = std::numeric_limits<double>::quiet_NaN();
-    // The processes that used the GPU since the last slow reading;
-    // haveProcesses false where they were not read this time.
+    // The processes that used the GPU since the last reading;
+    // haveProcesses false where they could not be read.
     bool haveProcesses = false;
     std::vector<NvmlProcess> processes;
 };
@@ -114,9 +114,9 @@ public:
     // What each query returned when adding the GPU, e.g. "fan speed: OK".
     const std::vector<std::string> &report(int device) const { return m_devices[size_t(device)].report; }
 
-    // Clock event reasons, performance state, PCIe rates and the video
-    // engines every call; fans, the replay counter and the processes only
-    // when slow is true. A device that
+    // Clock event reasons, performance state, PCIe rates, the video
+    // engines and the processes every call; fans and the replay counter
+    // only when slow is true. A device that
     // was not added gives a sample without values.
     NvmlSample read(int device, bool slow);
 

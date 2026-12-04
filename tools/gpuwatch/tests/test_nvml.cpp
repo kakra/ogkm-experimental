@@ -103,7 +103,7 @@ private slots:
             QVERIFY(s.fanPercent.empty());
             QCOMPARE(s.replayCounter, int64_t(-1));
             QCOMPARE(s.encoderPercent, 25.0);
-            QVERIFY(!s.haveProcesses);
+            QVERIFY(s.haveProcesses);     // every reading, none new since
             // Nothing new since the last reading.
             s = nvml.read(a, true);
             QVERIFY(s.haveProcesses);

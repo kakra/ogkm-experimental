@@ -179,9 +179,10 @@ own samples of the last second, `nvmlDeviceGetSamples`, which it takes
 every 200 ms on the RTX 3080 Ti; reading only the latest every 250 ms
 counted some twice and missed others, and the samples themselves jump
 under a steady load, a 4K AV1 video at 25 fps ran 4 5 0 4 0 4 4 0 5 …),
-and once a second the fan speeds, the PCIe replay counter and the
-processes that used the GPU since
-(`nvmlDeviceGetProcessesUtilizationInfo`).
+the processes that used the GPU since
+(`nvmlDeviceGetProcessesUtilizationInfo`; their shares are whole
+percent of that time, so a longer interval rounds a little use to 0),
+and once a second the fan speeds and the PCIe replay counter.
 
 The Media card has the decoder and the encoder; it shows while one of
 the video engines works and for half a minute after, as for Intel. Its
