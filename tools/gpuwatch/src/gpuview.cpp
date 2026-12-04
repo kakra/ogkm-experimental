@@ -1623,6 +1623,8 @@ void GpuView::buildDetails()
         {tr("Temperature"), tr("Fans"), tr("Fans"), {}},
         {tr("Temperature"), tr("Power"), tr("Power"), {0}},
         {tr("Utilization"), tr("GPU clock"), tr("Clocks"), {0}},
+        {tr("Media"), tr("Utilization"), tr("Utilization"), {0}},
+        {tr("Media"), tr("GPU clock"), tr("Clocks"), {0}},
         {tr("Memory"), tr("Driver events"), tr("Driver events"), {}},
         {tr("PCIe"), tr("Video memory"), tr("Memory"), {0}},
         {tr("PCIe"), tr("Utilization"), tr("Utilization"), {0}},
@@ -2233,7 +2235,8 @@ QWidget *GpuView::buildMediaPage(DetailView *detail)
     auto *page = new QWidget(this);
     auto *layout = new QVBoxLayout(page);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(detail);
+    // The detail view takes the height the list leaves.
+    layout->addWidget(detail, 1);
     auto *box = new QVBoxLayout;
     box->setContentsMargins(20, 0, 20, 16);
     auto *title = new QLabel(tr("Processes on the video engines"), page);
@@ -2249,7 +2252,6 @@ QWidget *GpuView::buildMediaPage(DetailView *detail)
     m_mediaClients->setTextInteractionFlags(Qt::TextSelectableByMouse);
     box->addWidget(m_mediaClients);
     layout->addLayout(box);
-    layout->addStretch(1);
     updateMediaClients();
     return page;
 }
