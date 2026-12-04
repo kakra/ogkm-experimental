@@ -4008,14 +4008,19 @@ void GpuView::buildBottleneckPage()
     grid->setHorizontalSpacing(12);
     const QStringList heads = {tr("Thread"), tr("TID"), tr("Core"), tr("CPU, % of a core"), tr("Run delay, %"),
                                tr("Major faults/s"), tr("I/O wait, %"), QString()};
+    // The heads and figures as in the detail pages' statistics: small
+    // muted heads, tabular digits.
+    QFont small = table->font();
+    small.setPointSizeF(small.pointSizeF() * 0.85);
+    QFont figures = table->font();
+    figures.setFeature(QFont::Tag("tnum"), 1);
     for (int c = 0; c < heads.size(); ++c) {
         auto *h = new QLabel(heads[c], table);
         h->setContentsMargins(6, 0, 6, 0);
-        QFont bold = h->font();
-        bold.setBold(true);
-        h->setFont(bold);
+        h->setFont(small);
         h->setForegroundRole(QPalette::WindowText);
         grid->addWidget(h, 0, c, c == 0 ? Qt::AlignLeft : Qt::AlignRight);
+        m_threadHeads.push_back(h);
     }
     for (int r = 0; r < int(kTableRows); ++r) {
         // Before the labels, so it lies under them.
@@ -4028,6 +4033,8 @@ void GpuView::buildBottleneckPage()
             auto *l = new QLabel(table);
             l->setContentsMargins(6, 0, 6, 0);
             l->setForegroundRole(QPalette::WindowText);
+            if (c >= 1 && c <= 6)
+                l->setFont(figures);
             grid->addWidget(l, r + 1, c, c == 0 || c == 7 ? Qt::AlignLeft : Qt::AlignRight);
             cells.push_back(l);
         }
@@ -4234,6 +4241,15 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
     for (auto it = m_threadGlow.begin(); it != m_threadGlow.end();) {
         const bool listed = std::any_of(rows.begin(), rows.end(), [&](const auto &row) { return row.tid == it->first; });
         it = listed ? std::next(it) : m_threadGlow.erase(it);
+    }
+    // The heads muted, in the theme's colour of the moment.
+    const QColor headColor = Theme::fromPalette(palette()).muted;
+    for (QLabel *h : m_threadHeads) {
+        QPalette p = h->palette();
+        if (p.color(QPalette::WindowText) != headColor) {
+            p.setColor(QPalette::WindowText, headColor);
+            h->setPalette(p);
+        }
     }
     // The I/O wait column only with delay accounting.
     const bool ioWait = m_frameRecorder->hasIoWait();

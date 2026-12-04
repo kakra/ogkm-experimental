@@ -364,6 +364,7 @@ private:
     class Crosshair *m_bottleneckCrosshair = nullptr;
     std::map<int, Glow> m_threadGlow;                  // red rows, by tid
     QGridLayout *m_threadGrid = nullptr;             // the table, for hiding a column
+    std::vector<QLabel *> m_threadHeads;
     static constexpr size_t kTableRows = 5;
     const SeriesStore *m_gpuShareView = nullptr;      // % of the frame time
     const SeriesStore *m_waitShareView = nullptr;     // % of the frame time
