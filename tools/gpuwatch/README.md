@@ -23,8 +23,9 @@ and the RAM still show. What changed is listed in the
   all cards and one detail page per card. The overview's cards go by
   category, each with one quantity on one axis and the GPU and the CPU as
   two lines: Power, Clocks (GHz), Temperature, Utilization, Memory (video
-  memory and RAM used, GiB), Driver events, PCIe, Fans and, while an
-  application presents, Frames; in as many columns, up to three, as the
+  memory and RAM used, GiB), Driver events, PCIe, Fans and, while it has
+  something to show, Media (the video engines, while one works) and
+  Frames (while an application presents); in as many columns, up to three, as the
   cards fit beside each other, then as few as give the same number of
   rows (four cards 2 + 2, not 3 + 1), and more than three where the rows
   don't fit the height and the width allows it; so a maximized Full HD
@@ -183,11 +184,27 @@ values come from the DRM card:
 | i915 `power/rc6_residency_ms`, xe `tile0/gt0/gtidle/idle_residency_ms` | Utilization (GPU): the share of time the GT was out of RC6 |
 | RAPL zone `uncore` (`/sys/class/powercap/intel-rapl:0:N`), integrated GPUs only | Power (GPU) |
 | `drm-resident-*` of the GPU's clients in `/proc/<pid>/fdinfo/<fd>` | Memory (GPU): the memory its clients hold |
+| i915 `drm-engine-render` of the clients, same files | Utilization (Render): the render engine's busy time |
+| i915 `drm-engine-video`, `drm-engine-video-enhance` | Media: the video engines' busy time, and the processes they work for |
 
 Time out of RC6 is time awake, not the engines' busy time: a GT that keeps
-the display fed or waits briefly counts as awake. The engines' busy time is
-in the i915 PMU, which perf opens only for root or with
-`kernel.perf_event_paranoid` at 0 or below; gpuwatch does not read it yet.
+the display fed or waits briefly counts as awake. The engines' busy time
+for the whole system is in the i915 PMU, which perf opens only for root or
+with `kernel.perf_event_paranoid` at 0 or below. gpuwatch takes what i915
+accounts per client in the fdinfo instead, which needs no privilege: the
+time each engine class worked for a client, summed over the user's
+processes once a second, as a share of that second (of all engines of
+the class where there are several). The Utilization card has the render
+engine (3D, compute, compositing) as its third value. The Media card and
+page have the video engine (decoding and encoding; i915 does not tell
+them apart) and the video enhancement engine (deinterlacing, denoising,
+colour conversion and scaling), the page also the render and the copy
+engine (the blitter) in its table and, below, the processes the video
+engines worked for in the last second: a player or browser listed there
+decodes or encodes in hardware. The card shows while a video engine
+works and for half a minute after. A client of another user is not
+seen, so its work is missing from the shares; xe counts cycles under
+other keys and has no engine values yet.
 The uncore zone needs a kernel with `CONFIG_POWERCAP` and
 `CONFIG_INTEL_RAPL`, and is readable by root only like the package zone
 (see [CPU power and the udev rule](#cpu-power-and-the-udev-rule)); the
@@ -644,7 +661,7 @@ What applies to other GPUs, from the code:
 |---|---|
 | Vulkan layer, Frames and Bottleneck pages, GPU time | No: plain Vulkan, timestamp queries as every driver offers them. Untested on other drivers. |
 | CPU time of an application's threads | No: `/proc/<pid>/task/*/schedstat` and `stat`. |
-| Intel GPUs (i915, xe) | Clock, time out of RC6, the memory of its clients and, integrated, power from RAPL; see [Data sources](#data-sources). Tested on an i915 iGPU (UHD Graphics 630); xe only against a fake sysfs. Intel dGPUs' own hwmon device (power, temperature, fans) is not read yet. |
+| Intel GPUs (i915, xe) | Clock, time out of RC6, the memory of its clients, on i915 the engines' busy time (render, video) and, integrated, power from RAPL; see [Data sources](#data-sources). Tested on an i915 iGPU (UHD Graphics 630); xe only against a fake sysfs. Intel dGPUs' own hwmon device (power, temperature, fans) is not read yet. |
 | AMD GPUs (amdgpu) | Power (`power1_average`, the PPT, and its cap), the edge and memory temperatures, the GPU and memory clocks (`sclk`, `mclk`) and the fans' duty from the GPU's hwmon device; busy, memory controller busy and VRAM from its PCI device directory. Written from the sysfs dump of an RX 9060 XT and tested against it; not run on AMD hardware here. The junction (hotspot) temperature and the throttle status in `gpu_metrics` are not shown yet. |
 | hwmon sensor cards | The nvidia device of the ogkm series; `--hwmon DIR` can point at another device, whose sensors are read by the nvidia device's labels (`gpu`, `mem`). |
 | Clock event reasons, P-state, PCIe throughput, fans | Yes: NVML. |

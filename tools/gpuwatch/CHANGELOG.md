@@ -113,6 +113,10 @@ Unreleased.
 - The memory of an Intel GPU's clients on the Memory card and page,
   from the DRM fdinfo of the user's processes (`drm-resident-*`, each
   client once): an upper bound, as shared buffers count for each client.
+- The busy time of i915's engines from the same fdinfo: the render
+  engine as the Utilization card's third value, and a Media card and
+  page for the video and the video enhancement engine, with the
+  processes they work for; the card shows while one of them works.
 - With several GPUs, a drop-down list in the header chooses the one
   shown. Every GPU is recorded all the time (NVML for all NVIDIA GPUs
   in one thread), each has its view, so the switch is immediate and

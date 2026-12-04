@@ -1413,7 +1413,7 @@ void GpuView::buildDetails()
     m_detailsBuilt = true;
     addFansCard();
     buildFrames();
-    const QString order[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"),
+    const QString order[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"), tr("Media"),
                              tr("Memory"), tr("PCIe"), tr("Fans"), tr("Driver events")};
     for (const QString &title : order) {
         auto it = std::find_if(m_averages.begin(), m_averages.end(),
@@ -1430,6 +1430,16 @@ void GpuView::buildDetails()
             series.push_back({names.value(0), a.stores.front(), a.unit, a.decimals, false, a.scale});
             if (a.second)
                 series.push_back({names.value(1), a.second, a.unit, a.decimals, false, a.scale});
+        }
+        // The engines beside what the cards show.
+        if (title == tr("Utilization") && hasGpu(GpuQuantity::EngineRender))
+            series.push_back({tr("Render engine"), m_channel->store(GpuQuantity::EngineRender), tr("%"), 1});
+        const bool media = a.card == m_mediaCard;
+        if (media) {
+            if (hasGpu(GpuQuantity::EngineRender))
+                series.push_back({tr("Render engine"), m_channel->store(GpuQuantity::EngineRender), tr("%"), 1});
+            if (hasGpu(GpuQuantity::EngineCopy))
+                series.push_back({tr("Copy engine (blitter)"), m_channel->store(GpuQuantity::EngineCopy), tr("%"), 1});
         }
         const bool memory = a.card == m_memoryCard;
         if (memory) {
@@ -1489,7 +1499,7 @@ void GpuView::buildDetails()
         auto *detail = new DetailView(a.card, std::move(series), this);
         detail->card()->chart()->setShowAverage(m_showAverage);
         auto *scroll = new QScrollArea(this);
-        scroll->setWidget(memory ? buildMemoryPage(detail) : detail);
+        scroll->setWidget(memory ? buildMemoryPage(detail) : media ? buildMediaPage(detail) : detail);
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
         m_pages->addWidget(scroll);
@@ -2217,6 +2227,65 @@ constexpr double kRefaultsPerSecond = 1000;
 
 } // namespace
 
+QWidget *GpuView::buildMediaPage(DetailView *detail)
+{
+    // Under the chart and its table: who the engines work for.
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(detail);
+    auto *box = new QVBoxLayout;
+    box->setContentsMargins(20, 0, 20, 16);
+    auto *title = new QLabel(tr("Processes on the video engines"), page);
+    QFont bold = title->font();
+    bold.setBold(true);
+    title->setFont(bold);
+    title->setToolTip(tr("Your processes the video engines worked for in the last second, from their fdinfo; "
+                         "a player or browser listed here decodes or encodes in hardware. Processes of other "
+                         "users are not seen."));
+    box->addWidget(title);
+    m_mediaClients = new QLabel(page);
+    m_mediaClients->setTextFormat(Qt::RichText);
+    m_mediaClients->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    box->addWidget(m_mediaClients);
+    layout->addLayout(box);
+    layout->addStretch(1);
+    updateMediaClients();
+    return page;
+}
+
+void GpuView::updateMediaClients()
+{
+    if (!m_mediaClients)
+        return;
+    const DrmClients::Totals *clients = m_channel->clients();
+    QString rows;
+    if (clients) {
+        const auto share = [](const DrmClients::Totals::Client &c, const char *engine) {
+            const auto it = c.busy.find(engine);
+            return it == c.busy.end() ? 0.0 : it->second;
+        };
+        for (const DrmClients::Totals::Client &c : clients->active) {
+            const double video = share(c, "video"), enhance = share(c, "video-enhance");
+            if (!(video > 0 || enhance > 0))
+                continue;
+            rows += QStringLiteral("<tr><td>%1</td><td align=right>&nbsp;&nbsp;%2</td><td align=right>&nbsp;&nbsp;%3 %</td>"
+                                   "<td align=right>&nbsp;&nbsp;%4 %</td><td align=right>&nbsp;&nbsp;%5 %</td></tr>")
+                        .arg(QString::fromStdString(c.name).toHtmlEscaped())
+                        .arg(c.pid)
+                        .arg(number(video, 1), number(enhance, 1), number(share(c, "render"), 1));
+        }
+    }
+    const QString text = rows.isEmpty()
+                             ? tr("No process uses the video engines now.")
+                             : QStringLiteral("<table cellspacing=0><tr><th align=left>%1</th><th align=right>&nbsp;&nbsp;%2</th>"
+                                              "<th align=right>&nbsp;&nbsp;%3</th><th align=right>&nbsp;&nbsp;%4</th>"
+                                              "<th align=right>&nbsp;&nbsp;%5</th></tr>%6</table>")
+                                   .arg(tr("Process"), tr("PID"), tr("Video"), tr("Enhance"), tr("Render"), rows);
+    if (text != m_mediaClients->text())
+        m_mediaClients->setText(text);
+}
+
 QWidget *GpuView::buildMemoryPage(DetailView *detail)
 {
     // References, one quantity each, from hidden source cards.
@@ -2901,8 +2970,16 @@ void GpuView::buildCards()
             bind(card, GpuQuantity::MemBusy, Category::UtilizationAlt);
             card->setThirdKey(tr("Mem ctrl"), Category::UtilizationAlt, tr("Memory controller busy, not VRAM usage"));
         }
+        // Intel: the render engine's busy time third, beside the time
+        // the GPU was awake.
+        const bool render = gpu && !mem && hasGpu(GpuQuantity::EngineRender);
+        if (render) {
+            bind(card, GpuQuantity::EngineRender, Category::UtilizationAlt);
+            card->setThirdKey(tr("Render"), Category::UtilizationAlt,
+                              tr("Render engine busy for your processes (fdinfo): 3D, compute and compositing"));
+        }
         card->chart()->setRange(0, 100, tr("%"));
-        m_valueUpdaters.push_back([this, card, gpuBusy, mem]() {
+        m_valueUpdaters.push_back([this, card, gpuBusy, mem, render]() {
             const QString cpuValue = number(smooth("cpubusy", m_recorder->cpu().busy(), m_sampleNs), 1);
             if (!gpuBusy) {
                 card->setValue(cpuValue, tr("%"));
@@ -2912,6 +2989,44 @@ void GpuView::buildCards()
             card->setSecondValue(cpuValue, tr("%"));
             if (mem)
                 card->setThirdValue(number(smooth("membusy", gpuValue(GpuQuantity::MemBusy), m_sampleNs), 1), tr("%"));
+            else if (render)
+                card->setThirdValue(number(smooth("render", gpuValue(GpuQuantity::EngineRender), m_sampleNs), 1), tr("%"));
+        });
+    }
+
+    // Media: the video engines' busy time, decoding and encoding first,
+    // post-processing second. The card shows only while one of them
+    // works and for half a minute after, as the Frames card.
+    if (hasGpu(GpuQuantity::EngineVideo)) {
+        auto *card = m_mediaCard = addCard(tr("Media"), tr("%1: fdinfo").arg(gpuSource), Category::Bus);
+        setAverageSource(card, {bind(card, GpuQuantity::EngineVideo, Category::Bus)}, tr("%"), 0, false);
+        const bool enhance = hasGpu(GpuQuantity::EngineVideoEnhance);
+        const QString videoTip = tr("Video engine busy for your processes (fdinfo): decoding and encoding in hardware");
+        if (enhance) {
+            m_averages.back().second = bind(card, GpuQuantity::EngineVideoEnhance, Category::Clock);
+            card->setSeriesKeys(tr("Video"), videoTip, tr("Enhance"), Category::Clock,
+                                tr("Video enhancement engine busy: deinterlacing, denoising, colour conversion "
+                                   "and scaling of video"));
+        } else {
+            card->setToolTip(videoTip);
+        }
+        card->chart()->setRange(0, 100, tr("%"));
+        card->setVisible(false);
+        m_valueUpdaters.push_back([this, card, enhance]() {
+            const double video = gpuValue(GpuQuantity::EngineVideo);
+            const double post = enhance ? gpuValue(GpuQuantity::EngineVideoEnhance) : NAN;
+            card->setValue(number(smooth("video", video, m_sampleNs), 1), tr("%"));
+            if (enhance)
+                card->setSecondValue(number(smooth("enhance", post, m_sampleNs), 1), tr("%"));
+            if (video > 0 || post > 0)
+                m_mediaSeenNs = m_sampleNs;
+            const bool show = m_mediaSeenNs != 0 && m_sampleNs - m_mediaSeenNs < 30 * int64_t(1000000000);
+            if (show != !card->isHidden()) {
+                card->setVisible(show);
+                if (m_detailsBuilt)
+                    relayoutGrid();
+            }
+            updateMediaClients();
         });
     }
 

@@ -209,7 +209,15 @@ private:
     // one quantity per chart, and health tiles for fragmentation.
     void sampleMemory(int64_t now);
     QWidget *buildMemoryPage(DetailView *detail);
+    // The Media page: the detail view with the processes on the video
+    // engines under it.
+    QWidget *buildMediaPage(DetailView *detail);
+    void updateMediaClients();
     SensorCard *m_memoryCard = nullptr;
+    // The video engines: shown while they work; when they last did.
+    SensorCard *m_mediaCard = nullptr;
+    QLabel *m_mediaClients = nullptr;
+    int64_t m_mediaSeenNs = 0;
     SeriesStore *m_vramStore = nullptr, *m_vramTotalStore = nullptr;
     std::vector<SensorCard *> m_memoryRefCards;     // hidden sources of the page's references
     std::vector<KpiTile *> m_memoryTiles;           // fragmentation, compaction, THP, refaults, pressure
