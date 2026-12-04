@@ -210,7 +210,7 @@ private:
     void sampleMemory(int64_t now);
     QWidget *buildMemoryPage(DetailView *detail);
     // The Media page: the detail view with the processes on the video
-    // engines under it.
+    // engines left of its table.
     QWidget *buildMediaPage(DetailView *detail);
     void updateMediaClients();
     void updateNvmlMediaClients();

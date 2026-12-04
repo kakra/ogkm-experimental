@@ -57,6 +57,11 @@ public:
     void addReference(const QString &label, SensorCard *source, std::vector<int> only,
                       const Series &value);
 
+    // A widget left of the table, at its top, e.g. a list that belongs
+    // to the page; the table's height then holds the page's layout while
+    // the widget changes.
+    void setBesideTable(QWidget *widget);
+
     // State bands under the main chart (see StateStrip).
     void addStateStrip(std::vector<StateStrip::Row> rows);
 
@@ -78,6 +83,7 @@ protected:
 
 private:
     QVBoxLayout *m_layout;
+    QHBoxLayout *m_tableRow = nullptr;
     SensorCard *m_card;
     std::vector<Series> m_series;
     std::vector<std::vector<QLabel *>> m_cells;  // per series: 9 values

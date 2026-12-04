@@ -2342,14 +2342,12 @@ void GpuView::updateNvmlMediaClients()
 
 QWidget *GpuView::buildMediaPage(DetailView *detail)
 {
-    // Under the chart and its table: who the engines work for.
-    auto *page = new QWidget(this);
-    auto *layout = new QVBoxLayout(page);
-    layout->setContentsMargins(0, 0, 0, 0);
-    // The detail view takes the height the list leaves.
-    layout->addWidget(detail, 1);
-    auto *box = new QVBoxLayout;
-    box->setContentsMargins(20, 0, 20, 16);
+    // Left of the table: who the engines work for. Beside it, a list
+    // that comes and goes with the processes leaves the charts' height
+    // alone.
+    auto *page = new QWidget(detail);
+    auto *box = new QVBoxLayout(page);
+    box->setContentsMargins(0, 4, 0, 0);
     auto *title = new QLabel(tr("Processes on the video engines"), page);
     QFont bold = title->font();
     bold.setBold(true);
@@ -2375,9 +2373,10 @@ QWidget *GpuView::buildMediaPage(DetailView *detail)
                                     "user. What the GPU does for such a process is in none of the values here."));
     box->addSpacing(8);
     box->addWidget(m_mediaUncounted);
-    layout->addLayout(box);
+    box->addStretch(1);
+    detail->setBesideTable(page);
     updateMediaClients();
-    return page;
+    return detail;
 }
 
 void GpuView::updateMediaClients()

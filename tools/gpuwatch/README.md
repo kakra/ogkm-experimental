@@ -180,7 +180,7 @@ since (`nvmlDeviceGetProcessesUtilizationInfo`).
 
 The Media card has the decoder and the encoder; it shows while one of
 the video engines works and for half a minute after, as for Intel. Its
-page has NVJPG and the OFA in the table too, and below the processes
+page has NVJPG and the OFA in the table too, and left of it the processes
 the video engines work for, with their share of each engine and of the
 SMs (3D/compute), smoothed over a few seconds and in an order that
 changes only when a process is clearly ahead for a while, as in the
@@ -215,7 +215,7 @@ engine (3D, compute, compositing) as its third value. The Media card and
 page have the video engine (decoding and encoding; i915 does not tell
 them apart) and the video enhancement engine (deinterlacing, denoising,
 colour conversion and scaling), the page also the render and the copy
-engine (the blitter) in its table and, below, the processes the video
+engine (the blitter) in its table and, left of it, the processes the video
 engines worked for in the last second: a player or browser listed there
 decodes or encodes in hardware. The card shows while a video engine
 works and for half a minute after. A client of another user is not

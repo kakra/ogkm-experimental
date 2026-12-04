@@ -281,8 +281,9 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
     }
     // A compact block: the names right next to the numbers, spare width
     // outside the tables.
-    auto *tableRow = new QHBoxLayout;
+    auto *tableRow = m_tableRow = new QHBoxLayout;
     tableRow->setContentsMargins(0, 0, 0, 0);
+    tableRow->setSpacing(24);
     tableRow->addWidget(tables, 1);
 
     // The reference: one line with name, value and chips, and the chart;
@@ -449,6 +450,12 @@ void DetailView::addReference(const QString &label, SensorCard *source, std::vec
     const QString chosen = QSettings().value(QStringLiteral("reference/") + m_card->title()).toString();
     if (m_ref < 0 || label == chosen)
         showReference(index, false);
+}
+
+void DetailView::setBesideTable(QWidget *widget)
+{
+    widget->setParent(this);
+    m_tableRow->insertWidget(0, widget, 0, Qt::AlignLeft | Qt::AlignTop);
 }
 
 void DetailView::addStateStrip(std::vector<StateStrip::Row> rows)
