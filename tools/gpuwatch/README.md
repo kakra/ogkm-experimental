@@ -573,6 +573,10 @@ meson setup --prefix ~/.local build-install
 meson install -C build-install
 ```
 
+Without Qt 6 or meson on the host, gpuwatch can be built and run in an
+Arch Linux distrobox: see [docs/distrobox.md](docs/distrobox.md), which
+also covers the Steam Deck.
+
 ### 32-bit builds
 
 The Vulkan layer can be built for 32-bit x86 too, in a second build
