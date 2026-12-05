@@ -10,6 +10,8 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+## 2026-12-05
+
 ### Added
 
 - More of amdgpu, experimental and not run on AMD hardware yet (written
