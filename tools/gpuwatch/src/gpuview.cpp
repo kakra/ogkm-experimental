@@ -1685,7 +1685,8 @@ void GpuView::buildDetails()
         {tr("Utilization"), tr("GPU clock"), tr("Clocks"), {0}},
         {tr("Media"), tr("Utilization"), tr("Utilization"), {0}},
         {tr("Media"), tr("GPU clock"), tr("Clocks"), {0}},
-        {tr("Memory"), tr("Driver events"), tr("Driver events"), {}},
+        {tr("Memory"), tr("PCIe RX"), tr("PCIe"), {0}},
+        {tr("Memory"), tr("Utilization"), tr("Utilization"), {0}},
         {tr("PCIe"), tr("Video memory"), tr("Memory"), {0}},
         {tr("PCIe"), tr("Utilization"), tr("Utilization"), {0}},
         {tr("Driver events"), tr("PCIe RX"), tr("PCIe"), {0}},
@@ -1789,6 +1790,21 @@ void GpuView::buildDetails()
     }
     if (auto *d = find(tr("PCIe")))
         d->addStateStrip({link});
+    // An event strip under the video memory: a row per counter of
+    // vram_pressure, shown while it counted in view. The fixes have
+    // little to do with memory and stay on the Driver events page.
+    if (auto *d = find(tr("Memory"))) {
+        std::vector<StateStrip::Row> rows;
+        for (const auto &src : m_counters) {
+            if (src.name != QLatin1String("vram_pressure"))
+                continue;
+            for (const auto &e : src.counter->entries)
+                rows.push_back({QString::fromStdString(e->name), &e->store, Category::Pressure,
+                                StateStrip::Row::Kind::Events});
+        }
+        if (!rows.empty())
+            d->addStateStrip(rows);
+    }
 
     // Clicking an LED opens the page of its cause: power reasons Power,
     // thermal ones Temperature, the other reasons Clocks, the counters

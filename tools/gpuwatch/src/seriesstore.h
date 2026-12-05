@@ -39,6 +39,14 @@ struct Bucket
 // normalized to sum to 1; all 0 where no bucket has data.
 std::vector<double> stackShares(const std::vector<const Bucket *> &buckets);
 
+// Opacity of a bucket of an event counter (events per sample, summed
+// over the bucket) in an event strip, 0..1: 0 without events, else from
+// kEventFloor for one event up to 1 for most, the most events of a
+// bucket in view, on a logarithmic scale, so that a single event stays
+// visible beside a burst.
+constexpr double kEventFloor = 0.35;
+double eventStrength(double events, double most);
+
 // A series of samples on a logarithmically compressed time axis.
 //
 // Tier 0 keeps one bucket per sample. Each further tier keeps buckets of

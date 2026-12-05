@@ -257,6 +257,24 @@ private slots:
         QCOMPARE(shares[0], 1.0);
     }
 
+    void eventStrengthOnALogScale()
+    {
+        // No events: nothing to mark, whatever the scale.
+        QCOMPARE(eventStrength(0, 100), 0.0);
+        QCOMPARE(eventStrength(NAN, 100), 0.0);
+        // One event: the floor beside a burst, full where it is the most.
+        QCOMPARE(eventStrength(1, 100), kEventFloor);
+        QCOMPARE(eventStrength(1, 1), 1.0);
+        QCOMPARE(eventStrength(1, 0), 1.0);
+        // The most in view is full; between, it grows with the logarithm
+        // of the events past the first, so 10 of 100 lies halfway.
+        QCOMPARE(eventStrength(100, 100), 1.0);
+        QVERIFY(qFuzzyCompare(eventStrength(10, 100), (kEventFloor + 1) / 2));
+        QVERIFY(eventStrength(2, 100) > kEventFloor);
+        // More than the scale (a bucket that came into view): full.
+        QCOMPARE(eventStrength(500, 100), 1.0);
+    }
+
     void windowStatsAndBucketAt()
     {
         SeriesStore s;

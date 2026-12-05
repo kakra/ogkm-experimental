@@ -10,6 +10,15 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+### Changed
+
+- The Memory page shows the counters of `vram_pressure` in an event
+  strip under the video memory, a row per counter that counted in view,
+  instead of the Driver events chart among its references: when video
+  memory fills, it shows which kind of event sets in. PCIe RX and
+  Utilization take that chart's place; `fix_hits` stay on the Driver
+  events page.
+
 ## 2026-12-05
 
 ### Added

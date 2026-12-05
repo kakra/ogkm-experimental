@@ -42,7 +42,12 @@ and the RAM still show. What changed is listed in the
 - **State strips.** Under the main chart of a detail page, thin bands show
   the clock event reasons (Power, Clocks; only the thermal ones on
   Temperature), the performance state (Clocks, Utilization) and the PCIe
-  link generation (PCIe).
+  link generation (PCIe). On the Memory page an event strip shows a row
+  per counter of `vram_pressure` that counted in view, marked where it
+  did, the stronger the more events (on a logarithmic scale up to the
+  most in view, so a single one stays visible); its tooltip gives the
+  number. It replaces the page's Driver events reference chart, whose
+  place PCIe RX and Utilization take.
 - **Crosshair.** On a detail page, the mouse over a chart or strip draws a
   vertical line in all of them. Over a chart a tooltip lists the age and
   the values of all series at that time; over a strip it lists the strip's
@@ -413,7 +418,7 @@ Two further LEDs belong to the ogkm series rather than NVML:
 
 | LED | Source | Meaning |
 |---|---|---|
-| VRAM | `/proc/driver/nvidia/vram_pressure` | Lights while a counter increases: refused video memory allocations, retries with smaller pages, fallbacks to system memory, failed maps. Frequent activity means video memory is full; the Driver events and Memory pages show which counters and how much. |
+| VRAM | `/proc/driver/nvidia/vram_pressure` | Lights while a counter increases: refused video memory allocations, retries with smaller pages, fallbacks to system memory, failed maps. Frequent activity means video memory is full; the Driver events page shows which counters and how much, the Memory page's event strip when each counted. |
 | FIX | `/proc/driver/nvidia/fix_hits` | Lights while a counter increases: one of the series' fixes took its path, i.e. a case happened that the unpatched driver would have handled wrongly. The Driver events page lists each fix, the LED's tooltip the latest. |
 
 ## Frame data (Vulkan layer)

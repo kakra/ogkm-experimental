@@ -18,7 +18,8 @@ class SeriesStore;
 
 // Thin bands on the time axis of a chart, one per state: the share of
 // time a clock event reason was active, the performance state or the PCIe
-// link. Only rows with something to show in the visible span are drawn.
+// link; or one per event counter, marking when it counted (an event
+// strip). Only rows with something to show in the visible span are drawn.
 class StateStrip : public QWidget
 {
 public:
@@ -29,6 +30,7 @@ public:
             PState,     // performance state: the lower, the stronger
             Link,       // gen * 100 + width: the faster, the stronger
             Stack,      // shares of exclusive states (setStack), stacked in one row
+            Events,     // events per sample: marked where a bucket has any (eventStrength)
         };
         QString name;
         const SeriesStore *store = nullptr;

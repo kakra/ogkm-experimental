@@ -39,6 +39,16 @@ std::vector<double> stackShares(const std::vector<const Bucket *> &buckets)
     return shares;
 }
 
+double eventStrength(double events, double most)
+{
+    if (!(events > 0))
+        return 0.0;
+    if (!(most > 1))
+        return 1.0;
+    const double t = std::log1p(events - 1) / std::log1p(most - 1);
+    return std::clamp(kEventFloor + (1 - kEventFloor) * t, kEventFloor, 1.0);
+}
+
 SeriesStore::SeriesStore()
     : SeriesStore(Config())
 {

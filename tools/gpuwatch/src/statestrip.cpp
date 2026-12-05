@@ -15,8 +15,9 @@ namespace {
 constexpr int kRow = 6;     // px per row
 constexpr int kGap = 1;     // between rows
 
-// Opacity of a bucket's value in a row, 0..1.
-double strength(const StateStrip::Row &row, const Bucket &b)
+// Opacity of a bucket's value in a row, 0..1; most is the most events of
+// a bucket in view (Events rows).
+double strength(const StateStrip::Row &row, const Bucket &b, double most)
 {
     switch (row.kind) {
     case StateStrip::Row::Kind::Share:
@@ -30,8 +31,22 @@ double strength(const StateStrip::Row &row, const Bucket &b)
     }
     case StateStrip::Row::Kind::Stack:
         return 1.0;
+    case StateStrip::Row::Kind::Events:
+        return eventStrength(b.sum, most);
     }
     return 0;
+}
+
+// Rows that show only where their value is above 0.
+bool sparse(StateStrip::Row::Kind kind)
+{
+    return kind == StateStrip::Row::Kind::Share || kind == StateStrip::Row::Kind::Events;
+}
+
+QString events(double count)
+{
+    const long n = std::lround(count);
+    return n == 1 ? QStringLiteral("1 event") : QStringLiteral("%1 events").arg(n);
 }
 
 } // namespace
@@ -57,8 +72,9 @@ bool StateStrip::updateRows()
         row.store->forEachNewestFirst([&](const Bucket &b, int) {
             if (any || b.empty() || double(now - b.end_ns) / 1e9 > span)
                 return;
-            // Shares count when nonzero; states always have something.
-            any = row.kind != Row::Kind::Share || b.max > 0;
+            // Shares and events count when nonzero; states always have
+            // something.
+            any = !sparse(row.kind) || b.max > 0;
         });
         if (any)
             visible.push_back(i);
@@ -115,6 +131,9 @@ QString StateStrip::toolTipAt(double age) const
                 have ? QStringLiteral("Gen%1 x%2").arg(v / 100).arg(v % 100) : QString());
             break;
         }
+        case Row::Kind::Events:
+            add(row.color, have && b->sum > 0, row.name, have && b->sum > 0 ? events(b->sum) : QString());
+            break;
         case Row::Kind::Stack:
             // All states in their fixed order, so the LEDs keep their places.
             for (const Part &part : m_stacks[i]) {
@@ -151,6 +170,10 @@ QString StateStrip::describe(double age) const
             lines << QStringLiteral("%1 Gen%2 x%3").arg(row.name).arg(v / 100).arg(v % 100);
             break;
         }
+        case Row::Kind::Events:
+            if (b->sum > 0)
+                lines << QStringLiteral("%1: %2").arg(row.name, events(b->sum));
+            break;
         case Row::Kind::Stack: {
             // The shares of the states at that time, largest first.
             std::vector<std::pair<double, QString>> shares;
@@ -253,13 +276,22 @@ void StateStrip::paintEvent(QPaintEvent *)
             y += kRow + kGap;
             continue;
         }
+        // The most events of a bucket in view, the top of an Events
+        // row's scale.
+        double most = 0;
+        if (row.kind == Row::Kind::Events) {
+            row.store->forEachNewestFirst([&](const Bucket &b, int) {
+                if (!b.empty() && double(now - b.end_ns) / 1e9 <= axis.span)
+                    most = std::max(most, b.sum);
+            });
+        }
         row.store->forEachNewestFirst([&](const Bucket &b, int) {
             if (b.empty())
                 return;
             const double age = double(now - b.end_ns) / 1e9;
             if (age > axis.span)
                 return;
-            const double s = strength(row, b);
+            const double s = strength(row, b, most);
             if (s <= 0)
                 return;
             const double x1 = axis.xOf(age) * w;
