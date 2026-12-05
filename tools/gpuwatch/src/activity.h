@@ -6,8 +6,8 @@
 
 // How strongly a warning shows, 0..1, from whether it holds now and when
 // it last held: 1 while it holds, half for kGlowHold after it ended, then
-// fading to 0 over kGlowFade, so a short warning is seen and then goes
-// gently, as the status LEDs do.
+// fading to 0 over kGlowFade, easing out, so a short warning is seen and
+// then goes gently, as the status LEDs do.
 class Glow
 {
 public:
@@ -15,10 +15,17 @@ public:
     static constexpr int64_t kGlowFade = 2'000'000'000LL;
 
     double update(int64_t now_ns, bool on);
-    void reset() { m_last = -1; }
+    // The strength at now_ns without a new state: to animate the fade
+    // between two updates. 1 while it held at the last update.
+    double level(int64_t now_ns) const;
+    // Whether level() still changes after now_ns: held at the last update
+    // or within the hold or the fade.
+    bool fading(int64_t now_ns) const;
+    void reset() { m_last = -1; m_on = false; }
 
 private:
     int64_t m_last = -1;    // when it last held
+    bool m_on = false;      // whether it held at the last update
 };
 
 // Whether something was active, sample by sample: drives an indicator LED

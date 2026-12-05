@@ -53,9 +53,15 @@ private slots:
         QCOMPARE(g.update(1'000'000'000, true), 1.0);
         QCOMPARE(g.update(2'000'000'000, false), 0.5);
         QCOMPARE(g.update(6'000'000'000, false), 0.5);
-        QCOMPARE(g.update(7'000'000'000, false), 0.25);
+        QVERIFY(g.fading(6'000'000'000));
+        // Half way through the fade: eased out to an eighth.
+        QCOMPARE(g.update(7'000'000'000, false), 0.125);
+        QCOMPARE(g.level(7'500'000'000), 0.5 * 0.25 * 0.25);
         QCOMPARE(g.update(8'000'000'000, false), 0.0);
+        QVERIFY(!g.fading(8'000'000'000));
         QCOMPARE(g.update(9'000'000'000, true), 1.0);
+        QCOMPARE(g.level(20'000'000'000), 1.0);
+        QVERIFY(!g.fading(20'000'000'000));
     }
 };
 

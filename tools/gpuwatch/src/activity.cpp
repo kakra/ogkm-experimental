@@ -43,10 +43,16 @@ double Activity::activeShare(int64_t now_ns) const
 
 double Glow::update(int64_t now_ns, bool on)
 {
-    if (on) {
+    m_on = on;
+    if (on)
         m_last = now_ns;
+    return level(now_ns);
+}
+
+double Glow::level(int64_t now_ns) const
+{
+    if (m_on)
         return 1.0;
-    }
     if (m_last < 0)
         return 0.0;
     const int64_t since = now_ns - m_last;
@@ -54,5 +60,12 @@ double Glow::update(int64_t now_ns, bool on)
         return 0.5;
     if (since >= kGlowHold + kGlowFade)
         return 0.0;
-    return 0.5 * (1.0 - double(since - kGlowHold) / double(kGlowFade));
+    // Eases out: quick at first, gently at the end.
+    const double left = 1.0 - double(since - kGlowHold) / double(kGlowFade);
+    return 0.5 * left * left;
+}
+
+bool Glow::fading(int64_t now_ns) const
+{
+    return m_last >= 0 && !m_on && now_ns - m_last < kGlowHold + kGlowFade;
 }
