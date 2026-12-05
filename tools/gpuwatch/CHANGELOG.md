@@ -10,6 +10,8 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+## 2026-12-06
+
 ### Changed
 
 - The Memory page shows the counters of `vram_pressure` in an event
