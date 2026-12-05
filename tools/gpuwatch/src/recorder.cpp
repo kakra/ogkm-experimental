@@ -44,7 +44,7 @@ void Recorder::sample(int64_t now, int64_t interval)
         const double busy = g->value(GpuQuantity::Busy);
         if (busy > busiest) {
             busiest = busy;
-            clock = {g->clockShare(), g->clockLimited()};
+            clock = {g->clockShare(), g->clockLimited(), busy / 100};
         }
     }
     m_frames.sample(now, interval, m_cpu.last(), clock);

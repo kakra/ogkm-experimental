@@ -34,6 +34,11 @@ Result rules(const Input &in)
         r.rule = "GPU busy for at least 90 % of the frame time";
         return r;
     }
+    if (!std::isnan(in.gpuUtilization) && in.gpuUtilization >= kGpuUtilBusy) {
+        r.verdict = Verdict::Gpu;
+        r.rule = "GPU at least 95 % utilised (driver), part of its work outside the measured submissions";
+        return r;
+    }
     // Stalls on I/O or memory that hit the frames: before the cap rules, as
     // they explain bad frames a cap does not; the GPU first, as long GPU
     // frames would also make the spikes.
@@ -105,7 +110,8 @@ Result rules(const Input &in)
         return r;
     }
     if (haveGpu && gpuShare < kGpuNotBusy && !std::isnan(in.jitter) && in.jitter <= kSteadyJitter
-        && !std::isnan(in.busiest) && in.busiest < kNotBusy) {
+        && !std::isnan(in.busiest) && in.busiest < kNotBusy
+        && (std::isnan(in.gpuUtilization) || in.gpuUtilization < kGpuUtilCapMax)) {
         r.verdict = Verdict::Cap;
         r.rule = "steady frame times with neither the GPU nor a thread busy";
         return r;

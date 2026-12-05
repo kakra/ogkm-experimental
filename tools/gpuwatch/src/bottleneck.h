@@ -18,6 +18,14 @@ constexpr double kGpuLimited = 0.90;
 constexpr double kGpuClockHeadroom = 0.80;
 // Below this share the GPU is not what the frames wait for.
 constexpr double kGpuNotBusy = 0.75;
+// The GPU busy for at least this share of the time by its driver's count
+// (hwmon, NVML, all processes) limits the frames even where the layer
+// measured less: part of its work lies outside the submissions it times
+// (ETS2 with DXVK at 68 % of the frame time, 97 to 99 % busy).
+constexpr double kGpuUtilBusy = 0.95;
+// Steady frames point to a cap only while the GPU is below this share
+// busy by its driver's count.
+constexpr double kGpuUtilCapMax = 0.90;
 // With vsync (FIFO), the presenting thread waited for an image, in present
 // or in fences for at least this share of the frame time: the display
 // holds the frames back. Without vsync such waits are waits for the GPU or
@@ -62,6 +70,9 @@ struct Input
     double gpuMs = NAN;         // median GPU time, NaN if not measured
     // GPU time over frame time of the window, 0..1; NaN: gpuMs / frameMs.
     double gpuShare = NAN;
+    // The GPU's busy share by its driver (hwmon, NVML), 0..1, of all
+    // processes; NaN where unknown.
+    double gpuUtilization = NAN;
     bool vsync = true;          // FIFO present mode
     double busiest = NAN;       // % of a core, busiest own thread
     std::string busiestName;

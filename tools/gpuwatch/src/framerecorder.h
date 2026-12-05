@@ -40,11 +40,13 @@ public:
 
     // Reads the new frames and, while the chosen application runs, its
     // threads, the pressure and the verdict; cpu is the CPU's latest
-    // reading for the verdict, gpu the clock of the GPU that renders.
+    // reading for the verdict, gpu the clock and utilisation of the GPU
+    // that renders.
     struct GpuClock
     {
         double share = NAN;     // over the highest, NaN unknown
         bool limited = false;   // held back by its driver
+        double utilization = NAN;   // busy by its driver, 0..1, NaN unknown
     };
     void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu, const GpuClock &gpu);
     void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu)
@@ -89,6 +91,7 @@ public:
         double majorFaults = 0;     // per second, of the busiest threads
         bool cgroupSeen = false;    // the application's cgroup is in sight
         double stall = NAN;         // the larger of I/O and memory, %
+        double gpuUtilization = NAN;    // of the GPU that renders, 0..1
         bool presenting = false;
     };
     const Inputs &inputs() const { return m_inputs; }

@@ -107,6 +107,32 @@ private slots:
         QVERIFY(classify(in).verdict != Verdict::Cap);
     }
 
+    // ETS2 without vsync: the layer times 68 % of the frame as GPU work,
+    // the driver counts the GPU 98 % busy. Steady frames are no cap then.
+    void gpuBusyByTheDriverIsTheGpu()
+    {
+        Input in = base();
+        in.vsync = false;
+        in.gpuShare = 0.68;
+        in.jitter = 1.05;
+        in.busiest = 60;
+        in.gpuUtilization = 0.98;
+        Result r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Gpu));
+        QCOMPARE(label(r), std::string("GPU"));
+        // The GPU idle half the time: the steady frames are a cap.
+        in.gpuUtilization = 0.5;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Cap));
+        // Between the two: no GPU verdict, and no cap either.
+        in.gpuUtilization = 0.92;
+        r = classify(in);
+        QVERIFY(r.verdict != Verdict::Gpu);
+        QVERIFY(r.verdict != Verdict::Cap);
+        // Unknown: as before.
+        in.gpuUtilization = NAN;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Cap));
+    }
+
     void cpuLimitedNamesTheThread()
     {
         Input in = base();

@@ -43,6 +43,14 @@ written, also covers everything gpuwatch had before.
   that still holds. The fade of all tiles runs smoothly instead of in the
   steps of the samples and eases out.
 
+### Fixed
+
+- The bottleneck is the GPU, not "VSync / cap", when its driver counts
+  it 95 % busy or more while the layer measured less of the frame time
+  (Euro Truck Simulator 2 without vsync: 68 % measured, 97 to 99 %
+  busy); steady frames count as a cap only below 90 %. The Bottleneck
+  tooltip shows the utilisation.
+
 ## 2026-12-04
 
 ### Added

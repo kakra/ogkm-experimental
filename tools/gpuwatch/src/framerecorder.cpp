@@ -148,6 +148,7 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
         in.majorFaults += u.majorFaults;
     in.cgroupSeen = !m_ioCgroup.path().empty();
     in.presenting = c && c->presenting(now);
+    in.gpuUtilization = gpu.utilization;
     if (in.presenting) {
         in.window = c->window(now, 1'000'000'000LL);
         const FrameClient::Window &w = in.window;
@@ -173,6 +174,7 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
         i.cpuPowerLimited = cpu.powerLimited;
         i.gpuClockShare = gpu.share;
         i.gpuClockLimited = gpu.limited;
+        i.gpuUtilization = gpu.utilization;
         if (m_cpu.ok) {
             i.busiest = m_cpu.busiest;
             i.busiestName = m_cpu.busiestName;

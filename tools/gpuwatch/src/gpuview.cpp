@@ -4224,6 +4224,8 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
         tip << tr("Frame time %1 ms, GPU time %2 ms (%3 %), waiting %4 ms per frame")
                    .arg(number(w.frameMs, 1), number(w.gpuMs, 2), number(100 * w.gpuShare),
                         number(w.blockedMs, 1));
+        if (!std::isnan(in.gpuUtilization))
+            tip << tr("GPU utilisation (driver): %1 %").arg(number(100 * in.gpuUtilization));
         for (const auto &u : m_frameRecorder->cpu().top)
             tip << tr("%1: %2 % of a core, run delay %3 %%4")
                        .arg(QString::fromStdString(u.name), number(u.cpu), number(u.delay),

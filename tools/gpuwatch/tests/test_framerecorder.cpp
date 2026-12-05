@@ -103,6 +103,12 @@ private slots:
         QCOMPARE(frames.endedAt(), int64_t(0));
         QVERIFY(frames.inputs().presenting);
         QCOMPARE(frames.gpuShare().tier(0).size(), size_t(1));
+        // The GPU's utilisation by its driver reaches the verdict's inputs.
+        QVERIFY(std::isnan(frames.inputs().gpuUtilization));
+        FrameRecorder::GpuClock gpu;
+        gpu.utilization = 0.98;
+        frames.sample(t + kStep, kStep, CpuSensors::Sample(), gpu);
+        QCOMPARE(frames.inputs().gpuUtilization, 0.98);
 
         // Chosen by the user: it stays at the next scan.
         const uint64_t chosen = frames.selection();
