@@ -40,3 +40,14 @@ if vulkan_dep.found()
       include_directories : include_directories('../layer'),
       dependencies : [qt6_test_dep, vulkan_dep.partial_dependency(compile_args : true, includes : true)]))
 endif
+
+# The sidebar's rows against what its delegate draws, in a window on the
+# offscreen platform.
+qt6_widgets_test_dep = dependency('qt6', modules : ['Core', 'Gui', 'Widgets', 'Test'], include_type : 'system')
+src = files('test_sidebar.cpp')
+test('sidebar',
+  executable('test_sidebar',
+    src, '../src/sidebar.cpp', '../src/theme.cpp',
+    qt6.compile_moc(sources : src, dependencies : qt6_widgets_test_dep),
+    dependencies : [qt6_widgets_test_dep, core_dep]),
+  env : ['QT_QPA_PLATFORM=offscreen'])

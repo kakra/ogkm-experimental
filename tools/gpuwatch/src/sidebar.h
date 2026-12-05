@@ -52,10 +52,14 @@ public:
         int priority = 0;       // statusfit::kRoutine or kCritical
         int64_t lastActiveNs = -1;  // -1: never active
         bool fitHidden = false; // given way for room, see fit()
+        // What setStatusShown asked for; shown takes it with the next
+        // layout, as its row only then gets the room for it.
+        bool shownNext = true;
         bool visible() const { return shown && !fitHidden; }
     };
     void setStatus(int entry, std::vector<Status> items);
     void setStatusLevel(int entry, int item, Activity::Level level, int64_t lastActiveNs = -1);
+    // Shows or hides a LED with the next layout (see fit()).
     void setStatusShown(int entry, int item, bool shown);
     // Tooltip of a status LED.
     std::function<QString(int entry, int item)> statusToolTip;

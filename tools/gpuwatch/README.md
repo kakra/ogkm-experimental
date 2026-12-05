@@ -56,7 +56,8 @@ and the RAM still show. What changed is listed in the
   (Driver events) and an application presenting with the layer (Frames).
   An LED glows on for 5 s after its condition ends, and its tooltip gives
   the share of the last minute it was active. Reasons GeForce cards
-  practically never report show once they were on. Where the sidebar is
+  practically never report show once they were on, with the next layout,
+  when their entry has grown for them. Where the sidebar is
   short, routine LEDs (idle, held clocks, reliability, the layer, the fix
   counter) give way, a minute after they were last active at the
   earliest; critical ones never do, and the sidebar scrolls only then.
@@ -608,7 +609,9 @@ The thresholds are constants in `src/bottleneck.h`.
 
 Needs Qt 6 (Core, DBus, Gui, Widgets; Test for the tests), meson and ninja;
 the Vulkan headers for the layer (`-Dvulkan_layer=disabled` builds without
-it). `-Dtests=false` leaves the tests out, e.g. for a package build.
+it). `-Dtests=false` leaves the tests out, e.g. for a package build. The
+sidebar's test opens its window on Qt's `offscreen` platform, so the tests
+need no display.
 
 ```sh
 cd tools/gpuwatch

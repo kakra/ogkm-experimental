@@ -55,6 +55,11 @@ written, also covers everything gpuwatch had before.
   (Euro Truck Simulator 2 without vsync: 68 % measured, 97 to 99 %
   busy); steady frames count as a cap only below 90 %. The Bottleneck
   tooltip shows the utilisation.
+- A sidebar LED of a rare reason (Board limit under Power) no longer
+  reaches into the next entry the first time it is on: it shows with
+  the next layout, together with the room for it. Before, it was drawn
+  at once in a row that grew only when another LED gave way or came
+  back, if at all.
 
 ## 2026-12-04
 

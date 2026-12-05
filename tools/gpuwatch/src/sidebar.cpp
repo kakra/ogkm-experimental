@@ -501,6 +501,8 @@ int Sidebar::addBottomEntry(const QString &name, int category)
 
 void Sidebar::setStatus(int entry, std::vector<Status> items)
 {
+    for (Status &s : items)
+        s.shownNext = s.shown;
     m_status[entry] = std::move(items);
     // New row heights.
     m_list->doItemsLayout();
@@ -530,9 +532,12 @@ void Sidebar::setStatusLevel(int entry, int item, Activity::Level level, int64_t
 void Sidebar::setStatusShown(int entry, int item, bool shown)
 {
     auto it = m_status.find(entry);
-    if (it == m_status.end() || item < 0 || size_t(item) >= it->second.size() || it->second[size_t(item)].shown == shown)
+    if (it == m_status.end() || item < 0 || size_t(item) >= it->second.size()
+        || it->second[size_t(item)].shownNext == shown)
         return;
-    it->second[size_t(item)].shown = shown;
+    // Not yet: a LED drawn before its row has grown lands in the next
+    // entry's row.
+    it->second[size_t(item)].shownNext = shown;
     m_gate.request();
 }
 
@@ -546,8 +551,21 @@ int Sidebar::addBottomEntry(const QString &name, const QIcon &icon)
 
 void Sidebar::fit()
 {
-    if (m_collapsed)
+    // LEDs shown or hidden since the last layout, together with their
+    // rows' new heights below.
+    bool changed = false;
+    for (auto &[entry, status] : m_status) {
+        for (Status &s : status) {
+            changed = changed || s.shown != s.shownNext;
+            s.shown = s.shownNext;
+        }
+    }
+    if (m_collapsed) {
+        // The icons' LEDs only, the rows keep their height.
+        if (changed)
+            m_list->viewport()->update();
         return;
+    }
     auto total = [this]() {
         int height = 0;
         for (int row = 0; row < m_list->count(); ++row) {
@@ -562,7 +580,6 @@ void Sidebar::fit()
     };
     std::vector<std::pair<int, size_t>> refs;
     std::vector<statusfit::Item> items;
-    bool changed = false;
     for (auto &[entry, status] : m_status) {
         for (size_t i = 0; i < status.size(); ++i) {
             Status &s = status[i];
