@@ -3,73 +3,92 @@
 All notable changes to gpuwatch are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-gpuwatch has no releases yet; everything so far is listed under
-Unreleased.
+gpuwatch has no releases yet: the changes are grouped by the day they
+were pushed to the repository, the newest first, and those not pushed
+yet under Unreleased. The day of the first section, when this file was
+written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+## 2026-12-04
+
 ### Added
 
-- Live monitor for NVIDIA GPUs running the ogkm patch series: Qt 6
-  application with an overview of cards and a detail page per card.
-- Sensors from the ogkm hwmon device (power, clocks, temperatures,
-  utilization, video memory), the ogkm diagnostic counters
-  `vram_pressure` and `fix_hits`, the PCIe link state from sysfs and the
-  GPU model and driver version from procfs.
-- NVML data where the library is available, loaded at run time and read
-  in a worker thread: clock event reasons, performance state, PCIe
-  traffic, PCIe replays and fans.
-- Logarithmic time axis over 15 minutes that keeps short spikes visible,
-  with min, max and mean per bucket and a 10 s average line.
-- Detail pages with a min/max/mean table over 10 s, a minute and a
-  quarter hour, a reference chart of a related sensor on the same time
-  axis, state strips for clock event reasons, performance state and PCIe
-  link, and a crosshair across charts and strips.
-- Status bar LEDs for the clock event reasons and counter activity, with
-  tooltips that explain each reason; badges for performance state and
-  PCIe link; a README section on the clock event reasons.
+- 32-bit build of the Vulkan layer with `cross/x86-linux-gnu.ini`
+  (`-Dapp=false`), and `-Dmultilib=true`, which points the manifest at
+  `<prefix>/$LIB/` so that one manifest serves both ABIs.
+- The memory of an Intel GPU's clients on the Memory card and page,
+  from the DRM fdinfo of the user's processes (`drm-resident-*`, each
+  client once): an upper bound, as shared buffers count for each client.
+- The busy time of i915's engines from the same fdinfo: the render
+  engine as the Utilization card's third value, and a Media card and
+  page for the video and the video enhancement engine, with the
+  processes they work for; the card shows while one of them works.
+- The Media card and page for NVIDIA GPUs from NVML: NVDEC and NVENC
+  on the card, NVJPG and the optical flow accelerator in the page's
+  table, and the processes that use the video engines, with their
+  share of each and of the SMs.
+- Where a compositor is among the user's processes whose fdinfo only
+  root may read (KWin, with its file capability), the GPU memory and
+  the render engine's value say "without kwin_wayland"; the Media page
+  lists all such processes.
+
+### Changed
+
+- The charts' min..max bands are filled column by column by gpuwatch
+  itself instead of as polygons by Qt, whose time grew with the length
+  and the unrest of the series; "Smooth" keeps Qt's antialiased bands.
+  At 30 fps this halves gpuwatch's CPU time and more (42 to 20 % of a
+  core after 5 minutes, 43 to 55 % against 19 to 21 % after 16, in a
+  window of 1600×1000 on a Core i5-9500), and it no longer grows with
+  the time gpuwatch runs.
+  A column reaches every point in it, so a peak narrower than a pixel
+  keeps its height instead of rising and falling as it moves. The bands
+  lie under all lines now.
+
+## 2026-12-02
+
+### Fixed
+
+- The Frames page's busiest thread no longer shows more than 100 % of a
+  core (up to 221.7 % in Euro Truck Simulator 2), nor the application
+  more cores than its threads could use.
+
+## 2026-12-01
+
+### Added
+
 - A corner ornament in the window's top right and a line under the
   header in the colour of the shown GPU's vendor, behind the header and
   the cards (through which it shines faintly, blurred as frosted glass), with a slight cast of it over the background and the cards'
   frames; it fades into the next GPU's on a switch and can be turned off.
-- Client-side window decorations, light and dark colour schemes, a
-  keep-above button, page screenshots with a footer (also copied to the
-  clipboard), an icon and a desktop entry.
-- Vulkan layer `VK_LAYER_OGKM_gpuwatch` (implicit) that records
-  every present without locks or system calls on the present path: frame
-  time, waits of the presenting thread in acquire, present and fences,
-  and the presenting thread. Shared with gpuwatch through one file per
-  swapchain in `/dev/shm` (frame data protocol version 1). Known
-  launchers and their embedded browsers are left out (`allow=` lets one
-  in), more programs by a blacklist or `GPUWATCH_LAYER_DISABLE=1`.
-- GPU time per frame, measured by the layer with timestamp queries while
-  gpuwatch reads, with counters that tell why a frame has no GPU time.
-- 32-bit build of the Vulkan layer with `cross/x86-linux-gnu.ini`
-  (`-Dapp=false`), and `-Dmultilib=true`, which points the manifest at
-  `<prefix>/$LIB/` so that one manifest serves both ABIs.
-- Frames card on the overview (frame rate and frame time) and a Frames
-  page with the frame time and GPU time per frame, the frame rate as
-  reference, and tiles for 1 % and 0.1 % low, slowest frame, GPU time,
-  estimated GPU maximum, busiest thread, application CPU and the wait
-  for images.
-- Bottleneck page that tells what limits the frame rate of the chosen
-  application: GPU, a single CPU thread, all CPU cores, other load on the
-  CPU (naming the busiest other processes), I/O or memory stalls, vsync
-  or a frame limiter, or unclear. It charts the GPU share, the busiest
-  thread, the waits and the I/O and memory stalls with a bar of verdicts
-  over time, and lists the busiest threads with their ids in a calm,
-  lazily sorted table; the thread that presents the frames is tinted.
-- Pressure stall information of the application's cgroup and of the
-  system, major page faults and block I/O waits per thread.
-- Warnings on the Frames and Bottleneck pages fade back slowly after the
-  condition ends.
-- When the chosen application ends, its Frames and Bottleneck pages keep
-  the last snapshot instead of scrolling it away.
-- A note on the Frames and Bottleneck pages when an application runs
-  with a layer of another protocol version, naming the application and
-  both versions.
-- The layer recreates its file if it is removed while the application
-  runs, so a gpuwatch started later still finds it.
+- AMD GPUs on the amdgpu driver: power, temperatures, clocks, busy,
+  memory controller busy, VRAM and the fans' duty, from the hwmon device
+  and the PCI device directory; AMD CPUs' temperatures from k10temp or
+  zenpower.
+- An emblem in the header in the colour of the GPU's vendor, a toggle
+  that keeps the sidebar expanded while down (with a glow of that colour
+  around it then), also on the Settings page; `-Dtests=false` builds without
+  the tests.
+
+### Changed
+
+- The 10 s average lines are switched on the Settings page only; the
+  header's Avg button is gone.
+- The Fragmentation tile measures the free memory below 32 KiB (the
+  kernel's costly order) instead of below 2 MiB, turns yellow while the
+  Normal zone is below its low watermark and red below min or without a
+  free block of 32 KiB; a missing 2 MiB block is a note, not a colour.
+- The detail pages' tables colour a row green while its quantity gets
+  better and red while it gets worse (lower temperatures, frame times,
+  pressure and throttling, higher frame rates and available memory) and
+  fade it back over 30 s once the trend ended, and
+  a figure that changes lights up and fades back, at most every 5 s.
+
+## 2026-11-30
+
+### Added
+
 - CPU diagnostics, Intel first: the CPU package temperature and power on
   the Temperature and Power cards, a CPU page with temperatures, clocks,
   power, fans and a strip of thermal throttling, CPU THERM, CPU PWR and
@@ -98,66 +117,17 @@ Unreleased.
 - A red "disabled" state for sources that are there but closed to
   gpuwatch: the RAPL LED in the status bar (a click opens its settings),
   the Power card and the Settings page say why.
-- AMD GPUs on the amdgpu driver: power, temperatures, clocks, busy,
-  memory controller busy, VRAM and the fans' duty, from the hwmon device
-  and the PCI device directory; AMD CPUs' temperatures from k10temp or
-  zenpower.
-- An emblem in the header in the colour of the GPU's vendor, a toggle
-  that keeps the sidebar expanded while down (with a glow of that colour
-  around it then), also on the Settings page; `-Dtests=false` builds without
-  the tests.
 - Intel GPUs on the i915 and xe drivers: the GPU clock, the share of
   time out of RC6 and, for integrated GPUs, the power of RAPL's uncore
   zone. The GPUs are found through their DRM cards and named from
   pci.ids.
-- The memory of an Intel GPU's clients on the Memory card and page,
-  from the DRM fdinfo of the user's processes (`drm-resident-*`, each
-  client once): an upper bound, as shared buffers count for each client.
-- The busy time of i915's engines from the same fdinfo: the render
-  engine as the Utilization card's third value, and a Media card and
-  page for the video and the video enhancement engine, with the
-  processes they work for; the card shows while one of them works.
-- The Media card and page for NVIDIA GPUs from NVML: NVDEC and NVENC
-  on the card, NVJPG and the optical flow accelerator in the page's
-  table, and the processes that use the video engines, with their
-  share of each and of the SMs.
-- Where a compositor is among the user's processes whose fdinfo only
-  root may read (KWin, with its file capability), the GPU memory and
-  the render engine's value say "without kwin_wayland"; the Media page
-  lists all such processes.
 - With several GPUs, a drop-down list in the header chooses the one
   shown. Every GPU is recorded all the time (NVML for all NVIDIA GPUs
   in one thread), each has its view, so the switch is immediate and
   keeps the history; the alarms of the GPUs not shown appear in the
   status bar with the GPU's name and switch to it on a click.
-- Tests for the stores, parsers, frame data, GPU timing, thread CPU time,
-  pressure, the bottleneck rules, the CPU sensors, the system's fans,
-  the GPU list and the Intel sensors.
 
 ### Changed
-
-- The charts' min..max bands are filled column by column by gpuwatch
-  itself instead of as polygons by Qt, whose time grew with the length
-  and the unrest of the series; "Smooth" keeps Qt's antialiased bands.
-  At 30 fps this halves gpuwatch's CPU time and more (42 to 20 % of a
-  core after 5 minutes, 43 to 55 % against 19 to 21 % after 16, in a
-  window of 1600×1000 on a Core i5-9500), and it no longer grows with
-  the time gpuwatch runs.
-  A column reaches every point in it, so a peak narrower than a pixel
-  keeps its height instead of rising and falling as it moves. The bands
-  lie under all lines now.
-- The 10 s average lines are switched on the Settings page only; the
-  header's Avg button is gone.
-- The Fragmentation tile measures the free memory below 32 KiB (the
-  kernel's costly order) instead of below 2 MiB, turns yellow while the
-  Normal zone is below its low watermark and red below min or without a
-  free block of 32 KiB; a missing 2 MiB block is a note, not a colour.
-
-- The detail pages' tables colour a row green while its quantity gets
-  better and red while it gets worse (lower temperatures, frame times,
-  pressure and throttling, higher frame rates and available memory) and
-  fade it back over 30 s once the trend ended, and
-  a figure that changes lights up and fades back, at most every 5 s.
 
 - The overview's cards go by category, one quantity per chart with the
   GPU and the CPU side by side (Clocks in GHz, Utilization with the CPU,
@@ -169,6 +139,80 @@ Unreleased.
   and a chip points to lit LEDs out of sight.
 - The CPU page charts one quantity at a time.
 
+### Fixed
+
+- gpuwatch no longer crashes at start on systems without the ogkm hwmon
+  device.
+- Without a GPU source the overview shows the CPU's and the RAM's cards
+  and the Memory page, instead of nothing.
+- With the colour scheme set to Light or Dark, gpuwatch no longer follows
+  the desktop's scheme when Plasma reloads its colours (e.g. when the
+  accent follows a daily wallpaper); the accent colour still follows the
+  desktop.
+
+## 2026-11-29
+
+### Added
+
+- Live monitor for NVIDIA GPUs running the ogkm patch series: Qt 6
+  application with an overview of cards and a detail page per card.
+- Sensors from the ogkm hwmon device (power, clocks, temperatures,
+  utilization, video memory), the ogkm diagnostic counters
+  `vram_pressure` and `fix_hits`, the PCIe link state from sysfs and the
+  GPU model and driver version from procfs.
+- NVML data where the library is available, loaded at run time and read
+  in a worker thread: clock event reasons, performance state, PCIe
+  traffic, PCIe replays and fans.
+- Logarithmic time axis over 15 minutes that keeps short spikes visible,
+  with min, max and mean per bucket and a 10 s average line.
+- Detail pages with a min/max/mean table over 10 s, a minute and a
+  quarter hour, a reference chart of a related sensor on the same time
+  axis, state strips for clock event reasons, performance state and PCIe
+  link, and a crosshair across charts and strips.
+- Status bar LEDs for the clock event reasons and counter activity, with
+  tooltips that explain each reason; badges for performance state and
+  PCIe link; a README section on the clock event reasons.
+- Client-side window decorations, light and dark colour schemes, a
+  keep-above button, page screenshots with a footer (also copied to the
+  clipboard), an icon and a desktop entry.
+- Vulkan layer `VK_LAYER_OGKM_gpuwatch` (implicit) that records
+  every present without locks or system calls on the present path: frame
+  time, waits of the presenting thread in acquire, present and fences,
+  and the presenting thread. Shared with gpuwatch through one file per
+  swapchain in `/dev/shm` (frame data protocol version 1). Known
+  launchers and their embedded browsers are left out (`allow=` lets one
+  in), more programs by a blacklist or `GPUWATCH_LAYER_DISABLE=1`.
+- GPU time per frame, measured by the layer with timestamp queries while
+  gpuwatch reads, with counters that tell why a frame has no GPU time.
+- Frames card on the overview (frame rate and frame time) and a Frames
+  page with the frame time and GPU time per frame, the frame rate as
+  reference, and tiles for 1 % and 0.1 % low, slowest frame, GPU time,
+  estimated GPU maximum, busiest thread, application CPU and the wait
+  for images.
+- Bottleneck page that tells what limits the frame rate of the chosen
+  application: GPU, a single CPU thread, all CPU cores, other load on the
+  CPU (naming the busiest other processes), I/O or memory stalls, vsync
+  or a frame limiter, or unclear. It charts the GPU share, the busiest
+  thread, the waits and the I/O and memory stalls with a bar of verdicts
+  over time, and lists the busiest threads with their ids in a calm,
+  lazily sorted table; the thread that presents the frames is tinted.
+- Pressure stall information of the application's cgroup and of the
+  system, major page faults and block I/O waits per thread.
+- Warnings on the Frames and Bottleneck pages fade back slowly after the
+  condition ends.
+- When the chosen application ends, its Frames and Bottleneck pages keep
+  the last snapshot instead of scrolling it away.
+- A note on the Frames and Bottleneck pages when an application runs
+  with a layer of another protocol version, naming the application and
+  both versions.
+- The layer recreates its file if it is removed while the application
+  runs, so a gpuwatch started later still finds it.
+- Tests for the stores, parsers, frame data, GPU timing, thread CPU time,
+  pressure, the bottleneck rules, the CPU sensors, the system's fans,
+  the GPU list and the Intel sensors.
+
+### Changed
+
 - Charts of frame rate, frame time and similar values start at zero, so
   steady values do not look like jitter.
 - Over a state strip, the tooltip is the strip's own: its states with a
@@ -178,18 +222,7 @@ Unreleased.
 
 ### Fixed
 
-- The Frames page's busiest thread no longer shows more than 100 % of a
-  core (up to 221.7 % in Euro Truck Simulator 2), nor the application
-  more cores than its threads could use.
-- gpuwatch no longer crashes at start on systems without the ogkm hwmon
-  device.
-- Without a GPU source the overview shows the CPU's and the RAM's cards
-  and the Memory page, instead of nothing.
 - The menu arrow of the sample rate button no longer overlaps its text.
 - Warnings from Qt and Vulkan headers no longer show in builds.
 - On detail pages, the strip panel's tooltip no longer alternates with
   the crosshair tooltip.
-- With the colour scheme set to Light or Dark, gpuwatch no longer follows
-  the desktop's scheme when Plasma reloads its colours (e.g. when the
-  accent follows a daily wallpaper); the accent colour still follows the
-  desktop.
