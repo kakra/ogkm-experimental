@@ -78,6 +78,27 @@ private slots:
         QVERIFY(std::abs(cpu.sample() - 0.5 * cpu.cores()) < 1e-9);
     }
 
+    void busyShareOfEachCpu()
+    {
+        const auto per = parsePerCpuTimes("cpu  9 9 9 9\ncpu0 10 0 0 90\ncpu2 50 0 0 50\nintr 1 2\ncpu5 1 1 1 1\n");
+        QCOMPARE(per.size(), size_t(3));
+        QVERIFY(per[0].ok && !per[1].ok && per[2].ok);
+        QCOMPARE(per[2].busy, uint64_t(50));
+
+        QTemporaryDir dir;
+        const std::string path = dir.path().toStdString() + "/stat";
+        SystemCpu cpu(path);
+        write(path, "cpu  0 0 0 0\ncpu0 0 0 0 100\ncpu1 0 0 0 100\n");
+        cpu.sample();
+        QVERIFY(cpu.perCpu().empty());
+        // cpu0 busy for 80 of 100 ticks, cpu1 idle.
+        write(path, "cpu  0 0 0 0\ncpu0 80 0 0 120\ncpu1 0 0 0 200\n");
+        cpu.sample();
+        QCOMPARE(cpu.perCpu().size(), size_t(2));
+        QVERIFY(std::abs(cpu.perCpu()[0] - 0.8) < 1e-9);
+        QCOMPARE(cpu.perCpu()[1], 0.0);
+    }
+
     void cgroupOfAProcess()
     {
         QTemporaryDir dir;

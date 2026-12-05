@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // Pressure stall information (PSI) of the kernel, from /proc/pressure/*
 // or a cgroup's *.pressure file:
@@ -49,6 +50,9 @@ struct CpuTimes
     uint64_t busy = 0, total = 0;   // clock ticks
 };
 CpuTimes parseCpuTimes(const std::string &procStat);
+// The same for each CPU from its "cpu<id>" line, by id; ok false for ids
+// without a line (offline).
+std::vector<CpuTimes> parsePerCpuTimes(const std::string &procStat);
 
 class SystemCpu
 {
@@ -57,10 +61,15 @@ public:
     // Cores busy since the last sample; NaN on the first.
     double sample();
     int cores() const { return m_cores; }
+    // The busy share of each CPU since the last sample, 0..1, by id; NaN
+    // where unknown, empty before the second sample.
+    const std::vector<double> &perCpu() const { return m_perCpu; }
 
 private:
     std::string m_path;
     CpuTimes m_last;
+    std::vector<CpuTimes> m_lastPerCpu;
+    std::vector<double> m_perCpu;
     int m_cores;
 };
 

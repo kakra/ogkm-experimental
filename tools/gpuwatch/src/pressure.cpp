@@ -94,6 +94,31 @@ CpuTimes parseCpuTimes(const std::string &procStat)
     return t;
 }
 
+std::vector<CpuTimes> parsePerCpuTimes(const std::string &procStat)
+{
+    std::vector<CpuTimes> out;
+    std::istringstream lines(procStat);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (line.compare(0, 3, "cpu") != 0)
+            break;  // the cpu lines come first
+        if (line.size() < 4 || line[3] < '0' || line[3] > '9')
+            continue;
+        const size_t space = line.find(' ');
+        if (space == std::string::npos)
+            continue;
+        const int id = std::atoi(line.c_str() + 3);
+        // parseCpuTimes reads an aggregate line, "cpu " and the values.
+        const CpuTimes t = parseCpuTimes("cpu " + line.substr(space));
+        if (!t.ok || id < 0 || id > 65535)
+            continue;
+        if (size_t(id) >= out.size())
+            out.resize(size_t(id) + 1);
+        out[size_t(id)] = t;
+    }
+    return out;
+}
+
 SystemCpu::SystemCpu(std::string path)
     : m_path(std::move(path))
     , m_cores(int(sysconf(_SC_NPROCESSORS_ONLN)))
@@ -102,11 +127,24 @@ SystemCpu::SystemCpu(std::string path)
 
 double SystemCpu::sample()
 {
-    const CpuTimes t = parseCpuTimes(readFile(m_path));
+    const std::string text = readFile(m_path);
+    const CpuTimes t = parseCpuTimes(text);
     double cores = NAN;
     if (t.ok && m_last.ok && t.total > m_last.total && t.busy >= m_last.busy)
         cores = double(t.busy - m_last.busy) / double(t.total - m_last.total) * m_cores;
     m_last = t;
+
+    std::vector<CpuTimes> per = parsePerCpuTimes(text);
+    m_perCpu.clear();
+    if (!m_lastPerCpu.empty()) {
+        m_perCpu.assign(per.size(), NAN);
+        for (size_t i = 0; i < per.size() && i < m_lastPerCpu.size(); ++i) {
+            const CpuTimes &now = per[i], &was = m_lastPerCpu[i];
+            if (now.ok && was.ok && now.total > was.total && now.busy >= was.busy)
+                m_perCpu[i] = std::min(1.0, double(now.busy - was.busy) / double(now.total - was.total));
+        }
+    }
+    m_lastPerCpu = std::move(per);
     return cores;
 }
 
