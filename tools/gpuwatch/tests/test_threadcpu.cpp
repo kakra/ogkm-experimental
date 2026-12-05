@@ -89,6 +89,7 @@ private slots:
         QVERIFY(r.ok);
         QCOMPARE(r.busiestName, std::string("gw-spin"));
         QVERIFY(r.busiest > 50.0 && r.busiest < 110.0);
+        QVERIFY(r.busiestProcessor >= 0);
         QVERIFY(r.process >= r.busiest / 100.0 - 1e-9);
     }
 

@@ -256,6 +256,7 @@ ThreadCpu::Result ThreadCpu::sample()
                 r.busiestName = u.name;
                 r.busiestTid = u.tid;
                 r.busiestDelay = u.delay;
+                r.busiestProcessor = u.processor;
                 break;
             }
         }
