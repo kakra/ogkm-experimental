@@ -1443,7 +1443,8 @@ void GpuView::buildDetails()
             if (hasGpu(GpuQuantity::EngineRender))
                 series.push_back({tr("Render engine"), m_channel->store(GpuQuantity::EngineRender), tr("%"), 1});
             if (hasGpu(GpuQuantity::EngineCopy))
-                series.push_back({tr("Copy engine (blitter)"), m_channel->store(GpuQuantity::EngineCopy), tr("%"), 1});
+                series.push_back({m_gpuDevice.driver == "amdgpu" ? tr("Copy engine (SDMA)") : tr("Copy engine (blitter)"),
+                                  m_channel->store(GpuQuantity::EngineCopy), tr("%"), 1});
             // NVIDIA: the engines beside NVDEC and NVENC.
             if (SeriesStore *jpeg = m_channel->engineStore(NvmlEngine::Jpeg))
                 series.push_back({tr("JPEG decoder (NVJPG)"), jpeg, tr("%"), 1});
@@ -2345,6 +2346,13 @@ QWidget *GpuView::buildMediaPage(DetailView *detail)
                                              "now and then, so a process stays listed for 10 s after its last "
                                              "sample with video."),
                                           page);
+    } else if (m_gpuDevice.driver == "amdgpu") {
+        m_mediaClients = new ProcessTable({tr("Process"), tr("PID"), tr("Decode (%)"), tr("Encode (%)"), tr("3D/compute (%)")},
+                                          tr("Your processes the video codec (VCN) worked for in the last second, from "
+                                             "their fdinfo: a player or browser listed here decodes or encodes in "
+                                             "hardware. VCN 4 and later count decoding as encoding. Processes of "
+                                             "other users are not seen."),
+                                          page);
     } else {
         m_mediaClients = new ProcessTable({tr("Process"), tr("PID"), tr("Video (%)"), tr("Enhance (%)"), tr("Render (%)")},
                                           tr("Your processes the video engines worked for in the last second, from "
@@ -2383,7 +2391,16 @@ void GpuView::updateMediaClients()
             const auto it = c.busy.find(engine);
             return it == c.busy.end() ? 0.0 : it->second;
         };
+        const bool amd = m_gpuDevice.driver == "amdgpu";
         for (const DrmClients::Totals::Client &c : clients->active) {
+            if (amd) {
+                // JPEG decoding counts as decoding.
+                const double dec = std::max(share(c, "dec"), share(c, "jpeg")), enc = share(c, "enc");
+                if (dec > 0 || enc > 0)
+                    rows.push_back({QString::fromStdString(c.name), QString::number(c.pid), number(dec, 1),
+                                    number(enc, 1), number(std::max(share(c, "gfx"), share(c, "compute")), 1)});
+                continue;
+            }
             const double video = share(c, "video"), enhance = share(c, "video-enhance");
             if (!(video > 0 || enhance > 0))
                 continue;

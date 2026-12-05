@@ -59,7 +59,7 @@ GpuChannel::GpuChannel(const GpuDevice &device, const std::string &sys, const st
         auto amd = std::make_unique<AmdGpu>();
         if (m_device.hwmon.empty())
             error = "no hwmon device of amdgpu";
-        else if (amd->open(m_device.hwmon, m_device.pciDir, error))
+        else if (amd->open(m_device.hwmon, m_device.pciDir, error, m_device.pci, proc))
             m_sensors = std::move(amd);
         // The fans' duty, pwm1 of 255, as NVML gives it in %.
         for (int n = 1; n <= 8 && m_sensors; ++n) {

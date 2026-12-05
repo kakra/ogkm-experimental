@@ -72,7 +72,7 @@ private slots:
         d.pciDir = pci.toStdString();
         d.hwmon = hwmon.toStdString();
         QVERIFY(d.supported());
-        GpuChannel gpu(d, root.path().toStdString());
+        GpuChannel gpu(d, root.path().toStdString(), root.filePath(QStringLiteral("proc")).toStdString());
         QVERIFY2(gpu.sensors(), gpu.problem().c_str());
         QCOMPARE(gpu.sensors()->source(), std::string("amdgpu"));
         gpu.sample(250'000'000, 250'000'000);
@@ -137,7 +137,7 @@ private slots:
         d.pciDir = pci.toStdString();
         d.hwmon = hwmon.toStdString();
         d.integrated = true;
-        GpuChannel gpu(d, root.path().toStdString());
+        GpuChannel gpu(d, root.path().toStdString(), root.filePath(QStringLiteral("proc")).toStdString());
         QVERIFY2(gpu.sensors(), gpu.problem().c_str());
         gpu.sample(250'000'000, 250'000'000);
 
@@ -177,6 +177,59 @@ private slots:
             amd.readAt(v, i * step);
             QVERIFY2(near(v[size_t(busy)], means[i]), QByteArray::number(v[size_t(busy)]).constData());
         }
+    }
+
+    // The engines of the user's processes from fdinfo: a game on gfx, a
+    // player decoding with VCN, a copy on SDMA.
+    void readsTheClientsEngines()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        QDir dir(root.path());
+        const QString pci = root.filePath(QStringLiteral("0000:04:00.0"));
+        const QString hwmon = pci + QStringLiteral("/hwmon/hwmon6");
+        writeFile(hwmon + QStringLiteral("/name"), "amdgpu\n");
+        writeFile(hwmon + QStringLiteral("/temp1_input"), "50000\n");
+        const QString proc = dir.filePath(QStringLiteral("proc"));
+        const auto client = [&](int pid, const char *comm, int id, const QByteArray &engines) {
+            const QString p = proc + QLatin1Char('/') + QString::number(pid);
+            QVERIFY(dir.mkpath(p + QStringLiteral("/fd")));
+            QVERIFY(dir.mkpath(p + QStringLiteral("/fdinfo")));
+            QFile::remove(p + QStringLiteral("/fd/5"));
+            QVERIFY(QFile::link(QStringLiteral("/dev/dri/renderD128"), p + QStringLiteral("/fd/5")));
+            writeFile(p + QStringLiteral("/comm"), QByteArray(comm) + "\n");
+            writeFile(p + QStringLiteral("/fdinfo/5"),
+                      "drm-driver:\tamdgpu\ndrm-client-id:\t" + QByteArray::number(id)
+                          + "\ndrm-pdev:\t0000:04:00.0\ndrm-resident-vram:\t12 KiB\ndrm-resident-gtt:\t2 MiB\n" + engines);
+        };
+        client(100, "Kena-Win64-Ship", 1, "drm-engine-gfx:\t0 ns\ndrm-engine-compute:\t0 ns\n");
+        client(200, "mpv", 2, "drm-engine-gfx:\t0 ns\n");
+
+        AmdGpu amd;
+        std::string error;
+        QVERIFY2(amd.open(hwmon.toStdString(), pci.toStdString(), error, "0000:04:00.0", proc.toStdString()),
+                 error.c_str());
+        const int render = findGpuSensor(amd.sensors(), GpuQuantity::EngineRender);
+        const int video = findGpuSensor(amd.sensors(), GpuQuantity::EngineVideo);
+        const int copy = findGpuSensor(amd.sensors(), GpuQuantity::EngineCopy);
+        QVERIFY(render >= 0 && video >= 0 && copy >= 0);
+        QVERIFY(amd.clients());
+        std::vector<double> v;
+        const int64_t s = 1'000'000'000;
+        amd.readAt(v, 10 * s);
+        QVERIFY(std::isnan(v[size_t(render)]));     // no share before a second read
+
+        // A second later: the game 900 ms gfx and 300 ms compute, the
+        // player 200 ms dec (it names it now) and 50 ms dma.
+        client(100, "Kena-Win64-Ship", 1, "drm-engine-gfx:\t900000000 ns\ndrm-engine-compute:\t300000000 ns\n");
+        client(200, "mpv", 2, "drm-engine-gfx:\t0 ns\ndrm-engine-dec:\t200000000 ns\ndrm-engine-dma:\t50000000 ns\n");
+        amd.readAt(v, 11 * s);
+        QVERIFY(near(v[size_t(render)], 90.0));
+        QVERIFY(near(v[size_t(video)], 20.0));
+        QVERIFY(near(v[size_t(copy)], 5.0));
+        QCOMPARE(amd.clients()->clients, 2);
+        QCOMPARE(amd.clients()->active.size(), size_t(2));
+        QCOMPARE(amd.clients()->active.front().name, std::string("Kena-Win64-Ship"));
     }
 
     void withoutHwmonItSaysWhy()

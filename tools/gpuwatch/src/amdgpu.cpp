@@ -2,6 +2,7 @@
 #include "amdgpu.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <ctime>
 
 namespace {
@@ -27,7 +28,27 @@ void AmdGpu::addMetric(Metric metric, const char *type, const char *label, const
     m_metricSensors.push_back(metric);
 }
 
-bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::string &error)
+namespace {
+
+// The busiest of the engines, 0 for those the clients did not name; NaN
+// before there is a share.
+double busiest(const DrmClients::Totals &t, std::initializer_list<const char *> engines)
+{
+    if (t.busy.empty())
+        return NAN;
+    double most = 0;
+    for (const char *e : engines) {
+        const auto it = t.busy.find(e);
+        if (it != t.busy.end())
+            most = std::max(most, it->second);
+    }
+    return most;
+}
+
+} // namespace
+
+bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::string &error, const std::string &pdev,
+                  const std::string &proc)
 {
     if (!m_hwmon.open(hwmon, error))
         return false;
@@ -76,11 +97,27 @@ bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::stri
     }
     if (metrics && !memClock && !std::isnan(m_metrics.memClock))
         addMetric(Metric::MemClock, "freq", "mem", "MHz");
+
+    // The engines of the user's processes. Those amdgpu names come and go
+    // with their use (dec, enc, jpeg only while a video plays), so all
+    // three are there from the start.
+    m_clients.reset();
+    m_totals = nullptr;
+    if (!pdev.empty()) {
+        m_clients = std::make_unique<DrmClients>(pdev, proc);
+        m_clients->discover();
+        m_totals = &m_clients->totals();
+        addMetric(Metric::EngineRender, "busy", "render", "%");
+        addMetric(Metric::EngineVideo, "busy", "video", "%");
+        addMetric(Metric::EngineCopy, "busy", "copy", "%");
+    }
     return true;
 }
 
 void AmdGpu::read(std::vector<double> &values)
 {
+    if (m_clients && !m_clients->started())
+        m_clients->start();
     readAt(values, monotonicNs());
 }
 
@@ -109,11 +146,16 @@ void AmdGpu::readAt(std::vector<double> &values, int64_t now_ns)
     }
     if (m_readMetrics && !readAmdGpuMetrics(m_metricsPath, m_metrics))
         m_metrics = AmdGpuMetrics();
+    if (m_clients)
+        m_totals = &m_clients->sample(now_ns);
     for (Metric m : m_metricSensors) {
         switch (m) {
         case Metric::GfxPower: values.push_back(m_metrics.gfxPower); break;
         case Metric::SocketPower: values.push_back(m_metrics.socketPower); break;
         case Metric::MemClock: values.push_back(m_metrics.memClock); break;
+        case Metric::EngineRender: values.push_back(busiest(*m_totals, {"gfx", "compute"})); break;
+        case Metric::EngineVideo: values.push_back(busiest(*m_totals, {"dec", "enc", "jpeg"})); break;
+        case Metric::EngineCopy: values.push_back(busiest(*m_totals, {"dma"})); break;
         }
     }
 }
