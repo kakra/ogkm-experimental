@@ -29,6 +29,8 @@ public:
         double maxCoreTemp = NAN;   // °C, hottest core
         double clockMean = NAN;     // MHz, over all CPUs
         double clockMax = NAN;      // MHz
+        // MHz per logical CPU, by its id; NaN where cpufreq has none.
+        std::vector<double> cpuClock;
         double power = NAN;         // W, package, since the last sample
         // Share of the time since the last sample that the package, and
         // the most throttled core, were held back for temperature, 0..1.

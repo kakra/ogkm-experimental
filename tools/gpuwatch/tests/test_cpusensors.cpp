@@ -108,6 +108,8 @@ private slots:
         QCOMPARE(s.maxCoreTemp, 86.0);
         QVERIFY(std::abs(s.clockMean - 4266.667) < 0.01);
         QCOMPARE(s.clockMax, 4700.0);
+        QCOMPARE(s.cpuClock.size(), size_t(3));
+        QCOMPARE(s.cpuClock[2], 3600.0);
         QVERIFY(std::isnan(s.power));
         QVERIFY(std::isnan(s.packageThrottle));
         QVERIFY(!s.packageThrottled);

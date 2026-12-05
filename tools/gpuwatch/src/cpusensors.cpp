@@ -235,11 +235,16 @@ CpuSensors::Sample CpuSensors::sample(int64_t now_ns)
     // Clocks.
     double sum = 0;
     int n = 0;
+    int lastId = -1;
+    for (const Cpu &cpu : m_cpus)
+        lastId = std::max(lastId, cpu.id);
+    s.cpuClock.assign(size_t(lastId + 1), NAN);
     for (const Cpu &cpu : m_cpus) {
         uint64_t khz = 0;
         if (!readNumber(cpu.dir + "/cpufreq/scaling_cur_freq", khz))
             continue;
         const double mhz = double(khz) / 1000.0;
+        s.cpuClock[size_t(cpu.id)] = mhz;
         sum += mhz;
         ++n;
         if (!(mhz <= s.clockMax))
