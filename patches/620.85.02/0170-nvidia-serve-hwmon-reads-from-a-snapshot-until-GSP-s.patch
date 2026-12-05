@@ -1,0 +1,323 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Sat, 5 Dec 2026 14:18:52 +0100
+Subject: [PATCH] nvidia: serve hwmon reads from a snapshot until GSP's next
+ poll
+
+Every read of a hwmon or sysfs sensor file copied the whole RUSD page,
+so a monitor that reads ten files per sample made ten copies within a
+millisecond. GSP rewrites the page only once per poll interval, 250 ms
+on GeForce by default, and a copy that lands in the ~160 us of that
+write needs the retry of 4f08fb4c. With a 4 Hz monitor, which runs at
+the same period as GSP, whole rounds of reads hit the write in a row
+while the two clocks drift past each other.
+
+Keep the latest snapshot and serve reads of polled sensors from it
+until GSP's next poll of it is due. The due time is the sensor's RUSD
+timestamp plus the poll interval, which rm_hwmon_read() now passes on:
+the interval RM set for GSP, the shortest any RUSD client asked for,
+so a client that asks for faster polling still gets it. The timestamps
+are in GSP's clock; the offset to ktime_get_ns() is estimated as the
+smallest difference between a read and the timestamp of a poll that
+was new to it, over windows of 10 s so that drift is followed. The
+cache is used only once two polls lay one interval apart (the
+timestamps count nanoseconds), never for longer than one interval,
+and not for VRAM usage, which RM keeps current itself. It is dropped
+when the adapter starts again, as GSP's timer may be set anew.
+
+A read past the due time copies the page again; while GSP's poll is
+late, every read does, so no value is held back beyond its poll.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-linux.h         |  21 ++++
+ kernel-open/common/inc/nv.h               |   2 +-
+ kernel-open/nvidia/nv-hwmon.c             | 135 +++++++++++++++++++++-
+ src/nvidia/arch/nvalloc/unix/include/nv.h |   2 +-
+ src/nvidia/arch/nvalloc/unix/src/osapi.c  |  11 +-
+ 5 files changed, 167 insertions(+), 4 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
+index 5261a04d..2edb5082 100644
+--- a/kernel-open/common/inc/nv-linux.h
++++ b/kernel-open/common/inc/nv-linux.h
+@@ -1281,6 +1281,27 @@ typedef struct nv_hwmon_s
+     unsigned long heartbeat_jiffies;
+     NvBool stale;                   /* GSP stopped updating, don't ask again before retry_jiffies */
+     unsigned long retry_jiffies;
++
++    /*
++     * The latest snapshot, served to reads until GSP's next poll is due,
++     * see nv_hwmon_cached().
++     */
++    nv_hwmon_reading_t cache[NV_HWMON_SENSOR_COUNT];
++    NvBool cache_valid;
++    NvU64 cache_ns;                 /* ktime_get_ns() when it was taken */
++    NvU64 cache_gsp_ts;             /* newest polled RUSD timestamp in it */
++    NvU32 poll_interval_ms;         /* GSP's poll interval then, 0 unknown */
++    /*
++     * ktime_get_ns() minus GSP's timestamp of the same poll, estimated as
++     * the smallest difference seen when a new poll turned up: a read always
++     * comes after the write. Restarted every NV_HWMON_OFFSET_WINDOW so that
++     * clock drift and a reset GPU timer are followed.
++     */
++    NvBool gsp_ts_ns;               /* two polls lay one interval apart */
++    NvBool gsp_offset_valid;
++    NvS64 gsp_offset;
++    NvS64 gsp_offset_window_min;
++    NvU64 gsp_offset_window_start;
+ } nv_hwmon_t;
+ 
+ typedef struct nv_linux_state_s {
+diff --git a/kernel-open/common/inc/nv.h b/kernel-open/common/inc/nv.h
+index d16b86ef..4863c4d5 100644
+--- a/kernel-open/common/inc/nv.h
++++ b/kernel-open/common/inc/nv.h
+@@ -1333,7 +1333,7 @@ void       NV_API_CALL rm_unref_dynamic_power(nvidia_stack_t *, nv_state_t *, nv
+ NV_STATUS  NV_API_CALL rm_transition_dynamic_power(nvidia_stack_t *, nv_state_t *, NvBool, NvBool *);
+ void       NV_API_CALL rm_get_power_info(nvidia_stack_t *, nv_state_t *, nv_power_info_t *);
+ NV_STATUS  NV_API_CALL rm_hwmon_set_polling(nvidia_stack_t *, nv_state_t *, NvBool, NvBool);
+-void       NV_API_CALL rm_hwmon_read(nvidia_stack_t *, nv_state_t *, nv_hwmon_reading_t *);
++void       NV_API_CALL rm_hwmon_read(nvidia_stack_t *, nv_state_t *, nv_hwmon_reading_t *, NvU32 *);
+ 
+ void       NV_API_CALL rm_acpi_notify(nvidia_stack_t *, nv_state_t *, NvU32);
+ void       NV_API_CALL rm_acpi_nvpcf_notify(nvidia_stack_t *);
+diff --git a/kernel-open/nvidia/nv-hwmon.c b/kernel-open/nvidia/nv-hwmon.c
+index 81455ec6..cda3f539 100644
+--- a/kernel-open/nvidia/nv-hwmon.c
++++ b/kernel-open/nvidia/nv-hwmon.c
+@@ -62,6 +62,14 @@
+ #define NV_HWMON_WRITE_RETRY_MIN_US 200
+ #define NV_HWMON_WRITE_RETRY_MAX_US 400
+ 
++/*
++ * A read of a polled sensor is served from the latest snapshot until GSP's
++ * next poll is due by its own timestamps, instead of copying the page for
++ * every sysfs file. This is the window that keeps the estimate of the clock
++ * offset between the host and GSP.
++ */
++#define NV_HWMON_OFFSET_WINDOW_NS   (10ULL * NSEC_PER_SEC)
++
+ #define NV_HWMON_PROBE_DELAY        (HZ)
+ #define NV_HWMON_PROBE_TRIES        5
+ #define NV_HWMON_RETRY_DELAY        (10 * HZ)
+@@ -94,11 +102,120 @@ static NV_STATUS nv_hwmon_set_polling(nv_linux_state_t *nvl, NvBool enable, NvBo
+     return status;
+ }
+ 
++/*
++ * Keep a snapshot for nv_hwmon_cached(), and learn the clock offset to GSP
++ * from it when it holds a new poll. Called with nvl->hwmon.lock held.
++ */
++static void nv_hwmon_cache_store(nv_hwmon_t *hw,
++                                 const nv_hwmon_reading_t *readings,
++                                 NvU32 poll_interval_ms)
++{
++    NvU64 now = ktime_get_ns();
++    NvU64 gsp_ts = 0;
++    NvS64 offset;
++    unsigned int i;
++
++    for (i = 0; i < NV_HWMON_SENSOR_COUNT; i++)
++    {
++        if (nv_hwmon_sensor_polled(i) && (readings[i].timestamp > gsp_ts))
++        {
++            gsp_ts = readings[i].timestamp;
++        }
++    }
++
++    if ((gsp_ts != 0) && (!hw->cache_valid || (gsp_ts != hw->cache_gsp_ts)))
++    {
++        /*
++         * The timestamps are only used once two polls in a row lie about
++         * one interval apart, i.e. they count nanoseconds.
++         */
++        if (hw->cache_valid && (hw->cache_gsp_ts != 0) && (gsp_ts > hw->cache_gsp_ts) &&
++            (poll_interval_ms != 0))
++        {
++            NvU64 delta = gsp_ts - hw->cache_gsp_ts;
++            NvU64 interval_ns = (NvU64)poll_interval_ms * NSEC_PER_MSEC;
++
++            if ((delta >= interval_ns / 2) && (delta <= interval_ns + interval_ns / 2))
++            {
++                hw->gsp_ts_ns = NV_TRUE;
++            }
++        }
++
++        offset = (NvS64)(now - gsp_ts);
++
++        if (!hw->gsp_offset_valid ||
++            (now - hw->gsp_offset_window_start > NV_HWMON_OFFSET_WINDOW_NS))
++        {
++            /* A new window: the old minimum may be from before a drift */
++            hw->gsp_offset = hw->gsp_offset_valid ?
++                             min(hw->gsp_offset_window_min, offset) : offset;
++            hw->gsp_offset_window_min = offset;
++            hw->gsp_offset_window_start = now;
++            hw->gsp_offset_valid = NV_TRUE;
++        }
++        else
++        {
++            hw->gsp_offset_window_min = min(hw->gsp_offset_window_min, offset);
++            hw->gsp_offset = min(hw->gsp_offset, offset);
++        }
++    }
++
++    memcpy(hw->cache, readings, sizeof(hw->cache));
++    hw->cache_valid = NV_TRUE;
++    hw->cache_ns = now;
++    hw->cache_gsp_ts = gsp_ts;
++    hw->poll_interval_ms = poll_interval_ms;
++}
++
++/*
++ * Serve a polled sensor from the latest snapshot while it is still GSP's
++ * newest poll: GSP polls the page every poll_interval_ms (RM's interval,
++ * the shortest any RUSD client asked for), so before the next poll is due
++ * the page holds nothing newer, and not reading it also keeps the read out
++ * of GSP's write. The cache is never older than one interval, also when
++ * the offset estimate is off. Called with nvl->hwmon.lock held.
++ */
++static NvBool nv_hwmon_cached(nv_hwmon_t *hw, nv_hwmon_sensor_t sensor, long *val)
++{
++    NvU64 interval_ns = (NvU64)hw->poll_interval_ms * NSEC_PER_MSEC;
++    NvU64 now;
++    NvS64 due;
++
++    if (!hw->cache_valid || !hw->polling || !hw->gsp_offset_valid || !hw->gsp_ts_ns ||
++        (interval_ns == 0) || (hw->cache_gsp_ts == 0) ||
++        (hw->cache[sensor].timestamp == 0))
++    {
++        return NV_FALSE;
++    }
++
++    now = ktime_get_ns();
++    if (now - hw->cache_ns >= interval_ns)
++    {
++        return NV_FALSE;
++    }
++
++    /*
++     * When the next poll of this sensor is due, in host time. Its own
++     * timestamp: a snapshot taken during GSP's write holds fields of the
++     * new poll beside fields still of the old one.
++     */
++    due = (NvS64)(hw->cache[sensor].timestamp + interval_ns) + hw->gsp_offset;
++    if ((NvS64)now >= due)
++    {
++        return NV_FALSE;
++    }
++
++    *val = hw->cache[sensor].value;
++
++    return NV_TRUE;
++}
++
+ static int nv_hwmon_snapshot(nv_linux_state_t *nvl,
+                              nv_hwmon_reading_t *readings,
+                              NvU64 *heartbeat)
+ {
+     nvidia_stack_t *sp = NULL;
++    NvU32 poll_interval_ms;
+     unsigned int i;
+ 
+     if (nv_kmem_cache_alloc_stack(&sp) != 0)
+@@ -106,10 +223,12 @@ static int nv_hwmon_snapshot(nv_linux_state_t *nvl,
+         return -ENOMEM;
+     }
+ 
+-    rm_hwmon_read(sp, NV_STATE_PTR(nvl), readings);
++    rm_hwmon_read(sp, NV_STATE_PTR(nvl), readings, &poll_interval_ms);
+ 
+     nv_kmem_cache_free_stack(sp);
+ 
++    nv_hwmon_cache_store(&nvl->hwmon, readings, poll_interval_ms);
++
+     /* Any changed timestamp means GSP is still writing the page */
+     *heartbeat = 0;
+     for (i = 0; i < NV_HWMON_SENSOR_COUNT; i++)
+@@ -171,6 +290,12 @@ static int nv_hwmon_get(nv_linux_state_t *nvl, nv_hwmon_sensor_t sensor, long *v
+         return -ENODATA;
+     }
+ 
++    if (nv_hwmon_sensor_polled(sensor) && nv_hwmon_cached(hw, sensor, val))
++    {
++        hw->last_read = jiffies;
++        return 0;
++    }
++
+     /* Taken before polling starts so the first new sample counts as fresh */
+     rc = nv_hwmon_snapshot(nvl, readings, &heartbeat);
+     if (rc != 0)
+@@ -657,6 +782,10 @@ void nv_hwmon_init(nv_linux_state_t *nvl)
+     hw->heartbeat_jiffies = jiffies;
+     hw->stale = NV_FALSE;
+     hw->retry_jiffies = jiffies;
++    hw->cache_valid = NV_FALSE;
++    hw->poll_interval_ms = 0;
++    hw->gsp_offset_valid = NV_FALSE;
++    hw->gsp_ts_ns = NV_FALSE;
+     mutex_init(&hw->lock);
+     INIT_DELAYED_WORK(&hw->work, nv_hwmon_work);
+ }
+@@ -676,6 +805,10 @@ void nv_hwmon_start(nv_linux_state_t *nvl)
+     hw->stopping = NV_FALSE;
+     hw->probe_tries = 0;
+     hw->stale = NV_FALSE;
++    /* GSP's timer may have been set anew */
++    hw->cache_valid = NV_FALSE;
++    hw->gsp_offset_valid = NV_FALSE;
++    hw->gsp_ts_ns = NV_FALSE;
+ 
+     if (hw->dev == NULL)
+     {
+diff --git a/src/nvidia/arch/nvalloc/unix/include/nv.h b/src/nvidia/arch/nvalloc/unix/include/nv.h
+index 15b59268..5c855c56 100644
+--- a/src/nvidia/arch/nvalloc/unix/include/nv.h
++++ b/src/nvidia/arch/nvalloc/unix/include/nv.h
+@@ -1331,7 +1331,7 @@ void       NV_API_CALL rm_unref_dynamic_power(nvidia_stack_t *, nv_state_t *, nv
+ NV_STATUS  NV_API_CALL rm_transition_dynamic_power(nvidia_stack_t *, nv_state_t *, NvBool, NvBool *);
+ void       NV_API_CALL rm_get_power_info(nvidia_stack_t *, nv_state_t *, nv_power_info_t *);
+ NV_STATUS  NV_API_CALL rm_hwmon_set_polling(nvidia_stack_t *, nv_state_t *, NvBool, NvBool);
+-void       NV_API_CALL rm_hwmon_read(nvidia_stack_t *, nv_state_t *, nv_hwmon_reading_t *);
++void       NV_API_CALL rm_hwmon_read(nvidia_stack_t *, nv_state_t *, nv_hwmon_reading_t *, NvU32 *);
+ 
+ void       NV_API_CALL rm_acpi_notify(nvidia_stack_t *, nv_state_t *, NvU32);
+ void       NV_API_CALL rm_acpi_nvpcf_notify(nvidia_stack_t *);
+diff --git a/src/nvidia/arch/nvalloc/unix/src/osapi.c b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+index 110438cc..75442ea5 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/osapi.c
++++ b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+@@ -4426,10 +4426,14 @@ NV_STATUS NV_API_CALL rm_hwmon_set_polling(
+ // memory that GSP writes with a per-field seqlock, so this never touches the
+ // GPU. The caller keeps the adapter initialized for the duration.
+ //
++// *pPollIntervalMs is the interval GSP polls the page in now, the shortest
++// any RUSD client asked for; 0 if unknown. It may change between calls.
++//
+ void NV_API_CALL rm_hwmon_read(
+     nvidia_stack_t     *sp,
+     nv_state_t         *pNv,
+-    nv_hwmon_reading_t *pReadings
++    nv_hwmon_reading_t *pReadings,
++    NvU32              *pPollIntervalMs
+ )
+ {
+     void                *fp;
+@@ -4448,11 +4452,16 @@ void NV_API_CALL rm_hwmon_read(
+     NV_ENTER_RM_RUNTIME(sp,fp);
+ 
+     portMemSet(pReadings, 0, sizeof(*pReadings) * NV_HWMON_SENSOR_COUNT);
++    *pPollIntervalMs = 0;
+ 
+     pGpu = NV_GET_NV_PRIV_PGPU(pNv);
+     if ((pGpu == NULL) || (pGpu->userSharedData.pMapBuffer == NULL))
+         goto done;
+ 
++    // Written under the GPU lock, which this doesn't take; a 32-bit read
++    // sees the old or the new value.
++    *pPollIntervalMs = *(volatile NvU32 *)&pGpu->userSharedData.pollingIntervalMs;
++
+     pSharedData = (NV00DE_SHARED_DATA *)pGpu->userSharedData.pMapBuffer;
+ 
+ #define RM_HWMON_SET(sensor, ts, val)                   \

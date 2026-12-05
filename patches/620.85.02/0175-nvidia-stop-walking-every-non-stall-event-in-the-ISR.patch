@@ -73,10 +73,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  9 files changed, 850 insertions(+), 86 deletions(-)
 
 diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
-index 5261a04d..75e90c16 100644
+index 2edb5082..f0a99958 100644
 --- a/kernel-open/common/inc/nv-linux.h
 +++ b/kernel-open/common/inc/nv-linux.h
-@@ -1541,6 +1541,12 @@ typedef struct
+@@ -1562,6 +1562,12 @@ typedef struct
      NvBool dataless_event_pending;
      nv_spinlock_t fp_lock;
      wait_queue_head_t waitqueue;
@@ -90,7 +90,7 @@ index 5261a04d..75e90c16 100644
      NvU32 *attached_gpus;
      size_t num_attached_gpus;
 diff --git a/kernel-open/common/inc/nv.h b/kernel-open/common/inc/nv.h
-index e1d2871e..bb279e82 100644
+index abeb5533..e0224ccc 100644
 --- a/kernel-open/common/inc/nv.h
 +++ b/kernel-open/common/inc/nv.h
 @@ -1044,6 +1044,11 @@ NvS32  NV_API_CALL  nv_stop_rc_timer             (nv_state_t *);
@@ -375,7 +375,7 @@ index 8ba1eae6..77c5ad96 100644
      nv_state_t *nv
  )
 diff --git a/src/nvidia/arch/nvalloc/unix/include/nv.h b/src/nvidia/arch/nvalloc/unix/include/nv.h
-index 2bc08317..ad73cdc3 100644
+index 0885c653..5e34e658 100644
 --- a/src/nvidia/arch/nvalloc/unix/include/nv.h
 +++ b/src/nvidia/arch/nvalloc/unix/include/nv.h
 @@ -1044,6 +1044,11 @@ NvS32  NV_API_CALL  nv_stop_rc_timer             (nv_state_t *);

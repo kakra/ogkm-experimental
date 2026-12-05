@@ -80,7 +80,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  6 files changed, 87 insertions(+), 10 deletions(-)
 
 diff --git a/kernel-open/common/inc/nv.h b/kernel-open/common/inc/nv.h
-index d16b86ef..e1d2871e 100644
+index 4863c4d5..abeb5533 100644
 --- a/kernel-open/common/inc/nv.h
 +++ b/kernel-open/common/inc/nv.h
 @@ -628,6 +628,9 @@ typedef struct nv_state_t
@@ -161,7 +161,7 @@ index 3f7eb43e..7c4d7208 100644
      }
  
 diff --git a/src/nvidia/arch/nvalloc/unix/include/nv.h b/src/nvidia/arch/nvalloc/unix/include/nv.h
-index 15b59268..2bc08317 100644
+index 5c855c56..0885c653 100644
 --- a/src/nvidia/arch/nvalloc/unix/include/nv.h
 +++ b/src/nvidia/arch/nvalloc/unix/include/nv.h
 @@ -628,6 +628,9 @@ typedef struct nv_state_t
@@ -253,7 +253,7 @@ index fdc39510..6f5700aa 100644
  
  /*
 diff --git a/src/nvidia/arch/nvalloc/unix/src/osapi.c b/src/nvidia/arch/nvalloc/unix/src/osapi.c
-index 110438cc..6b246f93 100644
+index 75442ea5..94d9c273 100644
 --- a/src/nvidia/arch/nvalloc/unix/src/osapi.c
 +++ b/src/nvidia/arch/nvalloc/unix/src/osapi.c
 @@ -1854,6 +1854,7 @@ NvBool NV_API_CALL rm_init_adapter(
