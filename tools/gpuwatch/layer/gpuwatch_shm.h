@@ -20,6 +20,7 @@
 #ifndef GPUWATCH_SHM_H
 #define GPUWATCH_SHM_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -109,15 +110,76 @@ struct gpuwatch_shm_header {
 	uint64_t gpu_overlap_ns;         /* left out as earlier frames' work still ran */
 };
 
+/* The layout is the same for every ABI that reads or writes it: a 32-bit
+ * game's layer writes what a 64-bit gpuwatch reads. Hence fixed-width
+ * integers only, every uint64_t at a multiple of 8 also where the ABI
+ * aligns it to 4 (i386), and explicit reserved fields instead of padding.
+ * The offsets below pin it; they hold on x86_64, x86, aarch64, armv7,
+ * riscv64, ppc64 and s390x. A change of the layout changes them and
+ * GPUWATCH_SHM_VERSION together. */
 #ifdef __cplusplus
-static_assert(sizeof(gpuwatch_shm_record) == 32, "record layout");
-static_assert(sizeof(gpuwatch_shm_gpu_record) == 32, "GPU record layout");
-static_assert(sizeof(gpuwatch_shm_header) <= GPUWATCH_SHM_HEADER_SIZE, "header layout");
+#define GPUWATCH_SHM_ASSERT(cond, msg) static_assert(cond, msg)
 #else
-_Static_assert(sizeof(struct gpuwatch_shm_record) == 32, "record layout");
-_Static_assert(sizeof(struct gpuwatch_shm_gpu_record) == 32, "GPU record layout");
-_Static_assert(sizeof(struct gpuwatch_shm_header) <= GPUWATCH_SHM_HEADER_SIZE, "header layout");
+#define GPUWATCH_SHM_ASSERT(cond, msg) _Static_assert(cond, msg)
 #endif
+#define GPUWATCH_SHM_OFFSET(type, field, offset) \
+	GPUWATCH_SHM_ASSERT(offsetof(struct gpuwatch_shm_##type, field) == (offset), #type "." #field " offset")
+
+GPUWATCH_SHM_ASSERT(sizeof(struct gpuwatch_shm_record) == 32, "record layout");
+GPUWATCH_SHM_ASSERT(sizeof(struct gpuwatch_shm_gpu_record) == 32, "GPU record layout");
+GPUWATCH_SHM_ASSERT(sizeof(struct gpuwatch_shm_header) == 576, "header layout");
+GPUWATCH_SHM_ASSERT(sizeof(struct gpuwatch_shm_header) <= GPUWATCH_SHM_HEADER_SIZE, "header size");
+GPUWATCH_SHM_OFFSET(header, magic, 0);
+GPUWATCH_SHM_OFFSET(header, version, 8);
+GPUWATCH_SHM_OFFSET(header, header_size, 12);
+GPUWATCH_SHM_OFFSET(header, record_size, 16);
+GPUWATCH_SHM_OFFSET(header, record_count, 20);
+GPUWATCH_SHM_OFFSET(header, pid, 24);
+GPUWATCH_SHM_OFFSET(header, flags, 28);
+GPUWATCH_SHM_OFFSET(header, gpu_offset, 32);
+GPUWATCH_SHM_OFFSET(header, gpu_record_size, 36);
+GPUWATCH_SHM_OFFSET(header, gpu_record_count, 40);
+GPUWATCH_SHM_OFFSET(header, reserved1, 44);
+GPUWATCH_SHM_OFFSET(header, start_time, 48);
+GPUWATCH_SHM_OFFSET(header, created_ns, 56);
+GPUWATCH_SHM_OFFSET(header, comm, 64);
+GPUWATCH_SHM_OFFSET(header, exe, 80);
+GPUWATCH_SHM_OFFSET(header, app_name, 144);
+GPUWATCH_SHM_OFFSET(header, engine_name, 208);
+GPUWATCH_SHM_OFFSET(header, app_version, 272);
+GPUWATCH_SHM_OFFSET(header, engine_version, 276);
+GPUWATCH_SHM_OFFSET(header, api_version, 280);
+GPUWATCH_SHM_OFFSET(header, swapchain_seq, 284);
+GPUWATCH_SHM_OFFSET(header, width, 288);
+GPUWATCH_SHM_OFFSET(header, height, 292);
+GPUWATCH_SHM_OFFSET(header, format, 296);
+GPUWATCH_SHM_OFFSET(header, present_mode, 300);
+GPUWATCH_SHM_OFFSET(header, image_count, 304);
+GPUWATCH_SHM_OFFSET(header, reserved0, 308);
+GPUWATCH_SHM_OFFSET(header, write_index, 320);
+GPUWATCH_SHM_OFFSET(header, reader_heartbeat_ns, 384);
+GPUWATCH_SHM_OFFSET(header, gpu_write_index, 448);
+GPUWATCH_SHM_OFFSET(header, gpu_frames, 512);
+GPUWATCH_SHM_OFFSET(header, gpu_frames_incomplete, 520);
+GPUWATCH_SHM_OFFSET(header, gpu_submissions, 528);
+GPUWATCH_SHM_OFFSET(header, gpu_submissions_copy, 536);
+GPUWATCH_SHM_OFFSET(header, gpu_submissions_full, 544);
+GPUWATCH_SHM_OFFSET(header, gpu_submissions_other, 552);
+GPUWATCH_SHM_OFFSET(header, gpu_busy_ns, 560);
+GPUWATCH_SHM_OFFSET(header, gpu_overlap_ns, 568);
+GPUWATCH_SHM_OFFSET(record, present_ns, 0);
+GPUWATCH_SHM_OFFSET(record, app_ns, 8);
+GPUWATCH_SHM_OFFSET(record, present_spent_ns, 12);
+GPUWATCH_SHM_OFFSET(record, acquire_ns, 16);
+GPUWATCH_SHM_OFFSET(record, wait_ns, 20);
+GPUWATCH_SHM_OFFSET(record, tid, 24);
+GPUWATCH_SHM_OFFSET(record, seq, 28);
+GPUWATCH_SHM_OFFSET(gpu_record, present_ns, 0);
+GPUWATCH_SHM_OFFSET(gpu_record, record_index, 8);
+GPUWATCH_SHM_OFFSET(gpu_record, busy_ns, 16);
+GPUWATCH_SHM_OFFSET(gpu_record, span_ns, 20);
+GPUWATCH_SHM_OFFSET(gpu_record, submissions, 24);
+GPUWATCH_SHM_OFFSET(gpu_record, seq, 28);
 
 #define GPUWATCH_SHM_GPU_OFFSET \
 	(GPUWATCH_SHM_HEADER_SIZE + GPUWATCH_SHM_RECORDS * sizeof(struct gpuwatch_shm_record))
