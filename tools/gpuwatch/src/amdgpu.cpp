@@ -2,6 +2,18 @@
 #include "amdgpu.h"
 
 #include <algorithm>
+#include <ctime>
+
+namespace {
+
+int64_t monotonicNs()
+{
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return int64_t(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
+}
+
+} // namespace
 
 void AmdGpu::addMetric(Metric metric, const char *type, const char *label, const char *unit)
 {
@@ -47,7 +59,11 @@ bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::stri
             s.attr = "input";
         m_sensors.push_back(std::move(s));
     }
+    m_busy = -1;
+    m_busyReads.clear();
     for (const HwmonSensor &s : m_device.sensors()) {
+        if (s.type == "busy" && s.label == "gpu")
+            m_busy = int(m_sensors.size());
         if (s.type == "busy" || s.type == "vram")
             m_sensors.push_back(s);
     }
@@ -63,12 +79,31 @@ bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::stri
 
 void AmdGpu::read(std::vector<double> &values)
 {
+    readAt(values, monotonicNs());
+}
+
+void AmdGpu::readAt(std::vector<double> &values, int64_t now_ns)
+{
     m_hwmon.read(values);
     m_device.read(m_values);
     const auto &extra = m_device.sensors();
     for (size_t i = 0; i < extra.size(); ++i) {
         if (extra[i].type == "busy" || extra[i].type == "vram")
             values.push_back(m_values[i]);
+    }
+    if (m_busy >= 0 && size_t(m_busy) < values.size()) {
+        // The mean of the reads of the last second; a failed read leaves
+        // a gap as before.
+        double &busy = values[size_t(m_busy)];
+        while (!m_busyReads.empty() && m_busyReads.front().first <= now_ns - kBusyWindowNs)
+            m_busyReads.pop_front();
+        if (!std::isnan(busy)) {
+            m_busyReads.emplace_back(now_ns, busy);
+            double sum = 0;
+            for (const auto &r : m_busyReads)
+                sum += r.second;
+            busy = sum / double(m_busyReads.size());
+        }
     }
     if (!m_metricSensors.empty() && !readAmdGpuMetrics(m_metricsPath, m_metrics))
         m_metrics = AmdGpuMetrics();

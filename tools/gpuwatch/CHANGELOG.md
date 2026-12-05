@@ -12,8 +12,8 @@ written, also covers everything gpuwatch had before.
 
 ### Changed
 
-- A GPU name that already starts with its vendor ("AMD Custom GPU
-  0405") keeps it once.
+- amdgpu's busy share is averaged over a second. A GPU name that
+  already starts with its vendor ("AMD Custom GPU 0405") keeps it once.
 
 ## 2026-12-04
 

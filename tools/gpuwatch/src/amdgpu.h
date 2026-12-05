@@ -4,7 +4,10 @@
 #include "amdgpumetrics.h"
 #include "gpusensors.h"
 
+#include <cstdint>
+#include <deque>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The sensors of an AMD GPU on the amdgpu driver: its hwmon device, the
@@ -24,7 +27,10 @@
 //   gpu_metrics and the chip's is "socket"; power1_cap stays the cap,
 //   which holds for the chip.
 // - gpu_busy_percent, mem_busy_percent and mem_info_vram_used/total from
-//   the PCI device directory.
+//   the PCI device directory. gpu_busy_percent is the firmware's share of
+//   the moment on some GPUs (the Steam Deck's jumps between 34 and 100 %
+//   from one read to the next under a steady load): it is averaged over
+//   the last second (kBusyWindowNs).
 class AmdGpu : public GpuSensors
 {
 public:
@@ -33,6 +39,9 @@ public:
 
     const std::vector<HwmonSensor> &sensors() const override { return m_sensors; }
     void read(std::vector<double> &values) override;
+    // As read(), at a given time: for the tests.
+    void readAt(std::vector<double> &values, int64_t now_ns);
+    static constexpr int64_t kBusyWindowNs = 1000000000LL;
     std::string source() const override { return "amdgpu"; }
     std::string dir() const override { return m_hwmon.dir(); }
 
@@ -50,4 +59,6 @@ private:
     std::string m_metricsPath;
     AmdGpuMetrics m_metrics;
     std::vector<Metric> m_metricSensors;    // after the hwmon and device sensors
+    int m_busy = -1;                        // gpu_busy_percent in sensors()
+    std::deque<std::pair<int64_t, double>> m_busyReads;  // within the window, oldest first
 };

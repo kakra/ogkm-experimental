@@ -6,7 +6,9 @@
 
 #include <cmath>
 
+#include "amdgpu.h"
 #include "gpuchannel.h"
+#include "gpuquantity.h"
 #include "seriesstore.h"
 
 namespace {
@@ -138,6 +140,33 @@ private slots:
         QVERIFY(near(gpu.value(GpuQuantity::MemClock), 0.687));
         QVERIFY(near(gpu.value(GpuQuantity::Busy), 100.0));
         QCOMPARE(gpu.gpuFans(), 0);
+    }
+
+    // gpu_busy_percent as the Steam Deck gives it under a steady load:
+    // a jumping share, averaged over the last second.
+    void averagesTheBusyShare()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString pci = root.filePath(QStringLiteral("0000:04:00.0"));
+        const QString hwmon = pci + QStringLiteral("/hwmon/hwmon6");
+        writeFile(hwmon + QStringLiteral("/name"), "amdgpu\n");
+        writeFile(hwmon + QStringLiteral("/temp1_input"), "50000\n");
+        AmdGpu amd;
+        std::string error;
+        writeFile(pci + QStringLiteral("/gpu_busy_percent"), "34\n");
+        QVERIFY2(amd.open(hwmon.toStdString(), pci.toStdString(), error), error.c_str());
+        const int busy = findGpuSensor(amd.sensors(), GpuQuantity::Busy);
+        QVERIFY(busy >= 0);
+        std::vector<double> v;
+        const int64_t step = 250'000'000;
+        const char *reads[] = {"34", "100", "70", "100", "96"};
+        const double means[] = {34, 67, 68, 76, (100 + 70 + 100 + 96) / 4.0};
+        for (int i = 0; i < 5; ++i) {
+            writeFile(pci + QStringLiteral("/gpu_busy_percent"), QByteArray(reads[i]) + "\n");
+            amd.readAt(v, i * step);
+            QVERIFY2(near(v[size_t(busy)], means[i]), QByteArray::number(v[size_t(busy)]).constData());
+        }
     }
 
     void withoutHwmonItSaysWhy()
