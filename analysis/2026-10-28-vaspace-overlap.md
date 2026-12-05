@@ -175,8 +175,16 @@ real VA before the map. In three sessions (55 benchmark runs) it made
 0 collisions and 0 Xid; a session without it at matched VRAM pressure had
 179 collisions. Average FPS was lower in the sessions with it, but the
 sessions were not alternated and one used extra diagnostics, so the effect
-on performance is not isolated. The source of the library is not
-published.
+on performance is not isolated. The library and its trace tools are in
+`tools/vashim/` (MIT, by Andrew Kapica), built and tested there without a
+GPU.
+
+Reviewed in the source, not measured: the library holds no lock across the
+ioctl and writes no log line per call (only on a correction and every 8192
+tracked calls), so its own cost is not expected to explain the lower FPS. The
+FPS fell in session order (35.6 without the library, then 31.6 with it, then
+26.1 with the diagnostic build), with the same GPU utilisation and clock in
+all three. Alternating sessions would be needed to isolate the effect.
 
 Inferred, not measured: the stale VA is a mixed-up VA record in the user
 space driver's mapping lifecycle; its internal mechanism is not visible
@@ -200,8 +208,10 @@ Limits: one GPU in a VM with passthrough, one game, the benchmark only.
   above).
 - 2026-12-05: the ioctl trace of Cyberpunk 2077 shows the same sequence as
   Guardians of the Galaxy in every collision (see above).
+- 2026-12-05: the LD_PRELOAD workaround is in `tools/vashim/`.
 - Open: whether intercepting the ioctl of `libnvidia-glcore` from a chain
   loader instead of LD_PRELOAD works; not tested.
+- Open: the FPS effect of the workaround, with alternating sessions.
 - Open: whether other D3D12 games show the same sequence, and whether the
   higher GPU load after the errors comes from system memory placement or from
   the moves themselves.
