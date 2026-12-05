@@ -28,6 +28,25 @@ void takeTotals(DriverCounters::Counter &c, const CounterSnapshot &snapshot)
 
 } // namespace
 
+EventClass eventClass(const std::string &file, const std::string &name)
+{
+    auto ends = [&](const char *suffix) {
+        const std::string s(suffix);
+        return name.size() >= s.size() && name.compare(name.size() - s.size(), s.size(), s) == 0;
+    };
+    if (file == "fix_hits")
+        return EventClass::Fix;
+    if (name.find("backoff") != std::string::npos)
+        return EventClass::Backoff;
+    // Most failed unmaps are stale ones of the user space driver that RM
+    // refuses without harm.
+    if (name.rfind("dma_unmap_", 0) == 0)
+        return EventClass::Fallback;
+    if (ends("_fail"))
+        return EventClass::Failure;
+    return EventClass::Fallback;
+}
+
 const DriverCounters::Entry *DriverCounters::Counter::entry(const std::string &name) const
 {
     for (const auto &e : entries) {

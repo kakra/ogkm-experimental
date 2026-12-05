@@ -26,6 +26,9 @@ QColor Theme::color(Category c) const
         /* UtilAlt     */ {"#E89BF2", "#A6329F"},
         /* FanAlt      */ {"#7FD8E6", "#0E7F93"},
         /* Frames      */ {"#DCEB7A", "#6E8500"},
+        /* EventFail   */ {"#FF8F5E", "#D2481A"},
+        /* EventFallb. */ {"#FFC54D", "#B87300"},
+        /* EventBackoff*/ {"#F3E36A", "#8C7A00"},
     };
     return QColor(QLatin1String(kColors[int(c)][dark ? 0 : 1]));
 }

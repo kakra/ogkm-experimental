@@ -29,6 +29,11 @@ written, also covers everything gpuwatch had before.
   clock event reasons, the event strip and the bottleneck strip no
   longer change a page's layout as states come into view and go out of
   it.
+- The Memory page's event strip has a row per counter file instead of
+  one per counter: VRAM pressure, and the Driver fixes beside it, each
+  coloured by its most severe counter in the time (orange-red for
+  refused allocations and maps, amber for fallbacks, retries and failed
+  unmaps, yellow for back-offs); the tooltip lists the counters.
 
 ### Fixed
 

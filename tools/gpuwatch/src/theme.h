@@ -13,6 +13,9 @@ enum class Category {
     UtilizationAlt, // memory controller next to the GPU utilization
     FanAlt,         // second fan, memory temperature
     Frames,         // frame rate of a Vulkan client
+    EventFailure,   // event strip: refused allocations and maps
+    EventFallback,  // event strip: fallbacks and retries
+    EventBackoff,   // event strip: back-offs
 };
 
 struct Theme

@@ -13,13 +13,14 @@
 #include "theme.h"
 
 class ChartWidget;
+class DriverCounters;
 class QPainter;
 class SeriesStore;
 
 // Thin bands on the time axis of a chart, one per state: the share of
 // time a kind of clock event reason was active, the performance state or the PCIe
-// link; or one per event counter, marking when it counted (an event
-// strip). Every row is drawn, empty where it has nothing in view, so the
+// link; or one per counter file, marking when its counters counted (an
+// event strip). Every row is drawn, empty where it has nothing in view, so the
 // strip keeps its height; rows without a source are not given to it.
 class StateStrip : public QWidget
 {
@@ -41,12 +42,15 @@ public:
         // A Share row of several states (a group of reasons), store being
         // the first one's: each a store of 0/1 per sample. A bucket shows
         // the largest share, in the colour of the most severe state that
-        // was active (mostSevere); the tooltip lists them.
+        // was active (mostSevere); the tooltip lists them. Or the counters
+        // of an Events row, summed in store, each with its events per
+        // sample: a bucket takes the colour of the most severe counter
+        // that counted.
         std::vector<Part> parts = {};
     };
     // One state of a Stack row: a store of 0/1 per sample, whose bucket
-    // mean is the state's share of that time. Or one state of a grouped
-    // row, with its rank (the higher, the more severe).
+    // mean is the state's share of that time. Or one state or counter of
+    // a grouped row, with its rank (the higher, the more severe).
     struct Part
     {
         QString name;
@@ -89,3 +93,8 @@ private:
     std::vector<std::vector<Part>> m_stacks;   // per row
     void paintStack(QPainter &p, const Theme &theme, size_t row, int y);
 };
+
+// The event strip's rows: one per counter file of the driver that exists
+// (VRAM pressure, Driver fixes), its counters as parts, coloured and
+// ranked by eventClass(). None without the files.
+std::vector<StateStrip::Row> eventRows(const DriverCounters &counters);

@@ -1804,19 +1804,11 @@ void GpuView::buildDetails()
     }
     if (auto *d = find(tr("PCIe")))
         d->addStateStrip({link});
-    // An event strip under the video memory: a row per counter of
-    // vram_pressure, empty where it did not count. The fixes have
-    // little to do with memory and stay on the Driver events page.
+    // An event strip under the video memory: a row per counter file of
+    // the driver, VRAM pressure and Driver fixes, coloured by the most
+    // severe counter that counted. None without the files.
     if (auto *d = find(tr("Memory"))) {
-        std::vector<StateStrip::Row> rows;
-        for (const auto &src : m_counters) {
-            if (src.name != QLatin1String("vram_pressure"))
-                continue;
-            for (const auto &e : src.counter->entries)
-                rows.push_back({QString::fromStdString(e->name), &e->store, Category::Pressure,
-                                StateStrip::Row::Kind::Events});
-        }
-        if (!rows.empty())
+        if (auto rows = eventRows(m_recorder->counters()); !rows.empty())
             d->addStateStrip(rows);
     }
 

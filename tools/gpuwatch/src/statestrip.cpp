@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "chartwidget.h"
+#include "drivercounters.h"
 #include "seriesstore.h"
 #include "theme.h"
 
@@ -50,16 +51,32 @@ QString percent(double share)
     return share > 0 ? QStringLiteral("%1 %").arg(share * 100, 0, 'f', 0) : QString();
 }
 
-// The share of each part of a grouped row in the bucket at age_ns.
+// Each part of a grouped row in the bucket at age_ns: its share, or its
+// events in an Events row.
 std::vector<double> partValues(const StateStrip::Row &row, int64_t now, int64_t age_ns)
 {
+    const bool events = row.kind == StateStrip::Row::Kind::Events;
     std::vector<double> values(row.parts.size(), 0.0);
     for (size_t k = 0; k < row.parts.size(); ++k) {
         const Bucket *pb = row.parts[k].store->bucketAt(now, age_ns);
-        if (pb && !pb->empty() && pb->avg() > 0)
-            values[k] = pb->avg();
+        const double v = pb && !pb->empty() ? (events ? pb->sum : pb->avg()) : 0.0;
+        if (v > 0)
+            values[k] = v;
     }
     return values;
+}
+
+// The colour of a grouped row's bucket at age_ns: its most severe part
+// with a value, else the row's.
+Category partColor(const StateStrip::Row &row, int64_t now, int64_t age_ns)
+{
+    if (row.parts.empty())
+        return row.color;
+    std::vector<int> ranks;
+    for (const auto &part : row.parts)
+        ranks.push_back(part.rank);
+    const int k = mostSevere(partValues(row, now, age_ns), ranks);
+    return k < 0 ? row.color : row.parts[size_t(k)].color;
 }
 
 // A grouped row's bucket at age_ns: its largest share, and the colour of
@@ -156,9 +173,21 @@ QString StateStrip::toolTipAt(double age) const
                 have ? QStringLiteral("Gen%1 x%2").arg(v / 100).arg(v % 100) : QString());
             break;
         }
-        case Row::Kind::Events:
-            add(row.color, have && b->sum > 0, row.name, have && b->sum > 0 ? events(b->sum) : QString());
+        case Row::Kind::Events: {
+            const bool on = have && b->sum > 0;
+            const int64_t at = int64_t(age * 1e9);
+            add(on ? partColor(row, now, at) : row.color, on, row.name, on ? events(b->sum) : QString());
+            // Below it each counter that counted, with its colour.
+            if (on) {
+                const std::vector<double> counts = partValues(row, now, at);
+                for (size_t k = 0; k < row.parts.size(); ++k) {
+                    if (counts[k] > 0)
+                        add(row.parts[k].color, true, QStringLiteral("  ") + row.parts[k].name,
+                            QString::number(std::lround(counts[k])));
+                }
+            }
             break;
+        }
         case Row::Kind::Stack:
             // All states in their fixed order, so the LEDs keep their places.
             for (const Part &part : m_stacks[i]) {
@@ -206,10 +235,20 @@ QString StateStrip::describe(double age) const
             lines << QStringLiteral("%1 Gen%2 x%3").arg(row.name).arg(v / 100).arg(v % 100);
             break;
         }
-        case Row::Kind::Events:
-            if (b->sum > 0)
-                lines << QStringLiteral("%1: %2").arg(row.name, events(b->sum));
+        case Row::Kind::Events: {
+            if (!(b->sum > 0))
+                break;
+            const std::vector<double> counts = partValues(row, now, int64_t(age * 1e9));
+            QStringList parts;
+            for (size_t k = 0; k < row.parts.size(); ++k) {
+                if (counts[k] > 0)
+                    parts << QStringLiteral("%1 %2").arg(row.parts[k].name).arg(std::lround(counts[k]));
+            }
+            lines << (parts.isEmpty() ? QStringLiteral("%1: %2").arg(row.name, events(b->sum))
+                                      : QStringLiteral("%1: %2 (%3)").arg(row.name, events(b->sum),
+                                                                         parts.join(QStringLiteral(", "))));
             break;
+        }
         case Row::Kind::Stack: {
             // The shares of the states at that time, largest first.
             std::vector<std::pair<double, QString>> shares;
@@ -333,6 +372,9 @@ void StateStrip::paintEvent(QPaintEvent *)
             // severe state, looked up in the middle of the bucket.
             if (row.kind == Row::Kind::Share && !row.parts.empty())
                 std::tie(s, color) = partShare(row, now, (now - b.end_ns) + b.span_ns / 2);
+            // Events: the colour of the bucket's most severe counter.
+            if (row.kind == Row::Kind::Events)
+                color = partColor(row, now, (now - b.end_ns) + b.span_ns / 2);
             if (s <= 0)
                 return;
             const double x1 = axis.xOf(age) * w;
@@ -348,4 +390,38 @@ void StateStrip::paintEvent(QPaintEvent *)
         p.setPen(QPen(theme.text, 0));
         p.drawLine(QPointF(x, 0), QPointF(x, height()));
     }
+}
+
+std::vector<StateStrip::Row> eventRows(const DriverCounters &counters)
+{
+    std::vector<StateStrip::Row> rows;
+    for (const auto &counter : counters.counters()) {
+        const bool fix = counter->name == "fix_hits";
+        StateStrip::Row row{fix ? QStringLiteral("Driver fixes") : QStringLiteral("VRAM pressure"), &counter->store,
+                            fix ? Category::FixHits : Category::Pressure, StateStrip::Row::Kind::Events};
+        for (const auto &e : counter->entries) {
+            const EventClass cls = eventClass(counter->name, e->name);
+            Category color = Category::FixHits;
+            switch (cls) {
+            case EventClass::Fix:
+                break;
+            case EventClass::Backoff:
+                color = Category::EventBackoff;
+                break;
+            case EventClass::Fallback:
+                color = Category::EventFallback;
+                break;
+            case EventClass::Failure:
+                color = Category::EventFailure;
+                break;
+            }
+            row.parts.push_back({QString::fromStdString(e->name), &e->store, color, int(cls)});
+        }
+        rows.push_back(std::move(row));
+    }
+    // VRAM pressure on top.
+    std::stable_sort(rows.begin(), rows.end(), [](const StateStrip::Row &a, const StateStrip::Row &b) {
+        return a.color == Category::Pressure && b.color != Category::Pressure;
+    });
+    return rows;
 }

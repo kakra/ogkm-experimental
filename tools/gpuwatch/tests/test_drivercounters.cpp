@@ -83,6 +83,22 @@ private slots:
         counters.sample(2 * kInterval, kInterval);
         QVERIFY(a->store.tier(0).back().empty());
     }
+
+    void classifiesTheEvents()
+    {
+        QCOMPARE(eventClass("fix_hits", "hwmon_read_retry"), EventClass::Fix);
+        QCOMPARE(eventClass("fix_hits", "dma_map_fail"), EventClass::Fix);
+        for (const char *name : {"vidmem_alloc_fail", "dma_map_fail", "gem_alloc_fail"})
+            QCOMPARE(eventClass("vram_pressure", name), EventClass::Failure);
+        for (const char *name : {"sysmem_page_retry", "gem_sysmem_fallback", "gem_no_compression", "dma_unmap_fail",
+                                 "dma_unmap_unregistered", "something_new"})
+            QCOMPARE(eventClass("vram_pressure", name), EventClass::Fallback);
+        QCOMPARE(eventClass("vram_pressure", "gem_backoff"), EventClass::Backoff);
+        // The order is the severity.
+        QVERIFY(EventClass::Failure > EventClass::Fallback);
+        QVERIFY(EventClass::Fallback > EventClass::Backoff);
+        QVERIFY(EventClass::Backoff > EventClass::Fix);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestDriverCounters)

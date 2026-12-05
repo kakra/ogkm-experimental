@@ -15,6 +15,15 @@
 // events per sample, summed over each file's counters and for each
 // counter alone, and whether any grew. They belong to the driver, not to
 // one GPU.
+// How bad an event of a counter is, the least first: a fix of the series
+// taking its path; a back-off; a fallback or retry (or a harmless failed
+// unmap); a refused allocation or map. Decides the colour in the event
+// strip.
+enum class EventClass { Fix, Backoff, Fallback, Failure };
+// By the counter's file and name; unknown names of vram_pressure count
+// as fallbacks, those ending in "_fail" as failures.
+EventClass eventClass(const std::string &file, const std::string &name);
+
 class DriverCounters
 {
 public:

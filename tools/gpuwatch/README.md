@@ -43,9 +43,13 @@ and the RAM still show. What changed is listed in the
   the clock event reasons (Power, Clocks; only the thermal ones on
   Temperature) in a row per kind (see below), the performance state (Clocks, Utilization) and the PCIe
   link generation (PCIe). On the Memory page an event strip shows a row
-  per counter of `vram_pressure`, marked where it counted, the stronger
-  the more events (on a logarithmic scale up to the most in view, so a
-  single one stays visible); its tooltip gives the number. It replaces
+  for `vram_pressure` (VRAM pressure) and one for `fix_hits` (Driver
+  fixes), marked where their counters counted, the stronger the more
+  events (on a logarithmic scale up to the most in view, so a single one
+  stays visible). The colour is that of the most severe counter in the
+  time: orange-red for refused allocations and maps, amber for
+  fallbacks, retries and failed unmaps, yellow for back-offs; the fixes
+  in their teal. The tooltip gives the number per counter. It replaces
   the page's Driver events reference chart, whose place PCIe RX and
   Utilization take. A strip has a row for each state its source
   supports, empty where it has nothing in view, so a page keeps its

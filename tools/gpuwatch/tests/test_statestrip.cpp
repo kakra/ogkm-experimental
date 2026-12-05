@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
+#include <QFile>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include "chartwidget.h"
+#include "drivercounters.h"
 #include "seriesstore.h"
 #include "statestrip.h"
 
@@ -78,6 +81,56 @@ private slots:
         none.updateRows();
         QVERIFY(none.isEmpty());
         QCOMPARE(none.height(), 0);
+    }
+
+    // A row per counter file that exists, VRAM pressure first; none
+    // without the files. Each counter is a part, coloured by its class.
+    void eventRowsPerFile()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        auto write = [&](const char *name, const QByteArray &data) {
+            QFile f(dir.filePath(QString::fromLatin1(name)));
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(data);
+        };
+        DriverCounters none;
+        none.open(dir.path().toStdString());
+        QVERIFY(eventRows(none).empty());
+
+        write("vram_pressure", "# event count bytes last_ns now_ns=1\n"
+                               "vidmem_alloc_fail 0 0 0\ngem_backoff 0 0 0\ndma_unmap_fail 0 0 0\n");
+        DriverCounters vram;
+        vram.open(dir.path().toStdString());
+        auto rows = eventRows(vram);
+        QCOMPARE(rows.size(), size_t(1));
+        QCOMPARE(rows[0].name, QStringLiteral("VRAM pressure"));
+        QCOMPARE(rows[0].kind, StateStrip::Row::Kind::Events);
+        QCOMPARE(rows[0].parts.size(), size_t(3));
+        QCOMPARE(rows[0].parts[0].color, Category::EventFailure);
+        QCOMPARE(rows[0].parts[1].color, Category::EventBackoff);
+        QCOMPARE(rows[0].parts[2].color, Category::EventFallback);
+        QVERIFY(rows[0].parts[0].rank > rows[0].parts[2].rank);
+        QVERIFY(rows[0].parts[2].rank > rows[0].parts[1].rank);
+
+        write("fix_hits", "# fix count bytes last_ns now_ns=1\nhwmon_read_retry 0 0 0\n");
+        DriverCounters both;
+        both.open(dir.path().toStdString());
+        rows = eventRows(both);
+        QCOMPARE(rows.size(), size_t(2));
+        QCOMPARE(rows[0].name, QStringLiteral("VRAM pressure"));
+        QCOMPARE(rows[1].name, QStringLiteral("Driver fixes"));
+        QCOMPARE(rows[1].parts[0].color, Category::FixHits);
+
+        // A bucket with a back-off and a failure is described with both.
+        write("vram_pressure", "# event count bytes last_ns now_ns=2\n"
+                               "vidmem_alloc_fail 2 0 0\ngem_backoff 30 0 0\ndma_unmap_fail 0 0 0\n");
+        both.sample(kSecond, kSecond);
+        ChartWidget chart;
+        chart.setNow(kSecond);
+        StateStrip strip(&chart, eventRows(both));
+        strip.updateRows();
+        QCOMPARE(strip.describe(0.5), QStringLiteral("VRAM pressure: 32 events (vidmem_alloc_fail 2, gem_backoff 30)"));
     }
 };
 
