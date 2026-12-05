@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "gpudevices.h"
 
+#include "amdgpumetrics.h"
 #include "hwmon.h"
 
 #include <algorithm>
@@ -142,6 +143,11 @@ std::vector<GpuDevice> findGpus(const std::string &sys, const std::string &pciId
         g.vendor = readHex(g.pciDir + "/vendor");
         g.device = readHex(g.pciDir + "/device");
         g.integrated = onRootBus(g.pci);
+        // An AMD APU sits behind a bridge of the root bus (the Steam
+        // Deck's at 04:00.0); its firmware's table says what it is.
+        AmdGpuMetrics metrics;
+        if (g.driver == "amdgpu" && readAmdGpuMetrics(g.pciDir + "/gpu_metrics", metrics))
+            g.integrated = metrics.integrated();
         if (!ids.empty())
             g.name = pciDeviceName(ids, g.vendor, g.device);
     };

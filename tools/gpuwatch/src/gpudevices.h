@@ -15,7 +15,9 @@ struct GpuDevice
     std::string hwmon;      // the GPU's hwmon directory; for nvidia the ogkm device
     unsigned vendor = 0;    // PCI vendor ID, 0x8086
     unsigned device = 0;    // PCI device ID, 0x3e92
-    bool integrated = false; // on the root bus, as Intel's and AMD's iGPUs are
+    // Integrated in the CPU: on the root bus, as Intel's iGPUs are, or for
+    // amdgpu what its gpu_metrics table says (format 2: an APU).
+    bool integrated = false;
     std::string name;       // from pci.ids, "Intel UHD Graphics 630"; empty if unknown
 
     // gpuwatch reads this GPU's sensors.

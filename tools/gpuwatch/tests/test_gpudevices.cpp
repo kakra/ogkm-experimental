@@ -128,6 +128,48 @@ private slots:
         QCOMPARE(str(gpus[2].driver), QStringLiteral("bochs-drm"));
         QVERIFY(!gpus[2].supported());
     }
+
+    // AMD's iGPUs are not on the root bus: gpu_metrics tells.
+    void findsAnAmdApu()
+    {
+        QTemporaryDir tmp;
+        QVERIFY(tmp.isValid());
+        QDir root(tmp.path());
+        int card = 0;
+        auto add = [&](const QString &pci, const char *device, int format) {
+            const QString dir = QStringLiteral("devices/pci0000:00/0000:00:08.1/") + pci;
+            QVERIFY(root.mkpath(dir));
+            QVERIFY(root.mkpath(QStringLiteral("bus/pci/drivers/amdgpu")));
+            writeFile(root.filePath(dir + QStringLiteral("/vendor")), "0x1002\n");
+            writeFile(root.filePath(dir + QStringLiteral("/device")), QByteArray(device) + '\n');
+            QVERIFY(QFile::link(root.filePath(QStringLiteral("bus/pci/drivers/amdgpu")),
+                                root.filePath(dir + QStringLiteral("/driver"))));
+            if (format) {
+                // Format 1.3 or 2.4, the fields left empty.
+                QByteArray table(format == 1 ? 120 : 168, '\xff');
+                table[0] = char(table.size());
+                table[1] = 0;
+                table[2] = char(format);
+                table[3] = char(format == 1 ? 3 : 4);
+                writeFile(root.filePath(dir + QStringLiteral("/gpu_metrics")), table);
+            }
+            const QString name = QStringLiteral("class/drm/card%1").arg(card++);
+            QVERIFY(root.mkpath(name));
+            QVERIFY(QFile::link(root.filePath(dir), root.filePath(name + QStringLiteral("/device"))));
+        };
+        add(QStringLiteral("0000:04:00.0"), "0x163f", 2);  // the Steam Deck's APU
+        add(QStringLiteral("0000:03:00.0"), "0x7590", 1);  // an RX 9060 XT
+        add(QStringLiteral("0000:00:01.0"), "0x6798", 0);  // without the table: by its bus
+
+        const auto gpus = findGpus(tmp.path().toStdString(), "/nonexistent");
+        QCOMPARE(gpus.size(), size_t(3));
+        QCOMPARE(str(gpus[0].pci), QStringLiteral("0000:03:00.0"));
+        QVERIFY(!gpus[0].integrated);
+        QCOMPARE(str(gpus[1].pci), QStringLiteral("0000:00:01.0"));
+        QVERIFY(gpus[1].integrated);
+        QCOMPARE(str(gpus[2].pci), QStringLiteral("0000:04:00.0"));
+        QVERIFY(gpus[2].integrated);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestGpuDevices)
