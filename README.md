@@ -123,7 +123,7 @@ and usage.
 | `evidence/` | Raw data per investigation: logs, traces, memory statistics, with the exact steps to capture them |
 | `analysis/` | Summaries and evaluations that tie evidence, code paths and patches together |
 | `docs/` | Workflow, building, test system, patch reviews |
-| `tools/` | Export, check and log sanitizing scripts, `vram-pressure.py` for the counters of the series (see [docs/driver-internals.md](docs/driver-internals.md)); `tools/trace/` holds the tracing scripts used for the evidence; [`tools/gpuwatch/`](tools/gpuwatch/README.md) is a live monitor of the GPU sensors and the counters of the series |
+| `tools/` | Export, check and log sanitizing scripts, `vram-pressure.py` for the counters of the series (see [docs/driver-internals.md](docs/driver-internals.md)); `tools/trace/` holds the tracing scripts used for the evidence; [`tools/gpuwatch/`](tools/gpuwatch/README.md) is a live monitor of the GPU sensors and the counters of the series; [`tools/vashim/`](tools/vashim/README.md) is an LD_PRELOAD workaround for the "can't update VA space" collisions (third-party) |
 | `skills/` | [Agent skills](skills/README.md) that work outside this repository, such as diagnosing NVIDIA driver problems and preparing bug reports |
 | `HISTORY.md` | What changed in the series per driver release, and why |
 

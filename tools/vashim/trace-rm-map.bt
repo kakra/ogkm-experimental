@@ -1,0 +1,111 @@
+// trace-rm-map: record, without changing the driver, which requests reach the stock 620.73.04 module around each
+// "can't update VA space" collision.
+//
+// Why syscall tracepoints: kprobes on the RM core (nv-kernel.o, built without ftrace entry points) are refused by
+// this kernel ("trace_kprobe: Could not probe notrace function"), so the RM entry points cannot be probed. The
+// ioctl syscall tracepoints are reliable (no kretprobe slots to run out of), and the parameters can be read from
+// user memory: at sys_exit the module has already copied the OUT fields back (kernel-open/nvidia/nv.c).
+//
+// Records:
+//   M/U/F  every RM DMA map (NV_ESC_RM_MAP_MEMORY_DMA 0x57, NVOS46, 64 B), DMA unmap (0x58, NVOS47, 48 B) and
+//          object free (NV_ESC_RM_FREE 0x29, NVOS00, 16 B), direct or wrapped in NV_ESC_IOCTL_XFER_CMD (0xd3),
+//          with handles, VA and returned status:
+//            M <ns> <pid> <tid> <comm> c d dma mem off len fl fl2 va_in va_out st
+//            U <ns> <pid> <tid> <comm> c d dma mem fl va size st
+//            F <ns> <pid> <tid> <comm> c parent obj st
+//          NVOS46: hClient 0, hDevice 4, hDma 8, hMemory 12, offset 16, length 24, flags 32, flags2 36,
+//          kindOverride 40, dmaOffset 48, status 56. NVOS47: hClient 0, hDevice 4, hDma 8, hMemory 12, flags 16,
+//          dmaOffset 24, size 32, status 40. NVOS00: hRoot 0, hObjectParent 4, hObjectOld 8, status 12.
+//          (public 620.73.04 nvos.h layout, x86_64)
+//   P      every kernel printk issued while a thread is inside an ioctl: which ioctl (cmd, fd), the first 64 bytes
+//          of its parameters, for NV_ESC_RM_CONTROL (0x2a, NVOS54: params pointer at 16) also the first 64 bytes of
+//          the control parameters, and the kernel stack. This names the request behind each NVRM error line,
+//          whatever path it takes.
+//   TICK   ns and wall time every 10 s, to align with the kernel log.
+//   @nr    at exit: count of every 'F' ioctl by (comm, nr, size).
+// No BEGIN/END blocks: Ubuntu 22.04's bpftrace 0.14 binary is stripped ("Could not resolve symbol:
+// /proc/self/exe:BEGIN_trigger").
+// usage (root): bpftrace -o trace.txt trace-rm-map.bt
+//
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Andrew Kapica
+
+interval:s:10
+{
+    printf("TICK %llu ", nsecs);
+    time("%Y-%m-%dT%H:%M:%S\n");
+}
+
+tracepoint:syscalls:sys_enter_ioctl
+{
+    @cmd[tid] = args->cmd;
+    @arg[tid] = args->arg;
+    @fd[tid] = args->fd;
+}
+
+tracepoint:syscalls:sys_enter_ioctl
+/(args->cmd & 0xff00) == 0x4600/
+{
+    @nr[comm, args->cmd & 0xff, (args->cmd >> 16) & 0x3fff] = count();
+    $nr = args->cmd & 0xff;
+    $p = args->arg;
+    if ($nr == 0xd3) {
+        // nv_ioctl_xfer_t { NvU32 cmd; NvU32 size; NvP64 ptr; }
+        $nr = *(uint32 *)uptr($p) & 0xff;
+        $p = *(uint64 *)uptr($p + 8);
+    }
+    if ($nr == 0x57 || $nr == 0x58 || $nr == 0x29) {
+        @k[tid] = $nr;
+        @pp[tid] = $p;
+        if ($nr == 0x57) {
+            @mva[tid] = *(uint64 *)uptr($p + 48);
+        }
+    }
+}
+
+tracepoint:syscalls:sys_exit_ioctl
+{
+    // One program for the exit, so the records are printed before the per-thread state is dropped.
+    $k = @k[tid];
+    $p = @pp[tid];
+    if ($k == 0x57) {
+        printf("M %llu %d %d %s %x %x %x %x %llx %llx %x %x %llx %llx %x\n", nsecs, pid, tid, comm,
+               *(uint32 *)uptr($p), *(uint32 *)uptr($p + 4), *(uint32 *)uptr($p + 8), *(uint32 *)uptr($p + 12),
+               *(uint64 *)uptr($p + 16), *(uint64 *)uptr($p + 24), *(uint32 *)uptr($p + 32),
+               *(uint32 *)uptr($p + 36), @mva[tid], *(uint64 *)uptr($p + 48), *(uint32 *)uptr($p + 56));
+    } else if ($k == 0x58) {
+        printf("U %llu %d %d %s %x %x %x %x %x %llx %llx %x\n", nsecs, pid, tid, comm,
+               *(uint32 *)uptr($p), *(uint32 *)uptr($p + 4), *(uint32 *)uptr($p + 8), *(uint32 *)uptr($p + 12),
+               *(uint32 *)uptr($p + 16), *(uint64 *)uptr($p + 24), *(uint64 *)uptr($p + 32),
+               *(uint32 *)uptr($p + 40));
+    } else if ($k == 0x29) {
+        printf("F %llu %d %d %s %x %x %x %x\n", nsecs, pid, tid, comm,
+               *(uint32 *)uptr($p), *(uint32 *)uptr($p + 4), *(uint32 *)uptr($p + 8), *(uint32 *)uptr($p + 12));
+    }
+    delete(@k[tid]);
+    delete(@pp[tid]);
+    delete(@mva[tid]);
+    delete(@cmd[tid]);
+    delete(@arg[tid]);
+    delete(@fd[tid]);
+}
+
+kprobe:vprintk_emit
+/@cmd[tid]/
+{
+    $c = @cmd[tid];
+    $p = @arg[tid];
+    printf("P %llu %d %d %s cmd=%x fd=%d arg=%llx a: %llx %llx %llx %llx %llx %llx %llx %llx\n", nsecs, pid, tid,
+           comm, $c, @fd[tid], $p,
+           *(uint64 *)uptr($p), *(uint64 *)uptr($p + 8), *(uint64 *)uptr($p + 16), *(uint64 *)uptr($p + 24),
+           *(uint64 *)uptr($p + 32), *(uint64 *)uptr($p + 40), *(uint64 *)uptr($p + 48), *(uint64 *)uptr($p + 56));
+    if (($c & 0xffff) == 0x462a) {
+        $q = *(uint64 *)uptr($p + 16);
+        printf("P2 %llu %d ctrl=%x params: %llx %llx %llx %llx %llx %llx %llx %llx\n", nsecs, tid,
+               *(uint32 *)uptr($p + 8),
+               *(uint64 *)uptr($q), *(uint64 *)uptr($q + 8), *(uint64 *)uptr($q + 16), *(uint64 *)uptr($q + 24),
+               *(uint64 *)uptr($q + 32), *(uint64 *)uptr($q + 40), *(uint64 *)uptr($q + 48),
+               *(uint64 *)uptr($q + 56));
+    }
+    printf("PSTACK %llu %d %s\n", nsecs, tid, kstack(12));
+}
