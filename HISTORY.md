@@ -5,7 +5,27 @@ numbers refer to `patches/<release>/README.md`.
 
 ## 620.85.02
 
-Fork branch `ogkm/620.85.02`, 174 patches on the upstream tag `620.85.02`.
+Fork branch `ogkm/620.85.02`, 175 patches on the upstream tag `620.85.02`.
+
+### 2026-12-05: hwmon reads served from a snapshot until the next GSP poll (175)
+
+Head `44d310d9`. Patches 1 to 169 are unchanged; the new own patch 170
+follows the hwmon patches and the fix-hit counters, the later ones move up
+by one.
+
+- 170: every hwmon or sysfs sensor read copied the whole RUSD page, so a
+  monitor reading ten files per sample made ten copies, and each could
+  land in GSP's write of the page (`hwmon_read_retry` in `fix_hits`: 114
+  hits in 39 h with gpuwatch at 4 Hz, often several at once). Reads of
+  polled sensors are now served from the latest snapshot until the
+  sensor's next poll is due: its RUSD timestamp plus the poll interval
+  RM set for GSP (250 ms on GeForce by default, shorter while a RUSD
+  client asks for it), which `rm_hwmon_read()` now passes on. The offset
+  between GSP's timestamps and `ktime_get_ns()` is estimated from the
+  reads; the cache is never older than one interval and not used for
+  VRAM usage.
+
+All five modules build against Linux 7.3.7. Built, not tested yet.
 
 ### 2026-12-03: sync file NULL check, vblank tracking for cursor moves (174)
 
