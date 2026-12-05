@@ -4,7 +4,9 @@
   the kernel modules
 - **Evidence:** `evidence/2026-10-28-gotg-vaspace-overlap/`,
   `evidence/2026-11-01-gotg-vaspace-vram-pressure/` (VRAM full vs. not), earlier
-  kernel logs in `evidence/2026-10-26-gotg-explicit-pagesize/`
+  kernel logs in `evidence/2026-10-26-gotg-explicit-pagesize/`; Cyberpunk 2077
+  on an RTX 3090 with stock modules and an RM recovery attempt (contributed):
+  `evidence/2026-12-05-cp77-va-space-3090-stock-vs-rm-reconcile/`
 
 ## Symptom
 
@@ -98,16 +100,48 @@ update VA space" errors together with Xid 109 hangs in Cyberpunk 2077
 (`analysis/2026-10-26-xid109-cyberpunk.md`); whether those come from the same
 sequence is unknown.
 
+## Why RM has to refuse the map
+
+Andrew Kapica ([GoblinFlash][goblinflash]) reproduced the failures in
+Cyberpunk 2077 on an RTX 3090 with the stock 620.73.04 open modules: 63
+refusals at `gpu_vaspace.c:4088` in 61 minutes, with video memory filled by a
+CUDA ballast, and no Xid. He then tested an RM change that, on an exact-range
+collision, drops the existing node in the VA space mapping tree (clearing its
+PTEs) and retries the insert
+(`evidence/2026-12-05-cp77-va-space-3090-stock-vs-rm-reconcile/`).
+
+On the first collision the retry succeeded, but `intermapRegisterDmaMapping()`
+then refused the new mapping, because the same 16 MiB range was still
+registered in the `VirtualMemory` object's DMA mapping list. The error path of
+`virtmemMapTo_IMPL()` unmapped the new mapping, which left the range without
+valid PTEs, and half a second later the game's `GameThread` faulted (Xid 13 on
+14 SMs, device removed).
+
+Measured: the old mapping was registered at both levels, so the mapping tree
+and the client mapping list agreed, as stated above. Inferred: the refusal at
+4088 is the internal check that the comment at `intermapRegisterDmaMapping()`
+says "will fail safely", and it is what keeps the old, still valid PTEs in
+place. A recovery in RM would have to destroy a mapping the client never
+unmapped. This confirms that there is nothing safe to fix in the kernel
+modules. Which user space call leaves the old mapping registered in
+Cyberpunk 2077 is not traced yet.
+
 ## Next steps
 
 - Reported to NVIDIA on 2026-10-28 in the [615 release feedback thread][forum-615]
   (the bug is in the closed user space driver, not in the open kernel
   modules).
 - Checked 2026-11-01: the errors only appear with VRAM full.
+- 2026-12-05: Cyberpunk 2077 shows the same refusals on a second system
+  (RTX 3090, stock modules); an RM recovery attempt faults the GPU (see
+  above).
+- Open: an ioctl trace of Cyberpunk 2077 through a collision, to see whether
+  it follows the same sequence as Guardians of the Galaxy.
 - Open: whether other D3D12 games show the same sequence, and whether the
   higher GPU load after the errors comes from system memory placement or from
   the moves themselves.
 
 [pr-1483]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1483
 [issue-1282]: https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1282
+[goblinflash]: https://github.com/GoblinFlash/Native-DX12-Linux
 [forum-615]: https://forums.developer.nvidia.com/t/615-release-feedback-discussion/382815/231
