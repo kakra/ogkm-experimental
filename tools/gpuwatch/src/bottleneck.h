@@ -11,6 +11,11 @@ namespace bottleneck {
 
 // The GPU was busy for at least this share of the frame time.
 constexpr double kGpuLimited = 0.90;
+// A GPU that busy below this share of its highest clock, with its driver
+// not holding the clocks back, clocks down to a frame cap: an APU or a
+// Radeon picks the lowest clock that keeps the cap (the Steam Deck at
+// 1040 of 1600 MHz with 86 % busy under a 40 fps cap).
+constexpr double kGpuClockHeadroom = 0.80;
 // Below this share the GPU is not what the frames wait for.
 constexpr double kGpuNotBusy = 0.75;
 // With vsync (FIFO), the presenting thread waited for an image, in present
@@ -78,6 +83,11 @@ struct Input
     // package ran at its power limit.
     bool cpuThrottled = false;
     bool cpuPowerLimited = false;
+    // The GPU's clock over its highest, 0..1, NaN where the highest is not
+    // known (NVML); whether its driver says it holds the clocks back
+    // (power, temperature, current).
+    double gpuClockShare = NAN;
+    bool gpuClockLimited = false;
 };
 
 struct Result

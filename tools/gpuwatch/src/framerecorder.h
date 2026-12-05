@@ -40,8 +40,17 @@ public:
 
     // Reads the new frames and, while the chosen application runs, its
     // threads, the pressure and the verdict; cpu is the CPU's latest
-    // reading for the verdict.
-    void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu);
+    // reading for the verdict, gpu the clock of the GPU that renders.
+    struct GpuClock
+    {
+        double share = NAN;     // over the highest, NaN unknown
+        bool limited = false;   // held back by its driver
+    };
+    void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu, const GpuClock &gpu);
+    void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu)
+    {
+        sample(now_ns, interval_ns, cpu, GpuClock{});
+    }
     // The time the chosen application ended (its last frame), 0 while it
     // runs: its series then hold their last picture.
     int64_t endedAt() const { return m_endedAt; }
@@ -93,7 +102,7 @@ public:
 private:
     void choose();
     void restart();
-    void judge(const FrameClient *c, int64_t now, int64_t interval, const CpuSensors::Sample &cpu);
+    void judge(const FrameClient *c, int64_t now, int64_t interval, const CpuSensors::Sample &cpu, const GpuClock &gpu);
 
     std::string m_proc;
     FrameClients m_clients;

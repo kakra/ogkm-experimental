@@ -84,6 +84,11 @@ public:
     // is Ok, else those of the driver (amdgpu's gpu_metrics), sampled with
     // the sensors.
     uint64_t reasonMask() const;
+    // The core clock over the highest, 0..1, NaN where either is unknown.
+    double clockShare() const;
+    // Whether the latest reasons hold the clocks back: a power, current,
+    // temperature or reliability limit, or a slowdown from outside.
+    bool clockLimited() const;
     const Activity &reasonActivity(uint64_t bit) const;
     // PCIe traffic in MB/s, once NVML is Ok; the fans in %.
     SeriesStore *rxStore() const { return m_rxStore.get(); }
@@ -123,6 +128,7 @@ private:
     std::unique_ptr<SeriesStore> m_pstateStore;
     std::unique_ptr<SeriesStore> m_reasonStores[kNvmlReasons];
     Activity m_reasonActivity[kNvmlReasons];
+    uint64_t m_reasonsNow = 0;      // NvmlReason bits of the latest reasons
     std::unique_ptr<SeriesStore> m_rxStore, m_txStore;
     std::vector<std::unique_ptr<SeriesStore>> m_fanStores;
     std::vector<double> m_fanPercent;

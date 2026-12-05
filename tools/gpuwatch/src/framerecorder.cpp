@@ -101,7 +101,7 @@ void FrameRecorder::restart()
     m_endedAt = 0;
 }
 
-void FrameRecorder::sample(int64_t now, int64_t interval, const CpuSensors::Sample &cpu)
+void FrameRecorder::sample(int64_t now, int64_t interval, const CpuSensors::Sample &cpu, const GpuClock &gpu)
 {
     m_clients.sample(now, interval);
     const FrameClient *c = selected();
@@ -125,10 +125,11 @@ void FrameRecorder::sample(int64_t now, int64_t interval, const CpuSensors::Samp
     m_cpu = c ? m_threadCpu.sample() : ThreadCpu::Result();
     m_busiest.add(now, m_cpu.busiest, interval);
     m_processCpu.add(now, m_cpu.process, interval);
-    judge(c, now, interval, cpu);
+    judge(c, now, interval, cpu, gpu);
 }
 
-void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, const CpuSensors::Sample &cpu)
+void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, const CpuSensors::Sample &cpu,
+                          const GpuClock &gpu)
 {
     using namespace bottleneck;
     Result result;
@@ -170,6 +171,8 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
         i.busyThreads = m_cpu.ok ? m_cpu.busyThreads : 0;
         i.cpuThrottled = cpu.packageThrottled || cpu.coreThrottled;
         i.cpuPowerLimited = cpu.powerLimited;
+        i.gpuClockShare = gpu.share;
+        i.gpuClockLimited = gpu.limited;
         if (m_cpu.ok) {
             i.busiest = m_cpu.busiest;
             i.busiestName = m_cpu.busiestName;

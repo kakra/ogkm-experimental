@@ -22,6 +22,14 @@ Result rules(const Input &in)
     // The GPU first: when it works through the frame, waits of the CPU
     // side are waits for it, not for a cap.
     if (haveGpu && gpuShare >= kGpuLimited) {
+        // Busy at a low clock, nothing holding it back: it could go
+        // faster, the frames wait for a cap.
+        if (in.gpuClockShare < kGpuClockHeadroom && !in.gpuClockLimited) {
+            r.verdict = Verdict::Cap;
+            r.rule = "GPU busy for at least 90 % of the frame time, but below 80 % of its highest clock and "
+                     "not held back: it clocks down to a frame cap";
+            return r;
+        }
         r.verdict = Verdict::Gpu;
         r.rule = "GPU busy for at least 90 % of the frame time";
         return r;

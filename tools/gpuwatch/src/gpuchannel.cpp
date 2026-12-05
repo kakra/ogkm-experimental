@@ -200,8 +200,22 @@ void GpuChannel::rankVideoProcesses(std::vector<NvmlProcess> processes, int64_t 
         m_videoRanking.drop(pid);
 }
 
+double GpuChannel::clockShare() const
+{
+    const double max = value(GpuQuantity::ClockMax);
+    return max > 0 ? value(GpuQuantity::Clock) / max : NAN;
+}
+
+bool GpuChannel::clockLimited() const
+{
+    using namespace NvmlReason;
+    return (m_reasonsNow & (SwPowerCap | HwSlowdown | SwThermal | HwThermal | HwPowerBrake | BoardLimit | Reliability))
+           != 0;
+}
+
 void GpuChannel::addReasons(int64_t t_ns, bool have, uint64_t bits, int64_t interval_ns)
 {
+    m_reasonsNow = have ? bits : 0;
     for (int i = 0; i < kNvmlReasons; ++i) {
         const bool on = have && (bits & (uint64_t(1) << i)) != 0;
         if (have)

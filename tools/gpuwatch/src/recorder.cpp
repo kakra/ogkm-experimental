@@ -37,7 +37,17 @@ void Recorder::sample(int64_t now, int64_t interval)
     for (const auto &g : m_gpus)
         g->sample(now, interval);
     m_counters.sample(now, interval);
-    m_frames.sample(now, interval, m_cpu.last());
+    // The GPU that renders: the busiest one.
+    FrameRecorder::GpuClock clock;
+    double busiest = -1;
+    for (const auto &g : m_gpus) {
+        const double busy = g->value(GpuQuantity::Busy);
+        if (busy > busiest) {
+            busiest = busy;
+            clock = {g->clockShare(), g->clockLimited()};
+        }
+    }
+    m_frames.sample(now, interval, m_cpu.last(), clock);
 }
 
 void Recorder::sampleSlow(int64_t now, int64_t interval)

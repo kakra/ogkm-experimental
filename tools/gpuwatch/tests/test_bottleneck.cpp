@@ -48,7 +48,28 @@ private slots:
         QVERIFY(classify(in).verdict != Verdict::Gpu);
     }
 
-    void gpuShareOfTheWindowWins()
+    // A Steam Deck under a 40 fps cap: GPU busy through the frame at 1040
+    // of 1600 MHz, nothing holding it back. It clocks down to the cap.
+    void gpuAtALowClockIsACap()
+    {
+        Input in = base();
+        in.gpuMs = 9.2;
+        in.gpuClockShare = 1040.0 / 1600;
+        Result r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Cap));
+        // At its highest clock, or held back by a limit: the GPU.
+        in.gpuClockShare = 0.95;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Gpu));
+        in.gpuClockShare = 0.5;
+        in.gpuClockLimited = true;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Gpu));
+        // Without the highest clock (NVML) as before.
+        in.gpuClockLimited = false;
+        in.gpuClockShare = NAN;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Gpu));
+    }
+
+        void gpuShareOfTheWindowWins()
     {
         // Medians can say 9.2 of 10 ms while the window's GPU time is half
         // of its frame time: the window's share decides.

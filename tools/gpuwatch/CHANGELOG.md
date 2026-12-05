@@ -26,8 +26,12 @@ written, also covers everything gpuwatch had before.
 
 ### Changed
 
-- amdgpu's busy share is averaged over a second. A GPU name that
-  already starts with its vendor ("AMD Custom GPU 0405") keeps it once.
+- The bottleneck rules call a GPU that is busy below 80 % of its highest
+  clock, not held back by its driver, a frame cap instead of the limit,
+  where the highest clock is known (AMD, Intel): an APU or a Radeon
+  clocks down to keep a cap. amdgpu's busy share is averaged over a
+  second. A GPU name that already starts with its vendor ("AMD Custom
+  GPU 0405") keeps it once.
 
 ## 2026-12-04
 
