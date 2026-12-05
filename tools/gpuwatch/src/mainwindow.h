@@ -36,6 +36,7 @@ public:
     {
         std::string hwmonDir;   // empty: first hwmon device named "nvidia"
         std::string procDir = "/proc/driver/nvidia";
+        std::string sysDir = "/sys";    // sysfs for the GPUs, CPU and fans; a dump's copy for tests
         QString page;           // sidebar name of the start page
         bool serverDecorations = false;     // force the window manager's frame
     };

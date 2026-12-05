@@ -58,7 +58,7 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
         // Names and visibility of the system's fans, if configured.
         QFile file(GpuView::sensorsConfigFile());
         m_sensorsConfig = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
-        m_recorder = std::make_unique<Recorder>(m_sensorsConfig.toStdString());
+        m_recorder = std::make_unique<Recorder>(m_sensorsConfig.toStdString(), m_options.sysDir);
     }
     GpuChannel *shown = openGpus();
     m_recorder->counters().open(m_options.procDir);
@@ -121,7 +121,7 @@ MainWindow::~MainWindow()
 
 GpuChannel *MainWindow::openGpus()
 {
-    m_gpus = findGpus();
+    m_gpus = findGpus(m_options.sysDir);
     GpuDevice shown;
     // --hwmon names the device; its GPU is the one of the PCI device.
     if (!m_options.hwmonDir.empty()) {

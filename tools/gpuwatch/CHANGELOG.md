@@ -10,6 +10,11 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+### Added
+
+- `--sys DIR` reads the GPUs, CPU and fans from a copy of another
+  machine's sysfs.
+
 ### Changed
 
 - amdgpu's busy share is averaged over a second. A GPU name that

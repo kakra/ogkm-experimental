@@ -34,8 +34,13 @@ int main(int argc, char *argv[])
     QCommandLineOption page(QStringLiteral("page"),
                             QApplication::translate("main", "page to start on, by its name in the sidebar (default: Overview)"),
                             QStringLiteral("name"));
+    QCommandLineOption sys(QStringLiteral("sys"),
+                           QApplication::translate("main", "sysfs to read the GPUs, CPU and fans from, e.g. a copy of "
+                                                           "another machine's files (default: /sys)"),
+                           QStringLiteral("dir"), QStringLiteral("/sys"));
     parser.addOption(hwmon);
     parser.addOption(proc);
+    parser.addOption(sys);
     QCommandLineOption serverDecorations(QStringLiteral("server-decorations"),
         QApplication::translate("main", "use the window manager's title bar and frame"));
     parser.addOption(page);
@@ -45,6 +50,7 @@ int main(int argc, char *argv[])
     MainWindow::Options options;
     options.hwmonDir = parser.value(hwmon).toStdString();
     options.procDir = parser.value(proc).toStdString();
+    options.sysDir = parser.value(sys).toStdString();
     options.page = parser.value(page);
     options.serverDecorations = parser.isSet(serverDecorations);
 

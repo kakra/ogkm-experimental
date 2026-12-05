@@ -635,6 +635,7 @@ Command line options:
 | `--server-decorations` | use the window manager's title bar and frame |
 | `--hwmon DIR` | hwmon directory to read instead of the chosen GPU (an nvidia device of the ogkm series) |
 | `--proc DIR` | directory of `vram_pressure` and `fix_hits` (default `/proc/driver/nvidia`) |
+| `--sys DIR` | sysfs to read the GPUs, CPU and fans from (default `/sys`): a copy of another machine's files shows its GPU as gpuwatch would there; procfs stays the local one |
 
 Keyboard: **F11** toggles fullscreen, **Esc** leaves it, **Ctrl+S** or
 **Print** saves a screenshot (Shift+click on the camera button asks where).
