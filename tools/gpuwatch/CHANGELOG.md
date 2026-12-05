@@ -12,6 +12,15 @@ written, also covers everything gpuwatch had before.
 
 ### Added
 
+- More of amdgpu, experimental and not run on AMD hardware yet (written
+  from the sysfs dumps of an RX 9060 XT and a Steam Deck): the
+  `gpu_metrics` table (formats 1.0 to 1.3 and 2.0 to 2.4); APUs told by
+  it rather than by the bus; on APUs the GFX block's power as the GPU's
+  with the whole chip's beside it and the carveout and GTT together as
+  the GPU's memory; the hotspot in the temperature's tooltip; the clock
+  event reasons from the firmware's throttle status; the engines and the
+  Media card and page from the clients' fdinfo and `vcn_busy_percent`;
+  the highest clock from `pp_dpm_sclk`.
 - `--sys DIR` reads the GPUs, CPU and fans from a copy of another
   machine's sysfs.
 

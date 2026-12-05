@@ -22,6 +22,7 @@ const GpuQuantityInfo kInfo[kGpuQuantities] = {
     {"busy", "input", "copy", "%", 1.0},
     {"temp", "input", "junction", "°C", 1.0},
     {"power", "input", "socket", "W", 1.0},
+    {"freq", "max", "gpu", "GHz", 0.001},
 };
 
 } // namespace

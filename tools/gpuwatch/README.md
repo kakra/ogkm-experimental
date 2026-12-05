@@ -255,7 +255,47 @@ the card shows the RAM alone. gpuwatch itself, not its Vulkan layer,
 looks through the processes' file descriptors for DRM devices every 2 s
 (15 to 45 ms for 640 processes on the test system) and reads the ones
 it found again in between, once a second, in a thread of its own. NVML, the PCIe throughput and the
-clock event reasons are NVIDIA only.
+P-state are NVIDIA only.
+
+An AMD GPU (amdgpu) is **experimental**: its support is written from
+sysfs dumps, an RX 9060 XT's (a user's, idle and under load) and a
+Steam Deck's (Van Gogh APU, idle and in a game), and tested against
+copies of them (`--sys`), but gpuwatch has not run on AMD hardware yet,
+neither on a Radeon nor on the Deck. Its values come from the GPU's
+hwmon device, its PCI device directory, the binary table `gpu_metrics`
+and the clients' fdinfo:
+
+| Source | Shown as |
+|---|---|
+| hwmon `power1_average` (or `power1_input`), the PPT, and `power1_cap` | Power, with the cap as range (discrete GPUs) |
+| `gpu_metrics` (format 2) GFX and socket power, hwmon `power1_cap` | Power (APUs): the GFX block as the GPU, the whole chip as APU, the cap as the APU's |
+| hwmon `temp*` labels `edge`, `junction`, `mem` | Temperature: edge as the GPU's, the hotspot in its tooltip, memory |
+| hwmon `freq*` labels `sclk`, `mclk`; on APUs `gpu_metrics`' uclk; `pp_dpm_sclk` | Clocks; the highest GPU clock for the bottleneck rules |
+| `gpu_busy_percent`, averaged over a second; `mem_busy_percent` | Utilization |
+| `mem_info_vram_*`; on APUs plus `mem_info_gtt_*` | Memory (VRAM; on APUs the carveout and GTT together) |
+| `drm-engine-gfx`, `-compute`, `-dec`, `-enc`, `-jpeg`, `-dma` of the clients' fdinfo; `vcn_busy_percent` | Utilization (Render), Media and its processes, the copy engine |
+| `gpu_metrics` `indep_throttle_status` (format 1.3 and from 2.2 on) | Clock event reasons |
+| hwmon `pwm*` | Fans, as % of `pwm*_max` |
+
+`gpu_metrics` is a struct of the kernel's `kgd_pp_interface.h`; gpuwatch
+knows the layouts consumer GPUs write, 1.0 to 1.3 (discrete, Vega to
+RDNA4) and 2.0 to 2.4 (APUs, Raven to Van Gogh). Format 2 marks a GPU as
+integrated: an APU is not on the root bus (the Deck's is at 04:00.0
+behind 00:08.1), so the bus does not tell. Its busy shares are not used,
+as their unit depends on the firmware (% on the Deck, 0.01 % on Renoir).
+`gpu_busy_percent` is the firmware's share of the moment on the Deck,
+jumping between 34 and 100 % under a steady load, hence the average.
+On an APU `power1` of hwmon is the whole chip's PPT, CPU included (9.3 W
+on the Deck in a game, of which the GFX block drew 4.9 W), so the GPU's
+own power comes from `gpu_metrics`. An APU's VRAM is a carveout of the
+RAM (1 GiB on the Deck) that games fill and then go on in GTT, RAM the
+GPU maps: shown alone, a full carveout would look like full video
+memory. amdgpu writes `drm-engine-dec`, `-enc` and `-jpeg` into a
+client's fdinfo only once it used them, and has no
+`drm-engine-capacity`: 100 % is one ring's time. `vcn_busy_percent`,
+where the kernel has it, counts the codec for all processes and takes
+the Media card's value; the processes still come from fdinfo, with the
+same limits as for Intel (only the user's own, not KWin or gamescope).
 
 The CPU comes from sysfs: on Intel the package and core temperatures
 from the `coretemp` hwmon device, on AMD `Tdie` (else `Tctl`) and the
@@ -329,7 +369,8 @@ Without a source, the parts that need it are left out and the rest works:
 - **No `vram_pressure`/`fix_hits`:** no Driver events card or LEDs.
 - **No NVML:** no clock event reason LEDs and strips, no performance state,
   no PCIe, Fans and Media cards; the status bar says "NVML unavailable" and its
-  tooltip says why. The PCIe link badge still works.
+  tooltip says why. The PCIe link badge still works. On AMD GPUs the reasons,
+  fans and Media come from amdgpu instead.
 
 ## Clock event reasons
 
@@ -352,6 +393,14 @@ once; an LED glows on for 5 s after its bit clears.
 | DISP | 0x100 | Display clocks | The clocks are limited by the current display clock setting. |
 | BRD | 0x200 | Board limit | A limit of the board rather than the GPU, e.g. of the voltage regulators or the input power. Rare. NVIDIA names this bit without documenting its exact source. |
 | REL | 0x400 | Reliability | The reliability voltage limit: the GPU runs at the highest voltage NVIDIA allows for longevity, so the clocks stop at the top of the voltage/frequency curve. Lights only under full, unlimited load, e.g. `vkcube` without vsync or a game without a frame limit that is not power-limited; not with a frame limit, vsync below the GPU's capacity, or while PWR holds the clocks lower. It means the GPU runs as fast as its curve allows. NVIDIA names this bit without further documentation. |
+
+On AMD GPUs the reasons come from the firmware's throttle status in
+`gpu_metrics` (`indep_throttle_status`, the kernel's `SMU_THROTTLER_*`
+bits), sorted into the LEDs above: the power limits (PPT, SPL, fast and
+slow PPT, PPM) as PWR, the regulators' current limits (TDC, EDC) and
+APCC as BRD, the temperature limits as STH, VRHOT as HTH, PROCHOT as HWS
+and the lifetime limit FIT as REL. Only these LEDs show, with tooltips
+on what the firmware's bits mean.
 
 Two further LEDs belong to the ogkm series rather than NVML:
 
@@ -700,9 +749,10 @@ What applies to other GPUs, from the code:
 | Vulkan layer, Frames and Bottleneck pages, GPU time | No: plain Vulkan, timestamp queries as every driver offers them. Untested on other drivers. |
 | CPU time of an application's threads | No: `/proc/<pid>/task/*/schedstat` and `stat`. |
 | Intel GPUs (i915, xe) | Clock, time out of RC6, the memory of its clients, on i915 the engines' busy time (render, video) and, integrated, power from RAPL; see [Data sources](#data-sources). Tested on an i915 iGPU (UHD Graphics 630); xe only against a fake sysfs. Intel dGPUs' own hwmon device (power, temperature, fans) is not read yet. |
-| AMD GPUs (amdgpu) | Power (`power1_average`, the PPT, and its cap), the edge and memory temperatures, the GPU and memory clocks (`sclk`, `mclk`) and the fans' duty from the GPU's hwmon device; busy, memory controller busy and VRAM from its PCI device directory. Written from the sysfs dump of an RX 9060 XT and tested against it; not run on AMD hardware here. The junction (hotspot) temperature and the throttle status in `gpu_metrics` are not shown yet. |
+| AMD GPUs (amdgpu) | **Experimental.** Power, temperatures with the hotspot, clocks, busy, memory controller busy, VRAM (on APUs with GTT), the fans' duty, the engines and their processes from fdinfo, and the clock event reasons from `gpu_metrics`; see [Data sources](#data-sources). Written from the sysfs dumps of an RX 9060 XT and a Steam Deck and tested against copies of them with `--sys`; not run on AMD hardware yet. |
 | hwmon sensor cards | The nvidia device of the ogkm series; `--hwmon DIR` can point at another device, whose sensors are read by the nvidia device's labels (`gpu`, `mem`). |
-| Clock event reasons, P-state, PCIe throughput, fans, video engines | Yes: NVML. |
+| Clock event reasons | NVML; on AMD from `gpu_metrics`. |
+| P-state, PCIe throughput, fans, video engines | Yes: NVML (AMD's fans from hwmon, its video engines from fdinfo). |
 | GPU name, driver version | Name from `pci.ids` for all GPUs; the NVIDIA name, minor, VBIOS and driver version from `/proc/driver/nvidia`. |
 | Driver events (`vram_pressure`, `fix_hits`) | Yes: counters of the ogkm series. |
 | PCIe link badge | No: the PCI device's `current_link_speed` and `current_link_width`; integrated GPUs have no link. |
@@ -710,8 +760,9 @@ What applies to other GPUs, from the code:
 ## Limitations
 
 - GPU sensors for NVIDIA with the hwmon device of the ogkm series, Intel
-  and AMD GPUs; see [Other GPUs](#other-gpus). NVML's values (clock event
-  reasons, P-state, PCIe traffic, NVDEC and NVENC) are NVIDIA only.
+  and AMD GPUs (experimental, not run on AMD hardware yet); see
+  [Other GPUs](#other-gpus). NVML's values (P-state, PCIe traffic,
+  NVDEC and NVENC) are NVIDIA only.
 - A view for each GPU: every GPU's cards and pages exist side by side.
 - No recording or export of the data yet; only screenshots.
 - Frame data only from Vulkan applications (which covers DXVK and

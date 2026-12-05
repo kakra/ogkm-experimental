@@ -40,6 +40,11 @@
 //   the busiest of the video codec's dec, enc and jpeg (VCN 4 and later
 //   do all on enc), busy/copy the DMA engines (SDMA). amdgpu has no
 //   drm-engine-capacity: 100 % is one ring's time.
+// - busy/video: vcn_busy_percent where the kernel has it, the codec's
+//   share of time for all processes (the compositor's too), averaged as
+//   gpu_busy_percent; else from fdinfo as above.
+// - freq/gpu with attr "max": the highest GPU clock of pp_dpm_sclk, read
+//   once.
 // - why the firmware holds the clocks back, from gpu_metrics, as the NVML
 //   reasons (amdThrottleReasons()).
 class AmdGpu : public GpuSensors
@@ -69,7 +74,17 @@ public:
     const AmdGpuMetrics &metrics() const { return m_metrics; }
 
 private:
-    enum class Metric { GfxPower, SocketPower, MemClock, EngineRender, EngineVideo, EngineCopy, ApuMemUsed, ApuMemTotal };
+    enum class Metric {
+        GfxPower, SocketPower, MemClock, ClockMax, EngineRender, EngineVideo, EngineCopy, ApuMemUsed, ApuMemTotal
+    };
+
+    // The mean of the reads of the last kBusyWindowNs; a failed read is a
+    // gap.
+    struct Window
+    {
+        std::deque<std::pair<int64_t, double>> reads;   // oldest first
+        double add(int64_t now_ns, double value);
+    };
 
     void addMetric(Metric metric, const char *type, const char *label, const char *unit);
     // An APU's carveout (index in m_values) and its GTT file together, GiB.
@@ -89,5 +104,7 @@ private:
     // An APU's carveout in m_values, -1 elsewhere, and its GTT files.
     int m_carveoutUsed = -1, m_carveoutTotal = -1;
     std::string m_gttUsed, m_gttTotal;                        // gpu_busy_percent in sensors()
-    std::deque<std::pair<int64_t, double>> m_busyReads;  // within the window, oldest first
+    Window m_busyWindow, m_vcnWindow;
+    std::string m_vcnPath;      // vcn_busy_percent, empty without
+    double m_clockMax = NAN;    // MHz
 };

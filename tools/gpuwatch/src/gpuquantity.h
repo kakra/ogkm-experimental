@@ -30,6 +30,7 @@ enum class GpuQuantity
     EngineCopy,         // the blitter
     HotspotTemp,        // the hottest spot of the die (amdgpu: junction), °C
     SocketPower,        // an APU's whole chip, CPU and GPU (amdgpu), W
+    ClockMax,           // the highest core clock, GHz
     Count
 };
 

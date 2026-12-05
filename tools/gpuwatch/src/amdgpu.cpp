@@ -2,6 +2,7 @@
 #include "amdgpu.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <fstream>
 #include <initializer_list>
 #include <ctime>
@@ -39,6 +40,25 @@ double readFileNumber(const std::string &path)
     if (!(f >> v))
         return -1;
     return v;
+}
+
+// The highest clock of a pp_dpm_* file ("0: 500Mhz\n1: 3120Mhz *\n"), NaN
+// without one.
+double highestDpmClock(const std::string &path)
+{
+    std::ifstream f(path);
+    std::string line;
+    double most = NAN;
+    while (std::getline(f, line)) {
+        const size_t colon = line.find(':');
+        if (colon == std::string::npos)
+            continue;
+        char *end = nullptr;
+        const double mhz = std::strtod(line.c_str() + colon + 1, &end);
+        if (end != line.c_str() + colon + 1 && mhz > 0 && !(mhz <= most))
+            most = mhz;
+    }
+    return most;
 }
 
 // The busiest of the engines, 0 for those the clients did not name; NaN
@@ -94,7 +114,8 @@ bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::stri
         m_sensors.push_back(std::move(s));
     }
     m_busy = -1;
-    m_busyReads.clear();
+    m_busyWindow = Window();
+    m_vcnWindow = Window();
     // An APU's memory: the carveout and GTT together.
     m_carveoutUsed = m_carveoutTotal = -1;
     m_gttUsed = pciDir + "/mem_info_gtt_used";
@@ -121,6 +142,9 @@ bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::stri
     }
     if (metrics && !memClock && !std::isnan(m_metrics.memClock))
         addMetric(Metric::MemClock, "freq", "mem", "MHz");
+    m_clockMax = highestDpmClock(pciDir + "/pp_dpm_sclk");
+    if (!std::isnan(m_clockMax))
+        addMetric(Metric::ClockMax, "freq", "gpu", "MHz"), m_sensors.back().attr = "max";
     if (m_carveoutUsed >= 0) {
         addMetric(Metric::ApuMemUsed, "vram", "used", "GiB");
     }
@@ -133,15 +157,32 @@ bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::stri
     // three are there from the start.
     m_clients.reset();
     m_totals = nullptr;
+    m_vcnPath = pciDir + "/vcn_busy_percent";
+    if (readFileNumber(m_vcnPath) < 0)
+        m_vcnPath.clear();
     if (!pdev.empty()) {
         m_clients = std::make_unique<DrmClients>(pdev, proc);
         m_clients->discover();
         m_totals = &m_clients->totals();
         addMetric(Metric::EngineRender, "busy", "render", "%");
-        addMetric(Metric::EngineVideo, "busy", "video", "%");
         addMetric(Metric::EngineCopy, "busy", "copy", "%");
     }
+    if (!pdev.empty() || !m_vcnPath.empty())
+        addMetric(Metric::EngineVideo, "busy", "video", "%");
     return true;
+}
+
+double AmdGpu::Window::add(int64_t now_ns, double value)
+{
+    while (!reads.empty() && reads.front().first <= now_ns - kBusyWindowNs)
+        reads.pop_front();
+    if (std::isnan(value))
+        return value;
+    reads.emplace_back(now_ns, value);
+    double sum = 0;
+    for (const auto &r : reads)
+        sum += r.second;
+    return sum / double(reads.size());
 }
 
 double AmdGpu::apuMemory(int carveout, const std::string &gtt) const
@@ -168,20 +209,8 @@ void AmdGpu::readAt(std::vector<double> &values, int64_t now_ns)
         if (extra[i].type == "busy" || extra[i].type == "vram")
             values.push_back(m_values[i]);
     }
-    if (m_busy >= 0 && size_t(m_busy) < values.size()) {
-        // The mean of the reads of the last second; a failed read leaves
-        // a gap as before.
-        double &busy = values[size_t(m_busy)];
-        while (!m_busyReads.empty() && m_busyReads.front().first <= now_ns - kBusyWindowNs)
-            m_busyReads.pop_front();
-        if (!std::isnan(busy)) {
-            m_busyReads.emplace_back(now_ns, busy);
-            double sum = 0;
-            for (const auto &r : m_busyReads)
-                sum += r.second;
-            busy = sum / double(m_busyReads.size());
-        }
-    }
+    if (m_busy >= 0 && size_t(m_busy) < values.size())
+        values[size_t(m_busy)] = m_busyWindow.add(now_ns, values[size_t(m_busy)]);
     if (m_readMetrics && !readAmdGpuMetrics(m_metricsPath, m_metrics))
         m_metrics = AmdGpuMetrics();
     if (m_clients)
@@ -192,7 +221,15 @@ void AmdGpu::readAt(std::vector<double> &values, int64_t now_ns)
         case Metric::SocketPower: values.push_back(m_metrics.socketPower); break;
         case Metric::MemClock: values.push_back(m_metrics.memClock); break;
         case Metric::EngineRender: values.push_back(busiest(*m_totals, {"gfx", "compute"})); break;
-        case Metric::EngineVideo: values.push_back(busiest(*m_totals, {"dec", "enc", "jpeg"})); break;
+        case Metric::ClockMax: values.push_back(m_clockMax); break;
+        case Metric::EngineVideo:
+            if (!m_vcnPath.empty()) {
+                const double vcn = readFileNumber(m_vcnPath);
+                values.push_back(m_vcnWindow.add(now_ns, vcn < 0 ? NAN : vcn));
+            } else {
+                values.push_back(busiest(*m_totals, {"dec", "enc", "jpeg"}));
+            }
+            break;
         case Metric::EngineCopy: values.push_back(busiest(*m_totals, {"dma"})); break;
         case Metric::ApuMemUsed: values.push_back(apuMemory(m_carveoutUsed, m_gttUsed)); break;
         case Metric::ApuMemTotal: values.push_back(apuMemory(m_carveoutTotal, m_gttTotal)); break;

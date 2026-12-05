@@ -85,6 +85,7 @@ private slots:
         QVERIFY(near(gpu.value(GpuQuantity::MemTemp), 66.0));
         QVERIFY(near(gpu.value(GpuQuantity::Clock), 3.123));    // GHz
         QVERIFY(near(gpu.value(GpuQuantity::MemClock), 1.258));
+        QVERIFY(near(gpu.value(GpuQuantity::ClockMax), 3.12));    // pp_dpm_sclk
         QVERIFY(near(gpu.value(GpuQuantity::Busy), 96.0));
         QVERIFY(near(gpu.value(GpuQuantity::MemBusy), 37.0));
         QVERIFY(near(gpu.value(GpuQuantity::VramUsed), 7314137088.0 / (1u << 30)));
@@ -122,6 +123,7 @@ private slots:
             {"gpu_busy_percent", "100"},
             {"mem_info_vram_used", "1064177664"}, {"mem_info_vram_total", "1073741824"},
             {"mem_info_gtt_used", "1406533632"}, {"mem_info_gtt_total", "8589934592"},
+            {"vcn_busy_percent", "12"}, {"pp_dpm_sclk", "0: 200Mhz \n1: 1100Mhz *\n2: 1600Mhz "},
         };
         for (const auto &[file, value] : dev)
             writeFile(pci + QLatin1Char('/') + QLatin1String(file), QByteArray(value) + "\n");
@@ -149,6 +151,8 @@ private slots:
         QVERIFY(std::isnan(gpu.value(GpuQuantity::HotspotTemp)));
         QVERIFY(near(gpu.value(GpuQuantity::Clock), 1.084));
         QVERIFY(near(gpu.value(GpuQuantity::MemClock), 0.687));
+        QVERIFY(near(gpu.value(GpuQuantity::ClockMax), 1.6));
+        QVERIFY(near(gpu.value(GpuQuantity::EngineVideo), 12.0));   // vcn_busy_percent
         QVERIFY(near(gpu.value(GpuQuantity::Busy), 100.0));
         // The carveout full, the game's rest in GTT: both as its memory.
         QVERIFY(near(gpu.value(GpuQuantity::VramUsed), (1064177664.0 + 1406533632.0) / (1u << 30)));

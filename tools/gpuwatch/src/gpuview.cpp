@@ -3218,7 +3218,11 @@ void GpuView::buildCards()
         auto *card = m_mediaCard = addCard(tr("Media"), tr("%1: fdinfo").arg(gpuSource), Category::Bus);
         setAverageSource(card, {bind(card, GpuQuantity::EngineVideo, Category::Bus)}, tr("%"), 0, false);
         const bool enhance = hasGpu(GpuQuantity::EngineVideoEnhance);
-        const QString videoTip = tr("Video engine busy for your processes (fdinfo): decoding and encoding in hardware");
+        const QString videoTip =
+            m_gpuDevice.driver == "amdgpu"
+                ? tr("Video codec (VCN) busy, decoding and encoding in hardware: from vcn_busy_percent for all "
+                     "processes where the kernel has it, else from the fdinfo of your processes")
+                : tr("Video engine busy for your processes (fdinfo): decoding and encoding in hardware");
         if (enhance) {
             m_averages.back().second = bind(card, GpuQuantity::EngineVideoEnhance, Category::Clock);
             card->setSeriesKeys(tr("Video"), videoTip, tr("Enhance"), Category::Clock,
