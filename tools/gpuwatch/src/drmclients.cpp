@@ -301,10 +301,14 @@ void DrmClients::readAll(int64_t now_ns)
         if (dt > 0 && before != m_before.end()) {
             Totals::Client active;
             for (const auto &e : c.engineNs) {
+                // An engine the client names for the first time started
+                // from 0 since: amdgpu lists dec, enc and jpeg only once a
+                // client used them. Not if it has more time than there was.
                 const auto was = before->second.find(e.first);
-                if (was == before->second.end() || e.second <= was->second)
+                const uint64_t from = was == before->second.end() ? 0 : was->second;
+                if (e.second <= from || (was == before->second.end() && double(e.second) > dt))
                     continue;
-                active.busy[e.first] = 100.0 * double(e.second - was->second) / dt;
+                active.busy[e.first] = 100.0 * double(e.second - from) / dt;
             }
             if (!active.busy.empty()) {
                 active.pid = entry.pid;

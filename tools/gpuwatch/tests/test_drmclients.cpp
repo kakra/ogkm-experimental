@@ -132,6 +132,25 @@ private slots:
         QCOMPARE(clients.totals().clients, 1);
     }
 
+    // amdgpu names dec, enc and jpeg only once a client used them: their
+    // first time counts from 0, unless it is more than the interval.
+    void engineNamedLater()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString proc = root.path();
+        const QByteArray head = "drm-driver:\tamdgpu\ndrm-pdev:\t0000:04:00.0\ndrm-client-id:\t3\n";
+        addFd(proc, 100, 5, "/dev/dri/renderD128", head + "drm-engine-gfx:\t0 ns\n");
+        DrmClients clients("0000:04:00.0", proc.toStdString());
+        clients.discover(10 * kSecond);
+        addFd(proc, 100, 5, "/dev/dri/renderD128",
+              head + "drm-engine-gfx:\t0 ns\ndrm-engine-dec:\t" + QByteArray::number(kSecond / 5)
+                  + " ns\ndrm-engine-enc:\t" + QByteArray::number(5 * kSecond) + " ns\n");
+        clients.discover(11 * kSecond);
+        QCOMPARE(clients.totals().busyOf("dec"), 20.0);
+        QCOMPARE(clients.totals().busyOf("enc"), 0.0);
+    }
+
     void engineShares()
     {
         QTemporaryDir root;
