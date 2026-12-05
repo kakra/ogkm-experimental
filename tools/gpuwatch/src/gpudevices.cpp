@@ -114,7 +114,11 @@ std::string pciDeviceName(const std::string &pciIds, unsigned vendor, unsigned d
         const size_t open = name.find('['), close = name.rfind(']');
         if (open != std::string::npos && close != std::string::npos && close > open)
             name = name.substr(open + 1, close - open - 1);
-        return vendorShortName(vendor, vendorName) + ' ' + name;
+        // "AMD Custom GPU 0405" already names its vendor.
+        const std::string short_ = vendorShortName(vendor, vendorName);
+        if (name.compare(0, short_.size() + 1, short_ + ' ') == 0)
+            return name;
+        return short_ + ' ' + name;
     }
     return std::string();
 }

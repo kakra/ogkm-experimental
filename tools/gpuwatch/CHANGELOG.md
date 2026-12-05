@@ -10,6 +10,11 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+### Changed
+
+- A GPU name that already starts with its vendor ("AMD Custom GPU
+  0405") keeps it once.
+
 ## 2026-12-04
 
 ### Added

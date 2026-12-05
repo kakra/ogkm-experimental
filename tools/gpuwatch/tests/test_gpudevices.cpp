@@ -75,6 +75,9 @@ private slots:
 
         writeFile(root.filePath(QStringLiteral("pci.ids")),
                   "# comment\n"
+                  "1002  Advanced Micro Devices, Inc. [AMD/ATI]\n"
+                  "\t163f  VanGogh [AMD Custom GPU 0405]\n"
+                  "\t7590  Navi 44 [Radeon RX 9060 XT]\n"
                   "10de  NVIDIA Corporation\n"
                   "\t2208  GA102 [GeForce RTX 3080 Ti]\n"
                   "8086  Intel Corporation\n"
@@ -92,6 +95,9 @@ private slots:
         QCOMPARE(str(pciDeviceName(ids, 0x8086, 0x3e93)), QStringLiteral("Intel CoffeeLake-S GT1"));
         QCOMPARE(str(pciDeviceName(ids, 0x10de, 0x2208)), QStringLiteral("NVIDIA GeForce RTX 3080 Ti"));
         QCOMPARE(str(pciDeviceName(ids, 0x8086, 0x9999)), QString());
+        QCOMPARE(str(pciDeviceName(ids, 0x1002, 0x7590)), QStringLiteral("AMD Radeon RX 9060 XT"));
+        // The Steam Deck's name has the vendor in it already.
+        QCOMPARE(str(pciDeviceName(ids, 0x1002, 0x163f)), QStringLiteral("AMD Custom GPU 0405"));
         QCOMPARE(str(pciDeviceName(ids, 0x1002, 0x1234)), QString());
         QCOMPARE(str(pciDeviceName(ids + "-missing", 0x8086, 0x3e92)), QString());
     }
