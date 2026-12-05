@@ -2919,24 +2919,51 @@ void GpuView::buildCards()
         QString tip = tr("CPU package power (RAPL)");
         if (!m_recorder->cpu().sensors().hasPower())
             tip += QLatin1Char('\n') + wrapText(raplHint());
+        // An AMD APU: the GPU is its GFX block, the whole chip beside it.
+        const bool socket = gpu && hasGpu(GpuQuantity::SocketPower);
+        const QString gpuTip = intel    ? tr("GPU power (RAPL uncore)")
+                               : socket ? tr("GPU power: the APU's GFX block (gpu_metrics)")
+                                        : tr("GPU board power");
+        const QString socketTip = tr("APU power: CPU, GPU and the rest of the chip (gpu_metrics). The power cap "
+                                     "holds for it, not for the GPU alone.");
         if (gpu && cpu) {
             card->chart()->addSeries({m_recorder->cpu().power(), Category::Clock, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_recorder->cpu().power();
-            card->setSeriesKeys(tr("GPU"), intel ? tr("GPU power (RAPL uncore)") : tr("GPU board power"), tr("CPU"),
-                                Category::Clock, tip);
+            card->setSeriesKeys(tr("GPU"), gpuTip, tr("CPU"), Category::Clock, tip);
         } else if (!gpu) {
             card->setToolTip(tip);
         }
+        if (socket) {
+            SeriesStore *store = bind(card, GpuQuantity::SocketPower, Category::FanAlt);
+            if (cpu) {
+                card->setThirdKey(tr("APU"), Category::FanAlt, socketTip);
+            } else {
+                m_averages.back().second = store;
+                card->setSeriesKeys(tr("GPU"), gpuTip, tr("APU"), Category::FanAlt, socketTip);
+            }
+        }
         // hwmon reports power in µW with 1 mW steps here: one decimal.
         const int cpuSlot = gpu ? 1 : 0;
-        m_valueUpdaters.push_back([this, card, power, cap, cpu, cpuSlot]() {
+        m_valueUpdaters.push_back([this, card, power, cap, cpu, cpuSlot, socket]() {
             if (power) {
                 const double v = smooth("power", gpuValue(GpuQuantity::Power), m_sampleNs);
                 const double c = cap ? gpuValue(GpuQuantity::PowerCap) : NAN;
-                if (!std::isnan(c))
-                    card->chart()->setRange(0, std::ceil(c * 1.08 / 50) * 50, tr("W"));
+                if (!std::isnan(c)) {
+                    // A handheld's 15 W in steps of 5, a dGPU's in steps of 50.
+                    const double step = c < 50 ? 5 : 50;
+                    card->chart()->setRange(0, std::ceil(c * 1.08 / step) * step, tr("W"));
+                }
                 card->setValue(number(v, 1), tr("W"));
-                card->setValueNote(0, std::isnan(c) ? QString() : tr("%1 W cap").arg(number(c)));
+                card->setValueNote(0, std::isnan(c) ? QString()
+                                      : socket      ? tr("APU cap %1 W").arg(number(c))
+                                                    : tr("%1 W cap").arg(number(c)));
+            }
+            if (socket) {
+                const QString value = number(smooth("socketpower", gpuValue(GpuQuantity::SocketPower), m_sampleNs), 1);
+                if (cpu)
+                    card->setThirdValue(value, tr("W"));
+                else
+                    card->setSecondValue(value, tr("W"));
             }
             if (cpu) {
                 const QString value = number(smooth("cpupower", m_recorder->cpu().last().power, m_sampleNs), 1);
@@ -3039,6 +3066,12 @@ void GpuView::buildCards()
                 card->setSeriesKeys(tr("GPU"), tr("GPU temperature"), tr("Memory"),
                                     Category::FanAlt, tr("Memory temperature"));
             }
+        }
+        // The hottest spot of the die in the GPU value's tooltip.
+        if (gpu && hasGpu(GpuQuantity::HotspotTemp)) {
+            m_averages.back().extra = [this](int value) {
+                return value == 0 ? tr("Hotspot: %1 °C").arg(number(gpuValue(GpuQuantity::HotspotTemp), 0)) : QString();
+            };
         }
         card->chart()->setRange(20, 100, tr("°C"));
         m_valueUpdaters.push_back([this, card, gpuTemp, mem, cpu]() {
