@@ -9,6 +9,7 @@
 #include <QActionGroup>
 #include <QSignalBlocker>
 #include <QDateTime>
+#include <QLocale>
 #include <QUrl>
 #include <QFileInfo>
 #include <QDir>
@@ -33,6 +34,7 @@
 #include <QEvent>
 #include <QFrame>
 #include <QGridLayout>
+#include <QBoxLayout>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -306,6 +308,47 @@ QString number(double v, int decimals = 0)
 {
     return std::isnan(v) ? QStringLiteral("–") : QString::number(v, 'f', decimals);
 }
+
+// Lays a row of widgets out side by side while the view's scroll area is
+// wide enough for that, else one under the other, so a narrow window does
+// not scroll sideways.
+class SideBySide : public QObject
+{
+public:
+    SideBySide(QBoxLayout *row, QWidget *view)
+        : QObject(view)
+        , m_row(row)
+        , m_view(view)
+    {
+        view->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        if (event->type() == QEvent::Resize || event->type() == QEvent::Show)
+            apply();
+        return false;
+    }
+
+private:
+    void apply()
+    {
+        // The width it needs side by side, known while it is.
+        if (m_row->direction() == QBoxLayout::LeftToRight)
+            m_need = m_view->minimumSizeHint().width();
+        const QWidget *room = m_view->parentWidget() ? m_view->parentWidget() : m_view;
+        const bool wide = room->width() >= m_need;
+        if (wide == (m_row->direction() == QBoxLayout::LeftToRight))
+            return;
+        m_row->setDirection(wide ? QBoxLayout::LeftToRight : QBoxLayout::TopToBottom);
+        m_row->setSpacing(wide ? 32 : 16);
+    }
+
+    QBoxLayout *m_row;
+    QWidget *m_view;
+    int m_need = 0;
+};
 
 // A data rate in MB/s with one decimal; a fixed unit, as a switching one
 // would make the number jump.
@@ -1427,8 +1470,12 @@ void GpuView::buildDetails()
         const AverageSource &a = *it;
         std::vector<DetailView::Series> series;
         if (a.counter) {
-            for (const auto &src : m_counters)
-                series.push_back({src.name, &src.counter->store, a.unit, 1, true});
+            for (const auto &src : m_counters) {
+                DetailView::Series one{src.name, &src.counter->store, a.unit, 1, true};
+                for (const auto &e : src.counter->entries)
+                    one.parts.emplace_back(QString::fromStdString(e->name), &e->store);
+                series.push_back(std::move(one));
+            }
         } else {
             const QStringList names = a.card->seriesNames();
             series.push_back({names.value(0), a.stores.front(), a.unit, a.decimals, false, a.scale});
@@ -1509,7 +1556,10 @@ void GpuView::buildDetails()
         auto *detail = new DetailView(a.card, std::move(series), this);
         detail->card()->chart()->setShowAverage(m_showAverage);
         auto *scroll = new QScrollArea(this);
-        scroll->setWidget(memory ? buildMemoryPage(detail) : media ? buildMediaPage(detail) : detail);
+        scroll->setWidget(memory  ? buildMemoryPage(detail)
+                          : media ? buildMediaPage(detail)
+                          : a.counter ? buildDriverEventsPage(detail)
+                                      : detail);
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
         m_pages->addWidget(scroll);
@@ -2384,6 +2434,92 @@ QWidget *GpuView::buildMediaPage(DetailView *detail)
     return detail;
 }
 
+QWidget *GpuView::buildDriverEventsPage(DetailView *detail)
+{
+    // Left of the table: each counter of the files, as the chart and the
+    // table only show their sums.
+    // The files side by side, so the page keeps its height; the fixes
+    // first, as on the card.
+    auto *page = new QWidget(detail);
+    auto *row = new QHBoxLayout(page);
+    row->setContentsMargins(0, 4, 0, 0);
+    row->setSpacing(32);
+    std::vector<const CounterSource *> sources;
+    for (const auto &src : m_counters)
+        sources.push_back(&src);
+    std::stable_partition(sources.begin(), sources.end(),
+                          [](const CounterSource *s) { return s->name == QLatin1String("fix_hits"); });
+    for (const CounterSource *source : sources) {
+        const CounterSource &src = *source;
+        auto *column = new QWidget(page);
+        auto *box = new QVBoxLayout(column);
+        box->setContentsMargins(0, 0, 0, 0);
+        box->setSpacing(0);
+        const bool fix = src.name == QLatin1String("fix_hits");
+        EventTable t;
+        t.counter = src.counter;
+        t.table = new ProcessTable({src.name, tr("Total"), tr("Last 10 s"), tr("Bytes"), tr("Last hit")},
+                                   fix ? tr("The fixes of the series that took their path since the driver "
+                                            "was loaded, from /proc/driver/nvidia/fix_hits: how often, the "
+                                            "bytes involved and when last.")
+                                       : tr("The kinds of video memory pressure the driver counted since it "
+                                            "was loaded, from /proc/driver/nvidia/vram_pressure: how often, "
+                                            "the bytes involved and when last."),
+                                   column);
+        t.table->setEmptyText(fix ? tr("No fix took its path since the driver was loaded.")
+                                  : tr("No video memory pressure since the driver was loaded."));
+        t.idle = new QLabel(column);
+        t.idle->setWordWrap(true);
+        t.idle->setEnabled(false);      // muted
+        box->addWidget(t.table);
+        box->addSpacing(8);
+        box->addWidget(t.idle);
+        box->addStretch(1);
+        row->addWidget(column, 1);
+        m_eventTables.push_back(t);
+    }
+    detail->setBesideTable(page);
+    new SideBySide(row, detail);
+    updateDriverEvents(monotonicNs());
+    return detail;
+}
+
+void GpuView::updateDriverEvents(int64_t now)
+{
+    if (m_eventTables.empty())
+        return;
+    const QDateTime wall = QDateTime::currentDateTime();
+    for (const EventTable &t : m_eventTables) {
+        std::vector<QStringList> rows;
+        QStringList idle;
+        for (const auto &e : t.counter->entries) {
+            const QString name = QString::fromStdString(e->name);
+            if (e->count == 0) {
+                idle << name;
+                continue;
+            }
+            double recent = 0;
+            const auto &t0 = e->store.tier(0);
+            for (auto it = t0.rbegin(); it != t0.rend() && now - it->end_ns < 10'000'000'000LL; ++it)
+                recent += it->sum;
+            // The driver's clock is CLOCK_MONOTONIC, as is now.
+            QString last = QStringLiteral("–");
+            if (e->last_ns > 0) {
+                const QDateTime at = wall.addMSecs(-(now - int64_t(e->last_ns)) / 1'000'000);
+                last = QLocale().toString(at, at.date() == wall.date() ? QStringLiteral("HH:mm:ss")
+                                                                       : QStringLiteral("dd.MM. HH:mm:ss"));
+            }
+            rows.push_back({name, QString::number(e->count),
+                            recent > 0 ? QStringLiteral("+%1").arg(recent, 0, 'f', 0) : QStringLiteral("–"),
+                            e->bytes > 0 ? QLocale().formattedDataSize(qint64(e->bytes)) : QStringLiteral("–"),
+                            last});
+        }
+        t.table->setRows(rows);
+        t.idle->setText(idle.isEmpty() ? QString() : tr("Not hit: %1").arg(idle.join(QStringLiteral(", "))));
+        t.idle->setVisible(!idle.isEmpty());
+    }
+}
+
 void GpuView::updateMediaClients()
 {
     if (!m_mediaClients)
@@ -2913,12 +3049,28 @@ QString GpuView::ledToolTip(int item) const
                 ? tr("Counts each time one of the series' fixes took its path, i.e. a case the "
                      "unpatched driver would have handled wrongly happened. Lights while a "
                      "counter in /proc/driver/nvidia/fix_hits increases; the Driver events page "
-                     "shows which.")
+                     "lists each counter.")
                 : tr("Counts video memory pressure: refused video memory allocations, retries "
                      "with smaller pages, fallbacks to system memory and failed maps, from "
                      "/proc/driver/nvidia/vram_pressure. Lights while a counter increases; "
                      "frequent activity means video memory is full.");
-        return describe(tr("%1: counters increased\n%2").arg(src.name, wrapText(what)), src.counter->activity);
+        // The counters that grew lately, the latest first.
+        std::vector<const DriverCounters::Entry *> hit;
+        for (const auto &e : src.counter->entries) {
+            if (e->last_ns > 0)
+                hit.push_back(e.get());
+        }
+        std::sort(hit.begin(), hit.end(), [](auto *a, auto *b) { return a->last_ns > b->last_ns; });
+        QString latest;
+        const QDateTime wall = QDateTime::currentDateTime();
+        for (size_t i = 0; i < hit.size() && i < 3; ++i) {
+            const QDateTime at = wall.addMSecs(-(now - int64_t(hit[i]->last_ns)) / 1'000'000);
+            latest += tr("\n%1: last at %2, %3 in total")
+                          .arg(QString::fromStdString(hit[i]->name), QLocale().toString(at, QStringLiteral("HH:mm:ss")))
+                          .arg(hit[i]->count);
+        }
+        return describe(tr("%1: counters increased\n%2%3").arg(src.name, wrapText(what), latest),
+                        src.counter->activity);
     }
     return {};
 }
@@ -3418,6 +3570,7 @@ void GpuView::sample(int64_t now)
     updateAverages(now);
     if (const int page = m_pages->currentIndex(); page > 0 && size_t(page - 1) < m_details.size())
         m_details[size_t(page - 1)]->refreshLive(now);
+    updateDriverEvents(now);
     if (!m_counters.empty()) {
         // Events of the last 10 s, per source: a figure per bar series.
         SensorCard *card = m_counters.front().card;

@@ -214,6 +214,17 @@ private:
     // engines left of its table.
     QWidget *buildMediaPage(DetailView *detail);
     void updateMediaClients();
+    // The Driver events page: each counter of the files left of its
+    // table, with its total, its events of the last 10 s and its last hit.
+    QWidget *buildDriverEventsPage(DetailView *detail);
+    void updateDriverEvents(int64_t now);
+    struct EventTable
+    {
+        const DriverCounters::Counter *counter = nullptr;
+        ProcessTable *table = nullptr;
+        QLabel *idle = nullptr;     // the counters at 0
+    };
+    std::vector<EventTable> m_eventTables;
     void updateNvmlMediaClients();
     // Shows the Media card while a video engine works (active) and for
     // half a minute after.

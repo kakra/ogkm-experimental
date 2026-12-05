@@ -7,6 +7,7 @@
 #include <QWidget>
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 #include "statestrip.h"
@@ -41,6 +42,9 @@ public:
         // Which way is better, for the row's colour when its means show a
         // trend (see trend::judge); °C rows are lower-is-better unless set.
         trend::Direction direction = trend::Direction::Neutral;
+        // A counter's parts, each with its own events per sample: the
+        // crosshair's tooltip lists those with events under the series.
+        std::vector<std::pair<QString, const SeriesStore *>> parts = {};
     };
 
     DetailView(SensorCard *overview, std::vector<Series> series, QWidget *parent = nullptr);

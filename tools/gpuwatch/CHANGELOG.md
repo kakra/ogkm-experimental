@@ -23,6 +23,11 @@ written, also covers everything gpuwatch had before.
   the highest clock from `pp_dpm_sclk`.
 - `--sys DIR` reads the GPUs, CPU and fans from a copy of another
   machine's sysfs.
+- The Driver events page lists each counter of `fix_hits` and
+  `vram_pressure` left of its table: its total, its events of the last
+  10 s, its bytes and its last hit. The crosshair's tooltip names the
+  counters behind the events, and the tooltip of the FIX and VRAM LEDs
+  the three latest hits. Before, only the sum per file was shown.
 
 ### Changed
 

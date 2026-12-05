@@ -164,7 +164,11 @@ hwmon patch:
 
 The ogkm series also adds `/proc/driver/nvidia/vram_pressure` and
 `/proc/driver/nvidia/fix_hits`; their counters are summed per file and shown
-as Driver events. The GPU name, device minor, VBIOS and driver version come
+as Driver events. The Driver events page also lists each counter left of
+its table, with its total since the driver was loaded, its events of the
+last 10 s, its bytes and the time of its last hit (the counters at 0 in a
+line below), and the crosshair's tooltip names the counters behind the
+events at that time. The GPU name, device minor, VBIOS and driver version come
 from `/proc/driver/nvidia/gpus/<pci-address>/information` and
 `/proc/driver/nvidia/version`. The PCIe link badge reads
 `current_link_speed` and `current_link_width` of the PCI device in sysfs.
@@ -409,7 +413,7 @@ Two further LEDs belong to the ogkm series rather than NVML:
 | LED | Source | Meaning |
 |---|---|---|
 | VRAM | `/proc/driver/nvidia/vram_pressure` | Lights while a counter increases: refused video memory allocations, retries with smaller pages, fallbacks to system memory, failed maps. Frequent activity means video memory is full; the Driver events and Memory pages show which counters and how much. |
-| FIX | `/proc/driver/nvidia/fix_hits` | Lights while a counter increases: one of the series' fixes took its path, i.e. a case happened that the unpatched driver would have handled wrongly. See the Driver events page for which. |
+| FIX | `/proc/driver/nvidia/fix_hits` | Lights while a counter increases: one of the series' fixes took its path, i.e. a case happened that the unpatched driver would have handled wrongly. The Driver events page lists each fix, the LED's tooltip the latest. |
 
 ## Frame data (Vulkan layer)
 

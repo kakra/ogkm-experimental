@@ -406,8 +406,15 @@ QString DetailView::describe(double age) const
             return tr("%1: %2 events").arg(s.name).arg(b->sum, 0, 'f', 0);
         return QStringLiteral("%1: %2 %3").arg(s.name, format(b->avg() * s.scale, s.decimals), s.unit);
     };
-    for (const Series &s : m_series)
+    for (const Series &s : m_series) {
         lines << value(s);
+        // Which parts the events were, indented under it.
+        for (const auto &[name, store] : s.parts) {
+            const Bucket *b = store->bucketAt(now, int64_t(age * 1e9));
+            if (b && !b->empty() && b->sum > 0)
+                lines << tr("  · %1: %2").arg(name).arg(b->sum, 0, 'f', 0);
+        }
+    }
     if (m_ref >= 0)
         lines << value(m_refs[size_t(m_ref)].value);
     if (m_strip) {
