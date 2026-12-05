@@ -2,6 +2,7 @@
 #include "amdgpu.h"
 
 #include <algorithm>
+#include <fstream>
 #include <initializer_list>
 #include <ctime>
 
@@ -29,6 +30,16 @@ void AmdGpu::addMetric(Metric metric, const char *type, const char *label, const
 }
 
 namespace {
+
+// A number in a sysfs file, -1 if it cannot be read.
+double readFileNumber(const std::string &path)
+{
+    std::ifstream f(path);
+    double v = -1;
+    if (!(f >> v))
+        return -1;
+    return v;
+}
 
 // The busiest of the engines, 0 for those the clients did not name; NaN
 // before there is a share.
@@ -84,9 +95,22 @@ bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::stri
     }
     m_busy = -1;
     m_busyReads.clear();
-    for (const HwmonSensor &s : m_device.sensors()) {
+    // An APU's memory: the carveout and GTT together.
+    m_carveoutUsed = m_carveoutTotal = -1;
+    m_gttUsed = pciDir + "/mem_info_gtt_used";
+    m_gttTotal = pciDir + "/mem_info_gtt_total";
+    const bool apuMemory = metrics && m_metrics.integrated() && readFileNumber(m_gttUsed) >= 0
+                           && readFileNumber(m_gttTotal) >= 0;
+    const auto &device = m_device.sensors();
+    for (size_t i = 0; i < device.size(); ++i) {
+        HwmonSensor s = device[i];
         if (s.type == "busy" && s.label == "gpu")
             m_busy = int(m_sensors.size());
+        if (apuMemory && s.type == "vram") {
+            // Kept under a name no card looks for.
+            (s.label == "used" ? m_carveoutUsed : m_carveoutTotal) = int(i);
+            s.label = "carveout-" + s.label;
+        }
         if (s.type == "busy" || s.type == "vram")
             m_sensors.push_back(s);
     }
@@ -97,6 +121,12 @@ bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::stri
     }
     if (metrics && !memClock && !std::isnan(m_metrics.memClock))
         addMetric(Metric::MemClock, "freq", "mem", "MHz");
+    if (m_carveoutUsed >= 0) {
+        addMetric(Metric::ApuMemUsed, "vram", "used", "GiB");
+    }
+    if (m_carveoutTotal >= 0) {
+        addMetric(Metric::ApuMemTotal, "vram", "total", "GiB");
+    }
 
     // The engines of the user's processes. Those amdgpu names come and go
     // with their use (dec, enc, jpeg only while a video plays), so all
@@ -112,6 +142,14 @@ bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::stri
         addMetric(Metric::EngineCopy, "busy", "copy", "%");
     }
     return true;
+}
+
+double AmdGpu::apuMemory(int carveout, const std::string &gtt) const
+{
+    // The carveout as read, in GiB; GTT's file in bytes.
+    const double c = size_t(carveout) < m_values.size() ? m_values[size_t(carveout)] : NAN;
+    const double g = readFileNumber(gtt);
+    return g < 0 || std::isnan(c) ? NAN : c + g / double(1u << 30);
 }
 
 void AmdGpu::read(std::vector<double> &values)
@@ -156,6 +194,8 @@ void AmdGpu::readAt(std::vector<double> &values, int64_t now_ns)
         case Metric::EngineRender: values.push_back(busiest(*m_totals, {"gfx", "compute"})); break;
         case Metric::EngineVideo: values.push_back(busiest(*m_totals, {"dec", "enc", "jpeg"})); break;
         case Metric::EngineCopy: values.push_back(busiest(*m_totals, {"dma"})); break;
+        case Metric::ApuMemUsed: values.push_back(apuMemory(m_carveoutUsed, m_gttUsed)); break;
+        case Metric::ApuMemTotal: values.push_back(apuMemory(m_carveoutTotal, m_gttTotal)); break;
         }
     }
 }

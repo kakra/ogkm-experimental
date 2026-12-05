@@ -28,7 +28,10 @@
 //   gpu_metrics and the chip's is "socket"; power1_cap stays the cap,
 //   which holds for the chip.
 // - gpu_busy_percent, mem_busy_percent and mem_info_vram_used/total from
-//   the PCI device directory. gpu_busy_percent is the firmware's share of
+//   the PCI device directory. An APU's VRAM is a carveout of the RAM
+//   (the Steam Deck's 1 GiB) that games fill and then spill into GTT,
+//   RAM the GPU maps: there "vram" is the sum of both (mem_info_gtt_*),
+//   so a full carveout does not look like full memory. gpu_busy_percent is the firmware's share of
 //   the moment on some GPUs (the Steam Deck's jumps between 34 and 100 %
 //   from one read to the next under a steady load): it is averaged over
 //   the last second (kBusyWindowNs).
@@ -66,9 +69,11 @@ public:
     const AmdGpuMetrics &metrics() const { return m_metrics; }
 
 private:
-    enum class Metric { GfxPower, SocketPower, MemClock, EngineRender, EngineVideo, EngineCopy };
+    enum class Metric { GfxPower, SocketPower, MemClock, EngineRender, EngineVideo, EngineCopy, ApuMemUsed, ApuMemTotal };
 
     void addMetric(Metric metric, const char *type, const char *label, const char *unit);
+    // An APU's carveout (index in m_values) and its GTT file together, GiB.
+    double apuMemory(int carveout, const std::string &gtt) const;
 
     HwmonDevice m_hwmon, m_device;
     std::vector<HwmonSensor> m_sensors;
@@ -80,6 +85,9 @@ private:
     std::vector<Metric> m_metricSensors;    // after the hwmon and device sensors
     std::unique_ptr<DrmClients> m_clients;
     const DrmClients::Totals *m_totals = nullptr;
-    int m_busy = -1;                        // gpu_busy_percent in sensors()
+    int m_busy = -1;
+    // An APU's carveout in m_values, -1 elsewhere, and its GTT files.
+    int m_carveoutUsed = -1, m_carveoutTotal = -1;
+    std::string m_gttUsed, m_gttTotal;                        // gpu_busy_percent in sensors()
     std::deque<std::pair<int64_t, double>> m_busyReads;  // within the window, oldest first
 };

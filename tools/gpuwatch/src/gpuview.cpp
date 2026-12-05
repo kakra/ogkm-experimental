@@ -3259,7 +3259,13 @@ void GpuView::buildCards()
             setAverageSource(card, {m_vramStore}, tr("GiB"), 1, false);
             card->chart()->addSeries({m_recorder->memory().used(), Category::Clock, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_recorder->memory().used();
-            if (total)
+            if (total && m_gpuDevice.integrated && m_gpuDevice.driver == "amdgpu")
+                card->setSeriesKeys(tr("GPU"),
+                                    tr("Memory of the APU's GPU: its VRAM carveout and GTT together, GTT being RAM "
+                                       "the GPU maps. Games fill the carveout and go on in GTT, so a full carveout "
+                                       "is no shortage. GTT is part of the RAM used as well."),
+                                    tr("RAM"), Category::Clock, ramTip);
+            else if (total)
                 card->setSeriesKeys(tr("VRAM"), tr("Video memory used"), tr("RAM"), Category::Clock, ramTip);
             else
                 card->setSeriesKeys(tr("GPU"),

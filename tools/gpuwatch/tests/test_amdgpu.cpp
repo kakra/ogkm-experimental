@@ -121,6 +121,7 @@ private slots:
         const std::pair<const char *, const char *> dev[] = {
             {"gpu_busy_percent", "100"},
             {"mem_info_vram_used", "1064177664"}, {"mem_info_vram_total", "1073741824"},
+            {"mem_info_gtt_used", "1406533632"}, {"mem_info_gtt_total", "8589934592"},
         };
         for (const auto &[file, value] : dev)
             writeFile(pci + QLatin1Char('/') + QLatin1String(file), QByteArray(value) + "\n");
@@ -149,6 +150,9 @@ private slots:
         QVERIFY(near(gpu.value(GpuQuantity::Clock), 1.084));
         QVERIFY(near(gpu.value(GpuQuantity::MemClock), 0.687));
         QVERIFY(near(gpu.value(GpuQuantity::Busy), 100.0));
+        // The carveout full, the game's rest in GTT: both as its memory.
+        QVERIFY(near(gpu.value(GpuQuantity::VramUsed), (1064177664.0 + 1406533632.0) / (1u << 30)));
+        QVERIFY(near(gpu.value(GpuQuantity::VramTotal), 9.0));
         QCOMPARE(gpu.gpuFans(), 0);
     }
 
