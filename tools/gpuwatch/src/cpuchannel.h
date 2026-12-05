@@ -32,13 +32,32 @@ public:
     // Reads everything and adds the values taken at now_ns to the stores;
     // interval_ns as for SeriesStore::add().
     void sample(int64_t now_ns, int64_t interval_ns);
+    // The clock where the application's work is: of the CPU its busiest
+    // thread ran on (-1 for none), else the highest; adds it at now_ns,
+    // after sample(), with the band of the busy CPUs around it.
+    void sampleFocus(int64_t now_ns, int64_t interval_ns, int processor);
+    // The CPU of the last focus clock, -1 when it fell back to the highest.
+    int focusCpu() const { return m_focusCpu; }
+    // MHz: the last focus clock, the mean weighted by each CPU's load,
+    // and the range of the CPUs at kBusyCpu or more; NaN where unknown.
+    double focusClock() const { return m_focusClock; }
+    double loadMeanClock() const { return m_loadMean; }
+    double busyClockMin() const { return m_busyMin; }
+    double busyClockMax() const { return m_busyMax; }
+    // A CPU counts as busy at this share of its time, 0..1: below, its
+    // cpufreq value is a stale or estimated one of a sleeping core.
+    static constexpr double kBusyCpu = 0.2;
 
     // °C
     SeriesStore *packageTemp() const { return m_packageTemp.get(); }
     SeriesStore *maxCoreTemp() const { return m_maxCoreTemp.get(); }
-    // Mean and highest clock in MHz, the mean also in GHz.
+    // Clocks in MHz: the mean weighted by load (the plain mean before
+    // there are loads), the highest, and the focus clock (see
+    // sampleFocus()); the focus clock also in GHz, as a band over the
+    // busy CPUs.
     SeriesStore *clockMean() const { return m_clockMean.get(); }
     SeriesStore *clockMax() const { return m_clockMax.get(); }
+    SeriesStore *clockFocus() const { return m_clockFocus.get(); }
     SeriesStore *clockGhz() const { return m_clockGhz.get(); }
     // W
     SeriesStore *power() const { return m_power.get(); }
@@ -58,7 +77,10 @@ private:
     SystemCpu m_stat;
     CpuSensors::Sample m_last;
     double m_busy = NAN;
-    std::unique_ptr<SeriesStore> m_packageTemp, m_maxCoreTemp, m_clockMean, m_clockMax, m_clockGhz, m_power,
+    double m_loadMean = NAN, m_busyMin = NAN, m_busyMax = NAN, m_focusClock = NAN;
+    int m_focusCpu = -1;
+    std::unique_ptr<SeriesStore> m_packageTemp, m_maxCoreTemp, m_clockMean, m_clockMax, m_clockFocus, m_clockGhz,
+        m_power,
         m_packageThrottle, m_coreThrottle, m_busyStore;
     Activity m_thermal, m_powerLimited;
 };

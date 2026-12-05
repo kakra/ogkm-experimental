@@ -48,6 +48,8 @@ void Recorder::sample(int64_t now, int64_t interval)
         }
     }
     m_frames.sample(now, interval, m_cpu.last(), clock);
+    // The CPU clock where the application's busiest thread runs.
+    m_cpu.sampleFocus(now, interval, m_frames.endedAt() ? -1 : m_frames.cpu().busiestProcessor);
 }
 
 void Recorder::sampleSlow(int64_t now, int64_t interval)
