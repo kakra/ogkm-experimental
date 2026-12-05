@@ -139,6 +139,13 @@ and the RAM still show. What changed is listed in the
 - **Keep above.** A pin button keeps the window above others: on X11 and
   XWayland through the window manager hint, on Wayland under KWin through a
   short KWin script over D-Bus; elsewhere the button is hidden.
+- **Window geometry.** The window comes back with the size, position and
+  maximised state it had at the last end. On X11 and XWayland Qt keeps
+  them; on Wayland under KWin a KWin script that stays loaded while
+  gpuwatch runs moves the window to its kept position and reports the
+  position back over D-Bus, since a Wayland client neither learns nor sets
+  it. A kept position that is no longer on a screen is left to KWin.
+  Elsewhere on Wayland only the size and the maximised state are kept.
 - **Settings.** A page at the bottom of the sidebar, a form whose rows
   share one anchor, labels before it and controls after it, as in the
   desktop's settings: Appearance (the header's buttons, both ways in step,
@@ -729,6 +736,8 @@ Settings are kept in `~/.config/ogkm/gpuwatch.conf`:
 | `decorations` | `client` (default) or `server` |
 | `keepAbove` | `true` or `false` |
 | `gpu` | PCI address of the GPU shown, e.g. `0000:00:02.0` |
+| `window/size`, `window/position`, `window/maximized` | the window on Wayland (position only under KWin), kept by gpuwatch |
+| `window/geometry` | the window on X11, kept by gpuwatch |
 
 The Settings page edits these files and `gpuwatch-sensors.conf` and
 `gpuwatch-layer.conf` (see [Frame data](#frame-data-vulkan-layer)) line by

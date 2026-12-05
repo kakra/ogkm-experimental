@@ -20,6 +20,7 @@ class QStackedWidget;
 class QTimer;
 class Recorder;
 class WindowFrame;
+class WindowGeometry;
 
 // gpuwatch's window: the frame around a view for each GPU, of which it
 // shows one. It owns what all views share: the Recorder with a channel
@@ -68,6 +69,7 @@ public:
 
 protected:
     void changeEvent(QEvent *event) override;
+    void closeEvent(QCloseEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
 
 private:
@@ -91,6 +93,7 @@ private:
     std::vector<GpuView *> m_views;
     GpuView *m_view = nullptr;      // the shown one
     WindowFrame *m_frame = nullptr;
+    WindowGeometry *m_geometry = nullptr;
     KeepAbove *m_keepAbove = nullptr;
     QTimer *m_sampleTimer = nullptr;
     QTimer *m_linkTimer = nullptr;

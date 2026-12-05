@@ -12,6 +12,13 @@ written, also covers everything gpuwatch had before.
 
 ## 2026-12-06
 
+### Added
+
+- The window keeps its size, position and maximised state from one start
+  to the next: on X11 through Qt, on Wayland under KWin through a KWin
+  script that places the window and reports its position back over
+  D-Bus; elsewhere on Wayland the size and maximised state.
+
 ### Changed
 
 - The Memory page shows the counters of `vram_pressure` in an event

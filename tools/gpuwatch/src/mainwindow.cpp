@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "mainwindow.h"
 
+#include <QCloseEvent>
 #include <QEvent>
 #include <QFile>
 #include <QFileInfo>
@@ -20,6 +21,7 @@
 #include "nvmlworker.h"
 #include "recorder.h"
 #include "windowframe.h"
+#include "windowgeometry.h"
 
 namespace {
 
@@ -51,7 +53,9 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
         // Transparent outside the rounded corners.
         setAttribute(Qt::WA_TranslucentBackground);
     }
-    resize(1280, 860);
+    // The kept size and place, at the first start this size.
+    m_geometry = new WindowGeometry(this);
+    m_geometry->restore(QSize(1280, 860));
     m_keepAbove = new KeepAbove(this);
 
     {
@@ -259,6 +263,12 @@ void MainWindow::changeEvent(QEvent *event)
         update();
     }
     QMainWindow::changeEvent(event);
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    m_geometry->save();
+    QMainWindow::closeEvent(event);
 }
 
 void MainWindow::paintEvent(QPaintEvent *event)

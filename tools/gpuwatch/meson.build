@@ -23,14 +23,14 @@ core_lib = static_library('gpuwatch-core',
   files('src/activity.cpp', 'src/amdgpu.cpp', 'src/autopick.cpp', 'src/amdgpumetrics.cpp', 'src/bandfill.cpp', 'src/bottleneck.cpp', 'src/configlines.cpp', 'src/cpuchannel.cpp', 'src/cpusensors.cpp', 'src/drivercounters.cpp', 'src/drmclients.cpp', 'src/ema.cpp', 'src/fanchannel.cpp', 'src/frameclients.cpp',
         'src/framerecorder.cpp', 'src/framering.cpp', 'src/gpuchannel.cpp', 'src/gpudevices.cpp', 'src/gridcolumns.cpp', 'src/gpuinfo.cpp', 'src/gpuquantity.cpp', 'src/hwmon.cpp', 'src/intelgpu.cpp', 'src/labelmode.cpp', 'src/memorychannel.cpp', 'src/memstats.cpp',
         'src/nvml.cpp', 'src/pcilink.cpp', 'src/pressure.cpp', 'src/proccounters.cpp', 'src/recorder.cpp',
-        'src/seriesstore.cpp', 'src/settingsundo.cpp', 'src/statusfit.cpp', 'src/systemfans.cpp', 'src/threadcpu.cpp', 'src/timeaxis.cpp', 'src/trend.cpp', 'src/videoranking.cpp'),
+        'src/seriesstore.cpp', 'src/settingsundo.cpp', 'src/statusfit.cpp', 'src/systemfans.cpp', 'src/threadcpu.cpp', 'src/timeaxis.cpp', 'src/trend.cpp', 'src/videoranking.cpp', 'src/windowplacement.cpp'),
   include_directories : include_directories('layer'),
   dependencies : dl_dep)
 core_dep = declare_dependency(link_with : core_lib, dependencies : dl_dep,
   include_directories : include_directories('src', 'layer'))
 
 moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/gpuview.h', 'src/mainwindow.h', 'src/nvmlworker.h',
-                                      'src/sensorcard.h'),
+                                      'src/sensorcard.h', 'src/windowgeometry.h'),
                       dependencies : qt6_dep)
 
 resources = qt6.compile_resources(sources : files('data/gpuwatch.qrc'))
@@ -42,7 +42,8 @@ executable('gpuwatch',
         'src/gpuview.cpp', 'src/mainwindow.cpp', 'src/processtable.cpp',
         'src/nvmlworker.cpp', 'src/screenshot.cpp', 'src/sensorcard.cpp', 'src/settingspage.cpp',
         'src/sidebar.cpp',
-        'src/statestrip.cpp', 'src/statusleds.cpp', 'src/theme.cpp', 'src/windowframe.cpp'),
+        'src/statestrip.cpp', 'src/statusleds.cpp', 'src/theme.cpp', 'src/windowframe.cpp',
+        'src/windowgeometry.cpp'),
   moc, resources,
   dependencies : [qt6_dep, core_dep],
   cpp_args : ['-DGPUWATCH_VERSION="@0@"'.format(meson.project_version())],

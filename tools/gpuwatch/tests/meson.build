@@ -9,6 +9,16 @@ foreach name : ['activity', 'amdgpu', 'amdgpumetrics', 'autopick', 'bandfill', '
       dependencies : [qt6_test_dep, core_dep]))
 endforeach
 
+# The KWin script also runs in node against a stand-in for KWin's API,
+# where node is installed.
+node = find_program('node', 'nodejs', required : false)
+src = files('test_windowplacement.cpp')
+test('windowplacement',
+  executable('test_windowplacement',
+    src, qt6.compile_moc(sources : src, dependencies : qt6_test_dep),
+    dependencies : [qt6_test_dep, core_dep]),
+  env : node.found() ? ['NODE=' + node.full_path()] : [])
+
 # NVML against a fake library with two GPUs, loaded with dlopen as the
 # real one.
 fake_nvml = shared_module('fakenvml', files('fakenvml.cpp'),
