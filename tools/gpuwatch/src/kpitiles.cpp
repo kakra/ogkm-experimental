@@ -5,12 +5,31 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPainter>
+#include <QTimer>
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <ctime>
 
 #include "sensorcard.h"
 #include "theme.h"
+
+namespace {
+
+int64_t monotonicNow()
+{
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return int64_t(ts.tv_sec) * 1'000'000'000 + ts.tv_nsec;
+}
+
+// Red over the other colours.
+int severity(Category color)
+{
+    return color == Category::Pressure ? 1 : 0;
+}
+
+} // namespace
 
 KpiTile::KpiTile(const QString &label, const QString &toolTip, QWidget *parent)
     : QWidget(parent)
@@ -55,10 +74,13 @@ KpiTile::KpiTile(const QString &label, const QString &toolTip, QWidget *parent)
                       + QFontMetrics(font()).horizontalAdvance(QStringLiteral(" cores"));
     const int detail = QFontMetrics(small).horizontalAdvance(QStringLiteral("needs 1000 frames"));
     setFixedWidth(std::max(value, detail) + 36);
+    m_fade = new QTimer(this);
+    m_fade->setInterval(33);
+    connect(m_fade, &QTimer::timeout, this, &KpiTile::animate);
     applyColors();
 }
 
-void KpiTile::setValue(const QString &value, const QString &unit, const QString &detail, double warn)
+void KpiTile::setValue(const QString &value, const QString &unit, const QString &detail)
 {
     if (m_value->text() != value)
         m_value->setText(value);
@@ -68,10 +90,26 @@ void KpiTile::setValue(const QString &value, const QString &unit, const QString 
     if (m_detail->text() != elided)
         m_detail->setText(elided);
     m_detail->setToolTip(elided != detail ? detail : QString());
-    if (m_warn != warn) {
-        m_warn = warn;
-        applyColors();
+}
+
+void KpiTile::setWarning(int64_t now_ns, bool on)
+{
+    setWarning(now_ns, on, m_warnColor);
+}
+
+void KpiTile::setWarning(int64_t now_ns, bool on, Category color)
+{
+    // The other colours end where this one holds.
+    auto it = std::find_if(m_warnings.begin(), m_warnings.end(), [color](const Warning &w) { return w.color == color; });
+    if (it == m_warnings.end() && on) {
+        const auto at = std::find_if(m_warnings.begin(), m_warnings.end(),
+                                     [color](const Warning &w) { return severity(w.color) > severity(color); });
+        it = m_warnings.insert(at, Warning{color, Glow()});
     }
+    const Warning *held = on ? &*it : nullptr;
+    for (Warning &w : m_warnings)
+        w.glow.update(now_ns, &w == held);
+    animate();
 }
 
 void KpiTile::setDetails(const QString &text)
@@ -88,10 +126,19 @@ void KpiTile::setDetails(const QString &text)
 
 void KpiTile::setWarnColor(Category color)
 {
-    if (color == m_warnColor)
-        return;
     m_warnColor = color;
+}
+
+void KpiTile::animate()
+{
     applyColors();
+    const int64_t now = monotonicNow();
+    const bool fading = std::any_of(m_warnings.begin(), m_warnings.end(),
+                                    [now](const Warning &w) { return w.glow.fading(now); });
+    if (fading && !m_fade->isActive())
+        m_fade->start();
+    else if (!fading)
+        m_fade->stop();
 }
 
 void KpiTile::paintEvent(QPaintEvent *)
@@ -122,11 +169,16 @@ void KpiTile::applyColors()
     set(m_label, theme.muted);
     set(m_unit, theme.muted);
     set(m_detail, theme.muted);
-    // The warning colour mixed into the text colour by its strength.
-    const QColor a = theme.text, b = theme.color(m_warnColor);
-    const float t = float(std::clamp(m_warn, 0.0, 1.0));
-    set(m_value, QColor::fromRgbF(a.redF() + t * (b.redF() - a.redF()), a.greenF() + t * (b.greenF() - a.greenF()),
-                                  a.blueF() + t * (b.blueF() - a.blueF())));
+    // Each warning colour mixed in by its strength, the most severe last.
+    const int64_t now = monotonicNow();
+    QColor c = theme.text;
+    for (const Warning &w : m_warnings) {
+        const QColor b = theme.color(w.color);
+        const float t = float(std::clamp(w.glow.level(now), 0.0, 1.0));
+        c = QColor::fromRgbF(c.redF() + t * (b.redF() - c.redF()), c.greenF() + t * (b.greenF() - c.greenF()),
+                             c.blueF() + t * (b.blueF() - c.blueF()));
+    }
+    set(m_value, c);
 }
 
 FlowLayout::FlowLayout(QWidget *parent, int spacing)

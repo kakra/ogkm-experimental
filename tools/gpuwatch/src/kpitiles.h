@@ -6,24 +6,31 @@
 
 #include <vector>
 
+#include "activity.h"
 #include "theme.h"
 
 class QLabel;
+class QTimer;
 
 // A small card with one figure: a muted label, the value in large with its
 // unit, and a muted line below (e.g. the same figure over 10 s). The value
-// turns to the warning colour when it is worth a look.
+// turns to the warning colour when it is worth a look and fades back
+// after (see Glow).
 class KpiTile : public QWidget
 {
 public:
     KpiTile(const QString &label, const QString &toolTip, QWidget *parent = nullptr);
-    // warn 0..1: how strongly the value shows in the warning colour (see
-    // Glow), 0 neutral.
-    void setValue(const QString &value, const QString &unit, const QString &detail, double warn = 0);
+    void setValue(const QString &value, const QString &unit, const QString &detail);
+    // Whether the value is worth a look now, in the warning colour; it
+    // glows on after and fades back smoothly. A tile can warn in more
+    // than one colour, each with its own glow: red (Pressure) shows over
+    // the others, so it comes at once and fades into what holds.
+    void setWarning(int64_t now_ns, bool on);
+    void setWarning(int64_t now_ns, bool on, Category color);
     // A tooltip that changes with the values, after the fixed one; rich
     // text if it starts with a tag.
     void setDetails(const QString &text);
-    // The warning colour, red (Pressure) unless set.
+    // The colour of setWarning() without one, red (Pressure) unless set.
     void setWarnColor(Category color);
 
 protected:
@@ -32,12 +39,19 @@ protected:
 
 private:
     void applyColors();
+    void animate();
 
     QLabel *m_label = nullptr;
     QLabel *m_value = nullptr;
     QLabel *m_unit = nullptr;
     QLabel *m_detail = nullptr;
-    double m_warn = 0;
+    struct Warning
+    {
+        Category color;
+        Glow glow;
+    };
+    std::vector<Warning> m_warnings;    // the most severe last
+    QTimer *m_fade = nullptr;           // repaints while a glow fades
     Category m_warnColor = Category::Pressure;
     QString m_toolTip;
 };

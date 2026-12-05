@@ -325,7 +325,9 @@ more, when allocations reclaim or compact themselves; a note when no
 2 MiB block is left for huge pages; the block sizes and watermarks in
 the tooltip),
 compaction stalls and THP fallbacks per second (yellow above 0), refaults
-and memory pressure.
+and memory pressure. As the warnings on the Frames page, a tile's colour
+stays at half strength for 5 s after the condition ended and then fades
+back over 2 s; red fades into yellow while that still holds.
 
 The system's fans come from all hwmon devices besides the GPU's, such as
 the board's Super I/O chip (`nct6798`, `it87`). Their channels have no

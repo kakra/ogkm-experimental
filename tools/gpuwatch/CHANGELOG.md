@@ -37,6 +37,11 @@ written, also covers everything gpuwatch had before.
   band over the CPUs busy for 20 % of the time or more; the mean is
   weighted by each CPU's load and has a chart of its own on the CPU
   page.
+- The Memory page's tiles no longer turn yellow or red and back at once:
+  as the Frames page's, the colour stays at half strength for 5 s after
+  the condition ended and then fades back; red fades into yellow while
+  that still holds. The fade of all tiles runs smoothly instead of in the
+  steps of the samples and eases out.
 
 ## 2026-12-04
 

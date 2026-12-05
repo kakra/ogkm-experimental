@@ -339,7 +339,6 @@ private:
     // GPU max, busiest thread, application CPU, waiting for images.
     enum Kpi { Low1, Low01, Slowest, GpuTime, GpuMax, Busiest, ProcessCpu, Waiting };
     std::vector<KpiTile *> m_kpis;
-    Glow m_kpiGlow[8];          // warnings fade back, per tile
     QStackedWidget *m_framesStack = nullptr;
     class NoteCard *m_framesNote = nullptr, *m_bottleneckNote = nullptr;
 

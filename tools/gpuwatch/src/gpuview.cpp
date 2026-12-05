@@ -2550,13 +2550,14 @@ void GpuView::sampleMemory(int64_t now)
     const double thpS = smooth("mem-thp", thp, now);
     const double psiS = smooth("mem-psi", psi, now);
     // Yellow and red by the watermarks of the free memory in blocks of
-    // 32 KiB or more; the huge pages only as a note.
+    // 32 KiB or more; the huge pages only as a note. Red fades into the
+    // yellow when it gets better.
     const MemoryChannel::Level level = m_recorder->memory().level();
-    m_memoryTiles[0]->setWarnColor(level == MemoryChannel::Level::Min ? Category::Pressure : Category::Power);
     m_memoryTiles[0]->setValue(number(fragS, 1), tr("%"),
                                m_recorder->memory().hugeBlocks() ? tr("free in < 32 KiB")
-                                                                 : tr("no 2 MiB block left"),
-                               level == MemoryChannel::Level::Ok ? 0.0 : 1.0);
+                                                                 : tr("no 2 MiB block left"));
+    m_memoryTiles[0]->setWarning(now, level != MemoryChannel::Level::Ok,
+                                 level == MemoryChannel::Level::Min ? Category::Pressure : Category::Power);
     const memstats::Watermarks &wm = m_recorder->memory().watermarks();
     const auto mib = [](uint64_t pages) { return number(double(pages) * 4096 / (1 << 20), 0); };
     const QString marks = wm.ok ? tr("<p>Normal zone: %1 MiB free, %2 MiB of it in blocks of 32 KiB or more; "
@@ -2566,10 +2567,12 @@ void GpuView::sampleMemory(int64_t now)
                                 : QString();
     m_memoryTiles[0]->setDetails(
         marks + tr("<p>Free memory per block size:</p><table cellspacing=\"2\" cellpadding=\"1\">%1</table>").arg(rows));
-    m_memoryTiles[1]->setValue(number(compactS, 1), tr("/s"), tr("over 10 s"), compactS >= 0.05 ? 1.0 : 0.0);
-    m_memoryTiles[2]->setValue(number(thpS, 1), tr("/s"), tr("over 10 s"), thpS >= 0.05 ? 1.0 : 0.0);
-    m_memoryTiles[3]->setValue(number(refaultsS, 1), tr("/s"), tr("cache %1 GiB").arg(number(mem.cache(), 1)),
-                               refaultsS >= kRefaultsPerSecond ? 1.0 : 0.0);
+    m_memoryTiles[1]->setValue(number(compactS, 1), tr("/s"), tr("over 10 s"));
+    m_memoryTiles[1]->setWarning(now, compactS >= 0.05);
+    m_memoryTiles[2]->setValue(number(thpS, 1), tr("/s"), tr("over 10 s"));
+    m_memoryTiles[2]->setWarning(now, thpS >= 0.05);
+    m_memoryTiles[3]->setValue(number(refaultsS, 1), tr("/s"), tr("cache %1 GiB").arg(number(mem.cache(), 1)));
+    m_memoryTiles[3]->setWarning(now, refaultsS >= kRefaultsPerSecond);
     m_memoryTiles[4]->setValue(number(psiS, 1), tr("%"),
                                tr("some; full %1 %").arg(number(smooth("mem-psi-full", 100 * pressure.full, now), 1)));
 }
@@ -3847,8 +3850,8 @@ void GpuView::updateKpis(const FrameClient *c, int64_t now)
         return tr("10 s: %1 %2").arg(fps(v), unit);
     };
     const double mean = m_fpsView->recentMean(now, 60'000'000'000LL);
-    m_kpis[Low1]->setValue(fps(s.low1_60s), tr("fps"), tenSeconds(s.low1_10s, tr("fps")),
-                           m_kpiGlow[Low1].update(now, !std::isnan(mean) && s.low1_60s < 0.5 * mean));
+    m_kpis[Low1]->setValue(fps(s.low1_60s), tr("fps"), tenSeconds(s.low1_10s, tr("fps")));
+    m_kpis[Low1]->setWarning(now, !std::isnan(mean) && s.low1_60s < 0.5 * mean);
     m_kpis[Low01]->setValue(fps(s.low01_60s), tr("fps"),
                         std::isnan(s.low01_60s) ? tr("needs 1000 frames")
                                                 : tenSeconds(s.low01_10s, tr("fps")));
@@ -3894,8 +3897,8 @@ void GpuView::updateKpis(const FrameClient *c, int64_t now)
     m_kpis[Busiest]->setValue(m_frameRecorder->cpu().ok ? number(smooth("kpi-busiest", m_frameRecorder->cpu().busiest, now), 1)
                                        : QStringLiteral("–"),
                               tr("%"),
-                              m_frameRecorder->cpu().ok ? QString::fromStdString(m_frameRecorder->cpu().busiestName) : QString(),
-                              m_kpiGlow[Busiest].update(now, m_frameRecorder->cpu().ok && m_frameRecorder->cpu().busiest > 90));
+                              m_frameRecorder->cpu().ok ? QString::fromStdString(m_frameRecorder->cpu().busiestName) : QString());
+    m_kpis[Busiest]->setWarning(now, m_frameRecorder->cpu().ok && m_frameRecorder->cpu().busiest > 90);
     m_kpis[ProcessCpu]->setValue(m_frameRecorder->cpu().ok ? number(smooth("kpi-process", m_frameRecorder->cpu().process, now), 2)
                                           : QStringLiteral("–"),
                                  tr("cores"), tr("all threads"));
