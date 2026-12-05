@@ -37,6 +37,8 @@ bool AmdGpu::open(const std::string &hwmon, const std::string &pciDir, std::stri
     m_metricsPath = pciDir + "/gpu_metrics";
     m_metricSensors.clear();
     const bool metrics = readAmdGpuMetrics(m_metricsPath, m_metrics);
+    m_readMetrics = metrics;
+    m_reasonMask = metrics && m_metrics.haveThrottle ? amdThrottleReasonMask() : 0;
     // An APU's PPT is the whole chip's: the GPU's own power is in gpu_metrics.
     const bool apuPower = metrics && m_metrics.integrated() && !std::isnan(m_metrics.gfxPower);
 
@@ -105,7 +107,7 @@ void AmdGpu::readAt(std::vector<double> &values, int64_t now_ns)
             busy = sum / double(m_busyReads.size());
         }
     }
-    if (!m_metricSensors.empty() && !readAmdGpuMetrics(m_metricsPath, m_metrics))
+    if (m_readMetrics && !readAmdGpuMetrics(m_metricsPath, m_metrics))
         m_metrics = AmdGpuMetrics();
     for (Metric m : m_metricSensors) {
         switch (m) {
@@ -114,4 +116,10 @@ void AmdGpu::readAt(std::vector<double> &values, int64_t now_ns)
         case Metric::MemClock: values.push_back(m_metrics.memClock); break;
         }
     }
+}
+
+bool AmdGpu::reasons(uint64_t &bits) const
+{
+    bits = m_metrics.haveThrottle ? amdThrottleReasons(m_metrics.throttle) : 0;
+    return m_metrics.haveThrottle;
 }

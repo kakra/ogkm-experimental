@@ -294,6 +294,7 @@ private:
     void addBackgroundAlarms();
     Activity m_layerActivity;
     QString ledToolTip(int item) const;
+    QString amdReasonText(uint64_t bit) const;
 
     // Frames of Vulkan clients, from the gpuwatch layer: the card, the
     // detail page with the client choice, and the views of the chosen

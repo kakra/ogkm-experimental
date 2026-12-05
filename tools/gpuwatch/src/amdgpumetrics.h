@@ -47,6 +47,19 @@ struct AmdGpuMetrics
     bool integrated() const { return format == 2; }
 };
 
+// The SMU_THROTTLER_* bits of a table as the NVML clock event reasons
+// gpuwatch shows (NvmlReason bits):
+// - the power limits (PPT0..3, SPL, FPPT, SPPT, SPPT_APU) and PPM as
+//   SwPowerCap;
+// - the current limits of the voltage regulators (TDC, EDC) and APCC as
+//   BoardLimit;
+// - the temperature limits (TEMP_*) as SwThermal, VRHOT as HwThermal;
+// - PROCHOT, asserted from outside, as HwSlowdown;
+// - FIT, the firmware's limit for the chip's lifetime, as Reliability.
+uint64_t amdThrottleReasons(uint64_t throttle);
+// All NvmlReason bits amdThrottleReasons() gives.
+uint64_t amdThrottleReasonMask();
+
 // Decodes a table; false if it is too short or of a layout gpuwatch does
 // not know.
 bool parseAmdGpuMetrics(const void *data, size_t size, AmdGpuMetrics &out);

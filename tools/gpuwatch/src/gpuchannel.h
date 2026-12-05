@@ -80,6 +80,10 @@ public:
     // P-state, -1 unknown; the reasons 0 or 1 by sample.
     SeriesStore *pstateStore() const { return m_pstateStore.get(); }
     SeriesStore *reasonStore(uint64_t bit) const;
+    // The reasons this GPU reports, NvmlReason bits: all of them once NVML
+    // is Ok, else those of the driver (amdgpu's gpu_metrics), sampled with
+    // the sensors.
+    uint64_t reasonMask() const;
     const Activity &reasonActivity(uint64_t bit) const;
     // PCIe traffic in MB/s, once NVML is Ok; the fans in %.
     SeriesStore *rxStore() const { return m_rxStore.get(); }
@@ -101,6 +105,7 @@ public:
 
 private:
     void bind();
+    void addReasons(int64_t t_ns, bool have, uint64_t bits, int64_t interval_ns);
     void rankVideoProcesses(std::vector<NvmlProcess> processes, int64_t now_ns);
 
     GpuDevice m_device;

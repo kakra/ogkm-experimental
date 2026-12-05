@@ -1699,6 +1699,8 @@ void GpuView::buildDetails()
         for (const auto &r : m_reasonLeds) {
             if (thermalOnly && r.bit != NvmlReason::SwThermal && r.bit != NvmlReason::HwThermal)
                 continue;
+            if (!(m_channel->reasonMask() & r.bit))
+                continue;
             rows.push_back({r.name, r.store, r.color, StateStrip::Row::Kind::Share});
         }
         return rows;
@@ -1707,6 +1709,15 @@ void GpuView::buildDetails()
                                  StateStrip::Row::Kind::PState};
     const StateStrip::Row link{tr("PCIe link"), m_channel->linkStore(), Category::Bus,
                                StateStrip::Row::Kind::Link};
+    if (m_channel->nvmlStatus() != GpuChannel::NvmlStatus::Ok && m_channel->reasonMask()) {
+        // The driver's reasons (amdgpu), without NVML's P-state.
+        for (const QString &page : {tr("Power"), tr("Clocks"), tr("Frames")}) {
+            if (auto *d = find(page))
+                d->addStateStrip(reasons(false));
+        }
+        if (auto *d = find(tr("Temperature")))
+            d->addStateStrip(reasons(true));
+    }
     if (m_channel->nvmlStatus() == GpuChannel::NvmlStatus::Ok) {
         if (auto *d = find(tr("Power")))
             d->addStateStrip(reasons(false));
@@ -1862,7 +1873,7 @@ void GpuView::nvmlOpened(GpuChannel &channel, const QString &name)
     }
     const bool ok = channel.nvmlStatus() == GpuChannel::NvmlStatus::Ok;
     for (const auto &r : m_reasonLeds)
-        m_leds->setLedVisible(r.led, ok);
+        m_leds->setLedVisible(r.led, (channel.reasonMask() & r.bit) != 0);
     if (ok)
         addNvmlCards();
     buildDetails();
@@ -1921,7 +1932,8 @@ void GpuView::buildLeds()
         ReasonLed r{bit, name, description, &m_channel->reasonActivity(bit), -1, m_channel->reasonStore(bit),
                     category};
         r.led = m_leds->addLed(name, shortName, category);
-        m_leds->setLedVisible(r.led, false);    // until NVML is open
+        // Until NVML is open, the driver's (amdgpu) where it has them.
+        m_leds->setLedVisible(r.led, (m_channel->reasonMask() & bit) != 0);
         m_reasonLeds.push_back(std::move(r));
     }
     for (auto &src : m_counters) {
@@ -2594,8 +2606,8 @@ void GpuView::buildSidebarStatus(const std::function<int(const QString &)> &page
     };
     // The reason LEDs under the page of their cause, as their clicks did.
     for (auto &r : m_reasonLeds) {
-        if (m_channel->nvmlStatus() != GpuChannel::NvmlStatus::Ok)
-            break;
+        if (!(m_channel->reasonMask() & r.bit))
+            continue;
         const QString page = r.color == Category::Power         ? tr("Power")
                              : r.color == Category::Temperature ? tr("Temperature")
                                                                 : tr("Clocks");
@@ -2792,6 +2804,33 @@ void GpuView::refreshLeds(int64_t now)
         m_leds->setLevel(m_fanStopLed, m_recorder->fans().stopped().level(now));
 }
 
+QString GpuView::amdReasonText(uint64_t bit) const
+{
+    // As amdThrottleReasons() sorts the firmware's throttle bits.
+    switch (bit) {
+    case NvmlReason::SwPowerCap:
+        return tr("The firmware holds the clocks at a power limit (PPT, on APUs also SPL, fast and slow PPT): "
+                  "the GPU, or on an APU the whole chip, draws what the cap allows.");
+    case NvmlReason::BoardLimit:
+        return tr("The firmware holds the clocks at a current limit of the voltage regulators (TDC, EDC) or "
+                  "for power alignment with the CPU (APCC).");
+    case NvmlReason::SwThermal:
+        return tr("The firmware lowers the clocks to keep a temperature below its limit: the edge, the "
+                  "hotspot, the memory or a voltage regulator. Points to cooling: fan curve, airflow, dust.");
+    case NvmlReason::HwThermal:
+        return tr("A voltage regulator signalled that it is too hot (VRHOT). Should not happen with working "
+                  "cooling.");
+    case NvmlReason::HwSlowdown:
+        return tr("PROCHOT was asserted from outside the GPU, by the board or the CPU, and the clocks cut.");
+    case NvmlReason::Reliability:
+        return tr("The firmware's limit for the chip's lifetime (FIT): the clocks stop below what voltage and "
+                  "temperature would allow.");
+    default:
+        break;
+    }
+    return QString();
+}
+
 QString GpuView::ledToolTip(int item) const
 {
     const int64_t now = monotonicNs();
@@ -2807,10 +2846,15 @@ QString GpuView::ledToolTip(int item) const
         return text;
     };
     for (const auto &r : m_reasonLeds) {
-        if (r.led == item)
-            return describe(tr("Clock event reason: %1 (0x%2)\n%3")
-                                .arg(r.name, QString::number(r.bit, 16), wrapText(r.description)),
-                            *r.activity);
+        if (r.led != item)
+            continue;
+        if (m_channel->nvmlStatus() != GpuChannel::NvmlStatus::Ok) {
+            // amdgpu: what of gpu_metrics' throttle status the LED shows.
+            return describe(tr("Clock event reason: %1\n%2").arg(r.name, wrapText(amdReasonText(r.bit))), *r.activity);
+        }
+        return describe(tr("Clock event reason: %1 (0x%2)\n%3")
+                            .arg(r.name, QString::number(r.bit, 16), wrapText(r.description)),
+                        *r.activity);
     }
     if (item == m_cpuThermLed && item >= 0)
         return describe(tr("CPU thermal throttling\n%1")

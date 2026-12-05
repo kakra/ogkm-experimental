@@ -60,6 +60,11 @@ private slots:
         };
         for (const auto &[file, value] : dev)
             writeFile(pci + QLatin1Char('/') + QLatin1String(file), QByteArray(value) + "\n");
+        // Throttled by PPT0 and the hotspot.
+        writeFile(pci + QStringLiteral("/gpu_metrics"),
+                  QByteArray::fromHex("78000103420057004200400036003d005a001e0000009000ffffffffffffffffaca10067481f0000"
+                                      "180cffffd5091800180000000000180c5b05ea04190019001900190002400000e3050800a000ffff"
+                                      "ffffffffffffffffffffffffffffffffffffffffffffffff1203f4034305ffff0100000010000000"));
 
         GpuDevice d;
         d.pci = "0000:03:00.0";
@@ -88,6 +93,11 @@ private slots:
         QCOMPARE(gpu.gpuFans(), 1);
         QVERIFY(near(gpu.fanPercent().front(), 100.0 * 114 / 255));
         QCOMPARE(gpu.fanStore(0)->tier(0).size(), size_t(1));
+        // The firmware's reasons without NVML.
+        QCOMPARE(gpu.reasonMask(), amdThrottleReasonMask());
+        QVERIFY(gpu.reasonActivity(NvmlReason::SwPowerCap).lastActiveNs() >= 0);
+        QVERIFY(gpu.reasonActivity(NvmlReason::SwThermal).lastActiveNs() >= 0);
+        QVERIFY(gpu.reasonActivity(NvmlReason::BoardLimit).lastActiveNs() < 0);
     }
 
     // A Steam Deck in a game, from its dump: hwmon's power is the whole

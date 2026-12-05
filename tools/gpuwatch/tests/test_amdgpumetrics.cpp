@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "amdgpumetrics.h"
+#include "nvml.h"
 
 namespace {
 
@@ -88,6 +89,22 @@ private slots:
         QVERIFY(!parseAmdGpuMetrics(b.constData(), size_t(b.size()), m));
         QVERIFY(!parseAmdGpuMetrics(b.constData(), 2, m));
         QVERIFY(!readAmdGpuMetrics("/nonexistent/gpu_metrics", m));
+    }
+
+    void mapsTheThrottleBitsToNvmlReasons()
+    {
+        // The RX 9060 XT's: PPT0 and the hotspot.
+        QCOMPARE(amdThrottleReasons(uint64_t(1) | uint64_t(1) << 36), NvmlReason::SwPowerCap | NvmlReason::SwThermal);
+        QCOMPARE(amdThrottleReasons(0), uint64_t(0));
+        QCOMPARE(amdThrottleReasons(uint64_t(1) << 7), NvmlReason::SwPowerCap);   // SPPT_APU
+        QCOMPARE(amdThrottleReasons(uint64_t(1) << 56), NvmlReason::SwPowerCap);  // PPM
+        QCOMPARE(amdThrottleReasons(uint64_t(1) << 17), NvmlReason::BoardLimit);  // TDC_SOC
+        QCOMPARE(amdThrottleReasons(uint64_t(1) << 45), NvmlReason::HwThermal);   // VRHOT1
+        QCOMPARE(amdThrottleReasons(uint64_t(1) << 47), NvmlReason::HwSlowdown);  // PROCHOT_GFX
+        QCOMPARE(amdThrottleReasons(uint64_t(1) << 57), NvmlReason::Reliability); // FIT
+        // Bits the kernel does not define give nothing.
+        QCOMPARE(amdThrottleReasons(uint64_t(1) << 10 | uint64_t(1) << 50 | uint64_t(1) << 63), uint64_t(0));
+        QCOMPARE(amdThrottleReasons(~uint64_t(0)), amdThrottleReasonMask());
     }
 
     void leavesOutAnUnfilledThrottleStatus()

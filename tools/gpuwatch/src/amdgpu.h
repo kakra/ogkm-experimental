@@ -31,6 +31,8 @@
 //   the moment on some GPUs (the Steam Deck's jumps between 34 and 100 %
 //   from one read to the next under a steady load): it is averaged over
 //   the last second (kBusyWindowNs).
+// - why the firmware holds the clocks back, from gpu_metrics, as the NVML
+//   reasons (amdThrottleReasons()).
 class AmdGpu : public GpuSensors
 {
 public:
@@ -45,6 +47,10 @@ public:
     std::string source() const override { return "amdgpu"; }
     std::string dir() const override { return m_hwmon.dir(); }
 
+    // From gpu_metrics where its layout has the throttle status.
+    uint64_t reasonMask() const override { return m_reasonMask; }
+    bool reasons(uint64_t &bits) const override;
+
     // gpu_metrics as of the last read(); format 0 if there is none.
     const AmdGpuMetrics &metrics() const { return m_metrics; }
 
@@ -57,6 +63,8 @@ private:
     std::vector<HwmonSensor> m_sensors;
     std::vector<double> m_values;
     std::string m_metricsPath;
+    bool m_readMetrics = false;     // in every read(): the table is there
+    uint64_t m_reasonMask = 0;
     AmdGpuMetrics m_metrics;
     std::vector<Metric> m_metricSensors;    // after the hwmon and device sensors
     int m_busy = -1;                        // gpu_busy_percent in sensors()

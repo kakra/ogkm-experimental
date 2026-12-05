@@ -115,6 +115,12 @@ void GpuChannel::sample(int64_t now_ns, int64_t interval_ns)
         m_value[q] = raw * gpuQuantityInfo(GpuQuantity(q)).scale;
         m_stores[q]->add(now_ns, m_value[q], interval_ns);
     }
+    // The driver's reasons, where NVML does not give them.
+    if (m_nvmlStatus != NvmlStatus::Ok && m_sensors->reasonMask()) {
+        uint64_t bits = 0;
+        const bool have = m_sensors->reasons(bits);
+        addReasons(now_ns, have, bits, interval_ns);
+    }
     if (!m_pwms.empty()) {
         m_fanPercent.resize(m_pwms.size());
         for (size_t i = 0; i < m_pwms.size(); ++i) {
@@ -159,12 +165,7 @@ void GpuChannel::addNvml(const NvmlSample &s, int64_t interval_ns)
         for (size_t i = 0; i < m_fanStores.size(); ++i)
             m_fanStores[i]->add(s.t_ns, s.fanPercent[i], 4 * interval_ns);
     }
-    for (int i = 0; i < kNvmlReasons; ++i) {
-        const bool on = s.haveReasons && (s.reasons & (uint64_t(1) << i)) != 0;
-        if (s.haveReasons)
-            m_reasonActivity[i].add(s.t_ns, on, interval_ns);
-        m_reasonStores[i]->add(s.t_ns, s.haveReasons ? double(on) : NAN, interval_ns);
-    }
+    addReasons(s.t_ns, s.haveReasons, s.reasons, interval_ns);
     m_pstateStore->add(s.t_ns, s.pstate >= 0 ? double(s.pstate) : NAN, interval_ns);
     const double engines[] = {s.encoderPercent, s.decoderPercent, s.jpegPercent, s.ofaPercent};
     for (int i = 0; i < 4; ++i) {
@@ -197,6 +198,23 @@ void GpuChannel::rankVideoProcesses(std::vector<NvmlProcess> processes, int64_t 
     }
     for (unsigned pid : ended)
         m_videoRanking.drop(pid);
+}
+
+void GpuChannel::addReasons(int64_t t_ns, bool have, uint64_t bits, int64_t interval_ns)
+{
+    for (int i = 0; i < kNvmlReasons; ++i) {
+        const bool on = have && (bits & (uint64_t(1) << i)) != 0;
+        if (have)
+            m_reasonActivity[i].add(t_ns, on, interval_ns);
+        m_reasonStores[i]->add(t_ns, have ? double(on) : NAN, interval_ns);
+    }
+}
+
+uint64_t GpuChannel::reasonMask() const
+{
+    if (m_nvmlStatus == NvmlStatus::Ok)
+        return (uint64_t(1) << kNvmlReasons) - 1;
+    return m_sensors ? m_sensors->reasonMask() : 0;
 }
 
 SeriesStore *GpuChannel::reasonStore(uint64_t bit) const

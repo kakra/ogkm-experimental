@@ -4,6 +4,7 @@
 #include "drmclients.h"
 #include "hwmon.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,16 @@ public:
     // The GPU's clients as of the last read(), null where the source
     // does not read them.
     virtual const DrmClients::Totals *clients() const { return nullptr; }
+    // Where the driver says why the clocks are held back: the reasons it
+    // can report, as NvmlReason bits, 0 where it says none.
+    virtual uint64_t reasonMask() const { return 0; }
+    // The reasons as of the last read(), as NvmlReason bits; false if the
+    // read had none.
+    virtual bool reasons(uint64_t &bits) const
+    {
+        bits = 0;
+        return false;
+    }
 };
 
 // A hwmon device: the nvidia device of the ogkm series.

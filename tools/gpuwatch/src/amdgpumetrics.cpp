@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "amdgpumetrics.h"
 
+#include "nvml.h"
+
 #include <cmath>
 #include <cstring>
 
@@ -53,6 +55,35 @@ uint64_t u64(const unsigned char *p, int offset)
 }
 
 } // namespace
+
+uint64_t amdThrottleReasons(uint64_t t)
+{
+    // SMU_THROTTLER_*_BIT of the kernel's amdgpu_smu.h.
+    const auto bits = [t](int from, int to) {
+        const uint64_t mask = (to - from == 63 ? ~uint64_t(0) : ((uint64_t(1) << (to - from + 1)) - 1)) << from;
+        return (t & mask) != 0;
+    };
+    uint64_t r = 0;
+    if (bits(0, 7) || bits(56, 56))     // PPT0..3, SPL, FPPT, SPPT, SPPT_APU; PPM
+        r |= NvmlReason::SwPowerCap;
+    if (bits(16, 23))                   // TDC_GFX..TDC_CVIP, EDC_CPU, EDC_GFX, APCC
+        r |= NvmlReason::BoardLimit;
+    if (bits(32, 43))                   // TEMP_GPU..TEMP_LIQUID1
+        r |= NvmlReason::SwThermal;
+    if (bits(44, 45))                   // VRHOT0, VRHOT1
+        r |= NvmlReason::HwThermal;
+    if (bits(46, 47))                   // PROCHOT_CPU, PROCHOT_GFX
+        r |= NvmlReason::HwSlowdown;
+    if (bits(57, 57))                   // FIT
+        r |= NvmlReason::Reliability;
+    return r;
+}
+
+uint64_t amdThrottleReasonMask()
+{
+    return NvmlReason::SwPowerCap | NvmlReason::BoardLimit | NvmlReason::SwThermal | NvmlReason::HwThermal
+           | NvmlReason::HwSlowdown | NvmlReason::Reliability;
+}
 
 bool parseAmdGpuMetrics(const void *data, size_t size, AmdGpuMetrics &out)
 {
