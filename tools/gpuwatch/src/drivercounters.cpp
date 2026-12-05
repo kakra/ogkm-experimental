@@ -3,6 +3,40 @@
 
 #include <cmath>
 
+namespace {
+
+DriverCounters::Entry &entryFor(DriverCounters::Counter &c, const std::string &name)
+{
+    for (auto &e : c.entries) {
+        if (e->name == name)
+            return *e;
+    }
+    c.entries.push_back(std::make_unique<DriverCounters::Entry>());
+    c.entries.back()->name = name;
+    return *c.entries.back();
+}
+
+void takeTotals(DriverCounters::Counter &c, const CounterSnapshot &snapshot)
+{
+    for (const auto &r : snapshot.counters) {
+        DriverCounters::Entry &e = entryFor(c, r.name);
+        e.count = r.count;
+        e.bytes = r.bytes;
+        e.last_ns = r.last_ns;
+    }
+}
+
+} // namespace
+
+const DriverCounters::Entry *DriverCounters::Counter::entry(const std::string &name) const
+{
+    for (const auto &e : entries) {
+        if (e->name == name)
+            return e.get();
+    }
+    return nullptr;
+}
+
 void DriverCounters::open(const std::string &dir)
 {
     m_counters.clear();
@@ -15,6 +49,7 @@ void DriverCounters::open(const std::string &dir)
             continue;
         c->haveLast = true;
         c->ok = true;
+        takeTotals(*c, c->last);
         m_counters.push_back(std::move(c));
     }
 }
@@ -27,13 +62,25 @@ void DriverCounters::sample(int64_t now, int64_t interval)
         c->ok = readCounterFile(c->path, cur, error);
         if (!c->ok) {
             c->store.add(now, NAN, interval);
+            for (auto &e : c->entries)
+                e->store.add(now, NAN, interval);
             continue;
         }
+        takeTotals(*c, cur);
         uint64_t sum = 0;
+        std::vector<double> events(c->entries.size(), 0.0);
         if (c->haveLast) {
-            for (const auto &d : diffCounters(c->last, cur))
+            for (const auto &d : diffCounters(c->last, cur)) {
                 sum += d.count;
+                for (size_t i = 0; i < c->entries.size(); ++i) {
+                    if (c->entries[i]->name == d.name)
+                        events[i] = double(d.count);
+                }
+            }
         }
+        // A line missing from this read counts no events.
+        for (size_t i = 0; i < c->entries.size(); ++i)
+            c->entries[i]->store.add(now, events[i], interval);
         c->store.add(now, double(sum), interval);
         c->activity.add(now, sum > 0, interval);
         c->last = std::move(cur);

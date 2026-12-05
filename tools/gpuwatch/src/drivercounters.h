@@ -12,11 +12,24 @@
 
 // The driver's counter files of the ogkm series (vram_pressure,
 // fix_hits) as gpuwatch records them, apart from what a view shows: the
-// events per sample, summed over each file's counters, and whether any
-// grew. They belong to the driver, not to one GPU.
+// events per sample, summed over each file's counters and for each
+// counter alone, and whether any grew. They belong to the driver, not to
+// one GPU.
 class DriverCounters
 {
 public:
+    // One line of a file: a fix or an event kind.
+    struct Entry
+    {
+        std::string name;       // "hwmon_read_retry"
+        SeriesStore store;      // its events per sample
+        // From the latest read: the totals since the module was loaded
+        // and the CLOCK_MONOTONIC time of the last hit, 0 for none.
+        uint64_t count = 0;
+        uint64_t bytes = 0;
+        uint64_t last_ns = 0;
+    };
+
     struct Counter
     {
         std::string name;       // the file's, "fix_hits"
@@ -26,6 +39,10 @@ public:
         Activity activity;      // a counter grew
         CounterSnapshot last;
         bool haveLast = false;
+        // The file's lines in their order; one that appears later (another
+        // module) is added at the end. Their addresses stay.
+        std::vector<std::unique_ptr<Entry>> entries;
+        const Entry *entry(const std::string &name) const;
     };
 
     // The files in dir (normally /proc/driver/nvidia) that can be read

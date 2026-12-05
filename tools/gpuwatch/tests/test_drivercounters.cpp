@@ -46,6 +46,43 @@ private slots:
         counters.sample(2 * kInterval, kInterval);
         QVERIFY(!c.ok);
     }
+
+    void keepsEachCounter()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString fix = dir.filePath(QStringLiteral("fix_hits"));
+        writeFile(fix, "# fix count bytes last_ns now_ns=100\na 5 0 40\nb 1 4096 50\n");
+        DriverCounters counters;
+        counters.open(dir.path().toStdString());
+        QCOMPARE(counters.counters().size(), size_t(1));
+        const DriverCounters::Counter &c = *counters.counters().front();
+        QCOMPARE(c.entries.size(), size_t(2));
+        const DriverCounters::Entry *a = c.entry("a");
+        const DriverCounters::Entry *b = c.entry("b");
+        QVERIFY(a && b);
+        QCOMPARE(a->count, uint64_t(5));
+        QCOMPARE(b->bytes, uint64_t(4096));
+        QCOMPARE(b->last_ns, uint64_t(50));
+
+        // b grows, a stays; c is new and counts from zero.
+        writeFile(fix, "# fix count bytes last_ns now_ns=200\na 5 0 40\nb 3 8192 150\nc 2 0 160\n");
+        counters.sample(kInterval, kInterval);
+        QCOMPARE(c.entries.size(), size_t(3));
+        QCOMPARE(a->store.tier(0).back().last, 0.0);
+        QCOMPARE(b->store.tier(0).back().last, 2.0);
+        QCOMPARE(b->count, uint64_t(3));
+        QCOMPARE(b->last_ns, uint64_t(150));
+        const DriverCounters::Entry *n = c.entry("c");
+        QVERIFY(n);
+        QCOMPARE(n->store.tier(0).back().last, 2.0);
+        QCOMPARE(c.store.tier(0).back().last, 4.0);
+
+        // A failed read leaves a gap in every counter.
+        QFile::remove(fix);
+        counters.sample(2 * kInterval, kInterval);
+        QVERIFY(a->store.tier(0).back().empty());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestDriverCounters)
