@@ -39,12 +39,6 @@ double strength(const StateStrip::Row &row, const Bucket &b, double most)
     return 0;
 }
 
-// Rows that show only where their value is above 0.
-bool sparse(StateStrip::Row::Kind kind)
-{
-    return kind == StateStrip::Row::Kind::Share || kind == StateStrip::Row::Kind::Events;
-}
-
 QString events(double count)
 {
     const long n = std::lround(count);
@@ -96,36 +90,14 @@ StateStrip::StateStrip(const ChartWidget *chart, std::vector<Row> rows, QWidget 
 
 bool StateStrip::updateRows()
 {
-    const double span = m_chart->timeAxis().span;
-    const int64_t now = m_chart->now();
-    std::vector<size_t> visible;
-    for (size_t i = 0; i < m_rows.size(); ++i) {
-        const Row &row = m_rows[i];
-        bool any = false;
-        for (const Part &part : row.parts) {
-            part.store->forEachNewestFirst([&](const Bucket &b, int) {
-                if (!any && !b.empty() && double(now - b.end_ns) / 1e9 <= span)
-                    any = b.max > 0;
-            });
-        }
-        if (!row.parts.empty()) {
-            if (any)
-                visible.push_back(i);
-            continue;
-        }
-        row.store->forEachNewestFirst([&](const Bucket &b, int) {
-            if (any || b.empty() || double(now - b.end_ns) / 1e9 > span)
-                return;
-            // Shares and events count when nonzero; states always have
-            // something.
-            any = !sparse(row.kind) || b.max > 0;
-        });
-        if (any)
-            visible.push_back(i);
-    }
-    if (visible == m_visible)
+    // Every row stays, with or without something to show in view, so the
+    // page keeps its layout; the caller leaves out rows without a source.
+    if (m_laidOut)
         return false;
-    m_visible = std::move(visible);
+    m_laidOut = true;
+    m_visible.resize(m_rows.size());
+    for (size_t i = 0; i < m_rows.size(); ++i)
+        m_visible[i] = i;
     setFixedHeight(int(m_visible.size()) * (kRow + kGap));
     updateGeometry();
     return true;

@@ -41,6 +41,44 @@ private slots:
         QVERIFY(strip.toolTipAt(0.1).startsWith(QStringLiteral("<table cellspacing=\"0\" cellpadding=\"1\"><tr><td style=\"color:%1\">").arg(brakeColor)));
         QVERIFY(strip.toolTipAt(0.6).startsWith(QStringLiteral("<table cellspacing=\"0\" cellpadding=\"1\"><tr><td style=\"color:%1\">").arg(limitColor)));
     }
+
+    // Every row stays, with nothing in view or with an empty store, so
+    // the strip keeps its height.
+    void rowsStayWithNothingInView()
+    {
+        ChartWidget chart;
+        SeriesStore share, events, empty;
+        const int64_t t0 = 100 * kSecond;
+        for (int i = 0; i < 10; ++i) {
+            share.add(t0 + i * kSecond, 0, kSecond);
+            events.add(t0 + i * kSecond, 0, kSecond);
+        }
+        chart.setNow(t0 + 10 * kSecond);
+        StateStrip strip(&chart, {{QStringLiteral("share"), &share, Category::Clock, StateStrip::Row::Kind::Share},
+                                  {QStringLiteral("events"), &events, Category::Pressure, StateStrip::Row::Kind::Events},
+                                  {QStringLiteral("empty"), &empty, Category::Clock, StateStrip::Row::Kind::Share}});
+        QVERIFY(strip.updateRows());
+        QVERIFY(!strip.isEmpty());
+        const int height = strip.height();
+        QVERIFY(height > 0);
+
+        // A share and events come into view and go out of it again: the
+        // height does not change.
+        share.add(t0 + 10 * kSecond, 0.5, kSecond);
+        events.add(t0 + 10 * kSecond, 3, kSecond);
+        chart.setNow(t0 + 11 * kSecond);
+        QVERIFY(!strip.updateRows());
+        QCOMPARE(strip.height(), height);
+        chart.setNow(t0 + 100000 * kSecond);
+        QVERIFY(!strip.updateRows());
+        QCOMPARE(strip.height(), height);
+
+        // Without rows (no source) the strip is empty.
+        StateStrip none(&chart, {});
+        none.updateRows();
+        QVERIFY(none.isEmpty());
+        QCOMPARE(none.height(), 0);
+    }
 };
 
 QTEST_MAIN(TestStateStrip)

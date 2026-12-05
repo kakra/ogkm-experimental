@@ -1805,7 +1805,7 @@ void GpuView::buildDetails()
     if (auto *d = find(tr("PCIe")))
         d->addStateStrip({link});
     // An event strip under the video memory: a row per counter of
-    // vram_pressure, shown while it counted in view. The fixes have
+    // vram_pressure, empty where it did not count. The fixes have
     // little to do with memory and stay on the Driver events page.
     if (auto *d = find(tr("Memory"))) {
         std::vector<StateStrip::Row> rows;

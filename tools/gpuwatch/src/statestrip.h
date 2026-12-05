@@ -19,7 +19,8 @@ class SeriesStore;
 // Thin bands on the time axis of a chart, one per state: the share of
 // time a kind of clock event reason was active, the performance state or the PCIe
 // link; or one per event counter, marking when it counted (an event
-// strip). Only rows with something to show in the visible span are drawn.
+// strip). Every row is drawn, empty where it has nothing in view, so the
+// strip keeps its height; rows without a source are not given to it.
 class StateStrip : public QWidget
 {
 public:
@@ -57,7 +58,7 @@ public:
     // Draws on the time axis and "now" of chart.
     StateStrip(const ChartWidget *chart, std::vector<Row> rows, QWidget *parent = nullptr);
 
-    // Rechecks which rows have something to show; true if that changed.
+    // Lays out the rows on the first call; true if the height changed.
     bool updateRows();
     bool isEmpty() const { return m_visible.empty(); }
     // A vertical line at this age (s), NaN for none.
@@ -83,6 +84,7 @@ private:
     const ChartWidget *m_chart;
     std::vector<Row> m_rows;
     std::vector<size_t> m_visible;
+    bool m_laidOut = false;
     double m_crosshair = std::nan("");
     std::vector<std::vector<Part>> m_stacks;   // per row
     void paintStack(QPainter &p, const Theme &theme, size_t row, int y);

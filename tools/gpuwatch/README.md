@@ -43,11 +43,14 @@ and the RAM still show. What changed is listed in the
   the clock event reasons (Power, Clocks; only the thermal ones on
   Temperature) in a row per kind (see below), the performance state (Clocks, Utilization) and the PCIe
   link generation (PCIe). On the Memory page an event strip shows a row
-  per counter of `vram_pressure` that counted in view, marked where it
-  did, the stronger the more events (on a logarithmic scale up to the
-  most in view, so a single one stays visible); its tooltip gives the
-  number. It replaces the page's Driver events reference chart, whose
-  place PCIe RX and Utilization take.
+  per counter of `vram_pressure`, marked where it counted, the stronger
+  the more events (on a logarithmic scale up to the most in view, so a
+  single one stays visible); its tooltip gives the number. It replaces
+  the page's Driver events reference chart, whose place PCIe RX and
+  Utilization take. A strip has a row for each state its source
+  supports, empty where it has nothing in view, so a page keeps its
+  layout; a state without a source (a reason the GPU does not report, a
+  counter file the driver lacks) gets no row.
 - **Crosshair.** On a detail page, the mouse over a chart or strip draws a
   vertical line in all of them. Over a chart a tooltip lists the age and
   the values of all series at that time; over a strip it lists the strip's

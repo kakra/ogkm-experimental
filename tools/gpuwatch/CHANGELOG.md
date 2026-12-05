@@ -24,6 +24,11 @@ written, also covers everything gpuwatch had before.
   per kind of clock event reason (Power, Thermal, Hardware, Routine)
   instead of one per reason, coloured by the most severe reason that
   was active; the tooltip names the reasons with their shares.
+- State strips keep every row whose source exists, empty where it has
+  nothing in view, instead of only the rows with something in view: the
+  clock event reasons, the event strip and the bottleneck strip no
+  longer change a page's layout as states come into view and go out of
+  it.
 
 ### Fixed
 
