@@ -1,0 +1,39 @@
+2026-12-05T00:50:40.583954+0000 host scope begin b-patched set=patched
+2026-12-05T00:53:53.570941+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4136
+2026-12-05T00:53:53.571089+0000 host kernel: NVRM: _ndx12ReconcileStaleExactMapping: NDX12: reconciled stale VA mapping @vaddr=0x228560000-0x22955ffff (count=1)
+2026-12-05T00:53:53.572324+0000 host kernel: NVRM: intermapRegisterDmaMapping: Failed to insert new mapping node for range 0x228560000-0x22955FFFF!
+2026-12-05T00:53:54.094943+0000 host kernel: NVRM: GPU at PCI:0000:00:07: GPU-<uuid>
+2026-12-05T00:53:54.095029+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 1, TPC 1, SM 1): MMU Fault
+2026-12-05T00:53:54.095926+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x50cfb0=0x8030017 0x50cfb4=0x0 0x50cfa8=0xf812b60 0x50cfac=0x1104
+2026-12-05T00:53:54.118942+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 1, TPC 4, SM 0): MMU Fault
+2026-12-05T00:53:54.119935+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x50e730=0x8030017 0x50e734=0x0 0x50e728=0xf812b60 0x50e72c=0x1104
+2026-12-05T00:53:54.142941+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 2, TPC 0, SM 1): MMU Fault
+2026-12-05T00:53:54.143928+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x5147b0=0x8090017 0x5147b4=0x0 0x5147a8=0xf812b60 0x5147ac=0x1104
+2026-12-05T00:53:54.168940+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 2, TPC 3, SM 0): MMU Fault
+2026-12-05T00:53:54.168973+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x515f30=0x8080017 0x515f34=0x0 0x515f28=0xf812b60 0x515f2c=0x1104
+2026-12-05T00:53:54.192937+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 2, TPC 5, SM 1): MMU Fault
+2026-12-05T00:53:54.193925+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x516fb0=0x8000017 0x516fb4=0x0 0x516fa8=0xf812b60 0x516fac=0x1104
+2026-12-05T00:53:54.216934+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 3, TPC 2, SM 0): MMU Fault
+2026-12-05T00:53:54.217928+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x51d730=0x8050017 0x51d734=0x0 0x51d728=0xf812b60 0x51d72c=0x1104
+2026-12-05T00:53:54.241933+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 3, TPC 4, SM 1): MMU Fault
+2026-12-05T00:53:54.242932+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x51e7b0=0x8050017 0x51e7b4=0x0 0x51e7a8=0xf812b60 0x51e7ac=0x1104
+2026-12-05T00:53:54.267958+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 4, TPC 1, SM 0): MMU Fault
+2026-12-05T00:53:54.268939+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x524f30=0x8030017 0x524f34=0x0 0x524f28=0xf812b60 0x524f2c=0x1104
+2026-12-05T00:53:54.292933+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 4, TPC 3, SM 1): MMU Fault
+2026-12-05T00:53:54.293929+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x525fb0=0x8040017 0x525fb4=0x0 0x525fa8=0xf812b60 0x525fac=0x1104
+2026-12-05T00:53:54.318936+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 5, TPC 0, SM 0): MMU Fault
+2026-12-05T00:53:54.318989+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x52c730=0x8110017 0x52c734=0x0 0x52c728=0xf812b60 0x52c72c=0x1104
+2026-12-05T00:53:54.342939+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 5, TPC 2, SM 1): MMU Fault
+2026-12-05T00:53:54.343924+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x52d7b0=0x8040017 0x52d7b4=0x0 0x52d7a8=0xf812b60 0x52d7ac=0x1104
+2026-12-05T00:53:54.367936+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 5, TPC 5, SM 0): MMU Fault
+2026-12-05T00:53:54.368930+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x52ef30=0x8050017 0x52ef34=0x0 0x52ef28=0xf812b60 0x52ef2c=0x1104
+2026-12-05T00:53:54.392934+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 6, TPC 1, SM 1): MMU Fault
+2026-12-05T00:53:54.393924+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x534fb0=0x8110017 0x534fb4=0x0 0x534fa8=0xf812b60 0x534fac=0x1104
+2026-12-05T00:53:54.416956+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics SM Warp Exception on (GPC 6, TPC 4, SM 0): MMU Fault
+2026-12-05T00:53:54.417936+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: ESR 0x536730=0x8010017 0x536734=0x0 0x536728=0xf812b60 0x53672c=0x1104
+2026-12-05T00:53:54.450942+0000 host kernel: NVRM: Xid (PCI:0000:00:07): 13, pid=77388, name=GameThread, Graphics Exception: channel 0x0000001b, Class 0000c7c0, Offset 00000000, Data 00000000
+2026-12-05T00:53:59.129944+0000 host kernel: nvidia-modeset: ERROR: GPU:0: Idling display engine timed out: 0x0000c67e:6:0:1209
+2026-12-05T00:54:01.132950+0000 host kernel: nvidia-modeset: ERROR: GPU:0: Idling display engine timed out: 0x0000c67e:6:0:1209
+2026-12-05T00:54:01.437941+0000 host kernel: NVRM: GPU0 nvAssertFailedNoLog: Assertion failed: NV_OK == status @ gpu_vaspace.c:4203
+2026-12-05T00:54:01.438056+0000 host kernel: NVRM: GPU0 nvAssertFailedNoLog: Assertion failed: NV_OK == status @ gpu_vaspace.c:1894
+2026-12-05T01:00:31.559939+0000 host scope end b-patched

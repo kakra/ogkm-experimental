@@ -1,0 +1,254 @@
+2026-12-04T23:45:55+0000 host scope begin a-stock set=stock
+2026-12-04T23:48:49+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-04T23:48:49+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-04T23:48:49+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-04T23:48:49+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x21e6e0000
+2026-12-04T23:51:09+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-04T23:51:09+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-04T23:51:09+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-04T23:51:09+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x161610000
+2026-12-04T23:51:32+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-04T23:51:32+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-04T23:51:32+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-04T23:51:32+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1f8800000
+2026-12-04T23:52:06+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-04T23:52:06+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-04T23:52:06+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-04T23:52:06+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x69800000
+2026-12-04T23:56:54+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-04T23:56:54+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-04T23:56:54+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-04T23:56:54+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x58000000
+2026-12-05T00:02:23+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:02:23+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:02:23+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:02:23+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x238580000
+2026-12-05T00:03:20+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:03:20+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:03:20+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:03:20+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x153000000
+2026-12-05T00:03:32+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:03:32+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:03:32+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:03:32+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x217400000
+2026-12-05T00:04:54+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:04:54+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:04:54+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:04:54+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1eeb30000
+2026-12-05T00:06:10+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:06:10+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:06:10+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:06:10+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x25d360000
+2026-12-05T00:07:14+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:07:14+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:07:14+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:07:14+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xf2c00000
+2026-12-05T00:07:14+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:07:14+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:07:14+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:07:14+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x15d610000
+2026-12-05T00:08:41+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:08:41+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:08:41+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:08:41+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1e5400000
+2026-12-05T00:08:43+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:08:43+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:08:43+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:08:43+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1caa00000
+2026-12-05T00:12:34+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:12:34+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:12:34+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:12:34+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1bd200000
+2026-12-05T00:12:35+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:12:35+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:12:35+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:12:35+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1caa00000
+2026-12-05T00:13:03+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:13:03+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:13:03+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:13:03+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x82400000
+2026-12-05T00:13:08+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:13:08+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:13:08+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:13:08+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x27be00000
+2026-12-05T00:14:24+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:14:24+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:14:24+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:14:24+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x24d580000
+2026-12-05T00:14:43+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:14:43+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:14:43+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:14:43+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x13c000000
+2026-12-05T00:16:21+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:16:21+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:16:21+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:16:21+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1eeb30000
+2026-12-05T00:16:21+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:16:21+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:16:21+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:16:21+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x20a400000
+2026-12-05T00:16:54+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:16:54+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:16:54+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:16:54+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x24e580000
+2026-12-05T00:18:16+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:18:16+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:18:16+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:18:16+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x142000000
+2026-12-05T00:18:31+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:18:31+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:18:31+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:18:31+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xade00000
+2026-12-05T00:18:35+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:18:35+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:18:35+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:18:35+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xb1400000
+2026-12-05T00:18:39+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:18:39+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:18:39+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:18:39+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x14c800000
+2026-12-05T00:19:36+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:19:36+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:19:36+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:19:36+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x86a00000
+2026-12-05T00:20:18+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:20:18+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:20:18+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:20:18+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1eeb30000
+2026-12-05T00:20:20+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:20:20+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:20:20+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:20:20+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x20a400000
+2026-12-05T00:20:46+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:20:46+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:20:46+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:20:46+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x176000000
+2026-12-05T00:22:12+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:22:12+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:22:12+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:22:12+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x15e610000
+2026-12-05T00:23:12+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:23:12+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:23:12+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:23:12+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x142000000
+2026-12-05T00:24:06+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:24:06+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:24:06+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:24:06+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1caa00000
+2026-12-05T00:24:22+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:24:22+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:24:22+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:24:22+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x285e00000
+2026-12-05T00:24:32+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:24:32+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:24:32+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:24:32+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x5a200000
+2026-12-05T00:24:38+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:24:38+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:24:38+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:24:38+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x288b80000
+2026-12-05T00:25:21+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:25:21+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:25:21+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:25:21+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x298200000
+2026-12-05T00:25:59+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:25:59+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:25:59+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:25:59+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x135800000
+2026-12-05T00:27:00+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:27:00+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:27:00+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:27:00+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xf2c00000
+2026-12-05T00:27:53+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:27:53+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:27:53+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:27:53+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1caa00000
+2026-12-05T00:28:19+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:28:19+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:28:19+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:28:19+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x5a200000
+2026-12-05T00:29:55+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:29:55+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:29:55+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:29:55+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xade00000
+2026-12-05T00:30:18+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:30:18+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:30:18+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:30:18+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x28ab80000
+2026-12-05T00:31:43+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:31:43+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:31:43+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:31:43+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1c7430000
+2026-12-05T00:31:59+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:31:59+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:31:59+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:31:59+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x298e00000
+2026-12-05T00:33:36+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:33:36+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:33:36+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:33:36+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xf8f30000
+2026-12-05T00:33:46+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:33:46+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:33:46+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:33:46+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xade00000
+2026-12-05T00:33:51+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:33:51+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:33:51+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:33:51+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x6e800000
+2026-12-05T00:33:54+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:33:54+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:33:54+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:33:54+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x28ae00000
+2026-12-05T00:34:09+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:34:09+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:34:09+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:34:09+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x139800000
+2026-12-05T00:35:33+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:35:33+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:35:33+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:35:33+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1caa00000
+2026-12-05T00:35:35+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:35:35+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:35:35+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:35:35+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1eeb30000
+2026-12-05T00:36:00+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:36:00+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:36:00+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:36:00+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xf1c00000
+2026-12-05T00:36:49+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:36:49+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:36:49+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:36:49+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x2b8200000
+2026-12-05T00:39:46+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:39:46+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:39:46+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:39:46+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x2a1200000
+2026-12-05T00:39:46+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:39:46+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:39:46+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:39:46+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x5a200000
+2026-12-05T00:40:11+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:40:11+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:40:11+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:40:11+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x49c50000
+2026-12-05T00:41:29+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:41:29+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:41:29+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:41:29+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xe6400000
+2026-12-05T00:41:29+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:41:29+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:41:29+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:41:29+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x2c0200000
+2026-12-05T00:43:34+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:43:34+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:43:34+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:43:34+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x5a200000
+2026-12-05T00:45:23+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:45:23+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:45:23+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:45:23+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xf8f30000
+2026-12-05T00:46:18+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: status != NV_OK @ gpu_vaspace.c:4088
+2026-12-05T00:46:18+0000 host kernel: NVRM: nvCheckOkFailedNoLog: Check failed: Invalid argument to call [NV_ERR_INVALID_ARGUMENT] (0x0000001F) returned from _gvaspaceMappingInsert(pGVAS, pGpu, pVASBlock, vaLo, vaHi, flags) @ gpu_vaspace.c:1804
+2026-12-05T00:46:18+0000 host kernel: NVRM: nvCheckFailedNoLog: Check failed: NV_OK == status @ virt_mem_allocator_gm107.c:2459
+2026-12-05T00:46:18+0000 host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xee400000
+2026-12-05T00:47:04+0000 host scope end a-stock

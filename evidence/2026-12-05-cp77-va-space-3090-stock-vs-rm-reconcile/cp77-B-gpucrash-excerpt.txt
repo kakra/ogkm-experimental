@@ -1,0 +1,2 @@
+Device Removed Reason: 0x887a0005 : Unknown error
+Breadcrumbs: Command list '[   25509:  52] [00000005B100D1F0 Default] Lighting': In progress [2]
