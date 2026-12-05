@@ -73,6 +73,8 @@ private slots:
         QVERIFY(near(gpu.value(GpuQuantity::Power), 155.0));
         QVERIFY(near(gpu.value(GpuQuantity::PowerCap), 160.0));
         QVERIFY(near(gpu.value(GpuQuantity::Temp), 66.0));      // edge
+        QVERIFY(near(gpu.value(GpuQuantity::HotspotTemp), 86.0));
+        QVERIFY(std::isnan(gpu.value(GpuQuantity::SocketPower)));
         QVERIFY(near(gpu.value(GpuQuantity::MemTemp), 66.0));
         QVERIFY(near(gpu.value(GpuQuantity::Clock), 3.123));    // GHz
         QVERIFY(near(gpu.value(GpuQuantity::MemClock), 1.258));
@@ -84,6 +86,58 @@ private slots:
         QCOMPARE(gpu.gpuFans(), 1);
         QVERIFY(near(gpu.fanPercent().front(), 100.0 * 114 / 255));
         QCOMPARE(gpu.fanStore(0)->tier(0).size(), size_t(1));
+    }
+
+    // A Steam Deck in a game, from its dump: hwmon's power is the whole
+    // APU's, the GFX block's comes from gpu_metrics, as the memory clock.
+    void mapsTheSensorsOfAnApu()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString pci = root.filePath(QStringLiteral("0000:04:00.0"));
+        const QString hwmon = pci + QStringLiteral("/hwmon/hwmon6");
+        const std::pair<const char *, const char *> hw[] = {
+            {"name", "amdgpu"},
+            {"freq1_input", "1084000000"}, {"freq1_label", "sclk"},
+            {"in0_input", "669"}, {"in0_label", "vddgfx"}, {"in1_input", "680"}, {"in1_label", "vddnb"},
+            {"power1_average", "9285000"}, {"power1_input", "7517000"}, {"power1_cap", "15000000"},
+            {"power1_label", "slowPPT"}, {"power2_cap", "15000000"}, {"power2_label", "fastPPT"},
+            {"temp1_input", "63000"}, {"temp1_label", "edge"},
+        };
+        for (const auto &[file, value] : hw)
+            writeFile(hwmon + QLatin1Char('/') + QLatin1String(file), QByteArray(value) + "\n");
+        const std::pair<const char *, const char *> dev[] = {
+            {"gpu_busy_percent", "100"},
+            {"mem_info_vram_used", "1064177664"}, {"mem_info_vram_total", "1073741824"},
+        };
+        for (const auto &[file, value] : dev)
+            writeFile(pci + QLatin1Char('/') + QLatin1String(file), QByteArray(value) + "\n");
+        writeFile(pci + QStringLiteral("/gpu_metrics"),
+                  QByteArray::fromHex("a8000204ce18a2178318061864196a18ffffffffffffffff5118ffff6300000099261801f4740c00"
+                                      "012a390b04032913b80224022f049e02ffffffffffffffff10045802af02af025802900110045802"
+                                      "af02af02580290017909790979097909ffffffffffffffff7909ffff00000000ffffffffffffffff"
+                                      "0000000000000000e918d517c318531837195218ffffffffffffffff8518ffff2103a8029802040e"
+                                      "7004d41cffffffff"));
+
+        GpuDevice d;
+        d.pci = "0000:04:00.0";
+        d.driver = "amdgpu";
+        d.pciDir = pci.toStdString();
+        d.hwmon = hwmon.toStdString();
+        d.integrated = true;
+        GpuChannel gpu(d, root.path().toStdString());
+        QVERIFY2(gpu.sensors(), gpu.problem().c_str());
+        gpu.sample(250'000'000, 250'000'000);
+
+        QVERIFY(near(gpu.value(GpuQuantity::Power), 4.905));        // GFX
+        QVERIFY(near(gpu.value(GpuQuantity::SocketPower), 10.753)); // the whole APU
+        QVERIFY(near(gpu.value(GpuQuantity::PowerCap), 15.0));      // slowPPT
+        QVERIFY(near(gpu.value(GpuQuantity::Temp), 63.0));
+        QVERIFY(std::isnan(gpu.value(GpuQuantity::HotspotTemp)));
+        QVERIFY(near(gpu.value(GpuQuantity::Clock), 1.084));
+        QVERIFY(near(gpu.value(GpuQuantity::MemClock), 0.687));
+        QVERIFY(near(gpu.value(GpuQuantity::Busy), 100.0));
+        QCOMPARE(gpu.gpuFans(), 0);
     }
 
     void withoutHwmonItSaysWhy()

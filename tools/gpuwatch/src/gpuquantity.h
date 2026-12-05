@@ -11,7 +11,8 @@
 // attribute and label; a GPU may lack any of them.
 enum class GpuQuantity
 {
-    Power,      // board power (nvidia) or the RAPL uncore zone (Intel), W
+    Power,      // board power (nvidia, AMD dGPU), the RAPL uncore zone (Intel) or
+                // the GFX block (AMD APU), W
     PowerCap,   // the power limit, W
     Temp,       // GPU temperature, °C
     MemTemp,    // memory temperature, °C
@@ -27,6 +28,8 @@ enum class GpuQuantity
     EngineVideo,        // decoding and encoding
     EngineVideoEnhance, // video post-processing
     EngineCopy,         // the blitter
+    HotspotTemp,        // the hottest spot of the die (amdgpu: junction), °C
+    SocketPower,        // an APU's whole chip, CPU and GPU (amdgpu), W
     Count
 };
 

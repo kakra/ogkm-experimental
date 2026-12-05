@@ -1,21 +1,28 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "amdgpumetrics.h"
 #include "gpusensors.h"
 
 #include <string>
 #include <vector>
 
-// The sensors of an AMD GPU on the amdgpu driver: its hwmon device and
-// the busy and VRAM files of its PCI device, under the names the cards
-// look for (see GpuQuantity):
+// The sensors of an AMD GPU on the amdgpu driver: its hwmon device, the
+// busy and VRAM files of its PCI device and its gpu_metrics table, under
+// the names the cards look for (see GpuQuantity):
 //
 // - temp "edge" as the GPU's temperature ("gpu"); "junction" (hotspot)
 //   and "mem" keep their labels.
 // - freq "sclk" and "mclk" as the GPU's and the memory's clock ("gpu",
-//   "mem").
-// - power: power1_input where the kernel has it, else power1_average
-//   (the PPT, averaged by the firmware), as "input"; power1_cap.
+//   "mem"); an APU's hwmon device has no mclk, there the memory clock
+//   (uclk) comes from gpu_metrics.
+// - power on a discrete GPU: power1_input where the kernel has it, else
+//   power1_average (the PPT, averaged by the firmware), as "input";
+//   power1_cap.
+// - power on an APU (gpu_metrics format 2): hwmon's power1 is the whole
+//   chip's PPT, CPU included, so the GPU's power is the GFX block's from
+//   gpu_metrics and the chip's is "socket"; power1_cap stays the cap,
+//   which holds for the chip.
 // - gpu_busy_percent, mem_busy_percent and mem_info_vram_used/total from
 //   the PCI device directory.
 class AmdGpu : public GpuSensors
@@ -29,8 +36,18 @@ public:
     std::string source() const override { return "amdgpu"; }
     std::string dir() const override { return m_hwmon.dir(); }
 
+    // gpu_metrics as of the last read(); format 0 if there is none.
+    const AmdGpuMetrics &metrics() const { return m_metrics; }
+
 private:
+    enum class Metric { GfxPower, SocketPower, MemClock };
+
+    void addMetric(Metric metric, const char *type, const char *label, const char *unit);
+
     HwmonDevice m_hwmon, m_device;
     std::vector<HwmonSensor> m_sensors;
     std::vector<double> m_values;
+    std::string m_metricsPath;
+    AmdGpuMetrics m_metrics;
+    std::vector<Metric> m_metricSensors;    // after the hwmon and device sensors
 };
