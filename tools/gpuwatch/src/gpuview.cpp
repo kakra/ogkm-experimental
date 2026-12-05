@@ -2240,16 +2240,22 @@ void GpuView::buildCpuPage()
     m_cpuPowerCard->hide();
     m_cpuPowerCard->chart()->addSeries({m_recorder->cpu().power(), Category::Power, ChartSeries::Kind::Gauge, false});
     m_cpuPowerCard->chart()->setRange(0, 0, tr("W"), true);
+    // The clock of the busiest thread's CPU in the band of the busy CPUs,
+    // as on the overview; the mean by load as a chart of its own.
     m_cpuCoreCard = new SensorCard(tr("Clock"), tr("cpufreq"), Category::Clock, this);
     m_cpuCoreCard->hide();
-    m_cpuCoreCard->chart()->addSeries({m_recorder->cpu().clockMean(), Category::Clock, ChartSeries::Kind::Gauge, false});
-    m_cpuCoreCard->chart()->addSeries({m_recorder->cpu().clockMax(), Category::ClockAlt, ChartSeries::Kind::Gauge, false});
-    m_cpuCoreCard->chart()->setRange(0, 0, tr("MHz"), true);
+    m_cpuCoreCard->chart()->addSeries({m_recorder->cpu().clockGhz(), Category::Clock, ChartSeries::Kind::Gauge, false});
+    m_cpuCoreCard->chart()->setRange(0, 0, tr("GHz"), true);
+    m_cpuMeanCard = new SensorCard(tr("Mean clock"), tr("cpufreq"), Category::Clock, this);
+    m_cpuMeanCard->hide();
+    m_cpuMeanCard->chart()->addSeries({m_recorder->cpu().clockMean(), Category::ClockAlt, ChartSeries::Kind::Gauge, false});
+    m_cpuMeanCard->chart()->setRange(0, 0, tr("MHz"), true);
 
     std::vector<DetailView::Series> series = {
         {tr("Package"), m_recorder->cpu().packageTemp(), tr("°C"), 1},
         {tr("Hottest core"), m_recorder->cpu().maxCoreTemp(), tr("°C"), 1},
-        {tr("Mean clock"), m_recorder->cpu().clockMean(), tr("MHz"), 0},
+        {tr("Busiest thread's CPU"), m_recorder->cpu().clockFocus(), tr("MHz"), 0},
+        {tr("Mean clock by load"), m_recorder->cpu().clockMean(), tr("MHz"), 0},
         {tr("Highest clock"), m_recorder->cpu().clockMax(), tr("MHz"), 0},
         {tr("Package power"), m_recorder->cpu().power(), tr("W"), 1},
         {tr("Package throttled"), m_recorder->cpu().packageThrottle(), tr("%"), 1, false, 100.0, QString(),
@@ -2259,9 +2265,11 @@ void GpuView::buildCpuPage()
     };
     m_cpuDetail = new DetailView(m_cpuPageCard, std::move(series), this);
     m_cpuDetail->card()->chart()->setShowAverage(m_showAverage);
-    m_cpuDetail->addReference(tr("Clock"), m_cpuCoreCard, {}, m_cpuDetail->series()[2]);
+    m_cpuDetail->addReference(tr("Clock"), m_cpuCoreCard, {},
+                              {tr("Clock"), m_recorder->cpu().clockGhz(), tr("GHz"), 2});
+    m_cpuDetail->addReference(tr("Mean clock"), m_cpuMeanCard, {}, m_cpuDetail->series()[3]);
     if (m_recorder->cpu().sensors().hasPowerZone())
-        m_cpuDetail->addReference(tr("Power"), m_cpuPowerCard, {0}, m_cpuDetail->series()[4]);
+        m_cpuDetail->addReference(tr("Power"), m_cpuPowerCard, {0}, m_cpuDetail->series()[5]);
     if (m_fanCard && !m_fanCard->chart()->series().empty()) {
         // The first line: the GPU's first fan in %, else a system fan in rpm.
         const QString unit = m_channel->gpuFans() > 0 ? tr("%") : tr("rpm");
@@ -3060,22 +3068,28 @@ void GpuView::buildCards()
             setAverageSource(card, {m_gpuClockGhz}, tr("GHz"), 2, false);
         }
         const bool mem = hasGpu(GpuQuantity::MemClock);
+        const QString cpuClockTip = tr("Clock of the CPU the application's busiest thread runs on, without one the "
+                                       "highest; the band spans the CPUs busy for 20 % of the time or more (cpufreq)");
         if (cpu) {
             card->chart()->addSeries({m_cpuClockGhz, gpu ? Category::ClockAlt : Category::Clock,
                                       ChartSeries::Kind::Gauge, false});
             if (gpu) {
                 m_averages.back().second = m_cpuClockGhz;
-                card->setSeriesKeys(tr("GPU"), tr("GPU core clock"), tr("CPU"), Category::ClockAlt,
-                                    tr("Mean clock of all CPUs (cpufreq)"));
+                card->setSeriesKeys(tr("GPU"), tr("GPU core clock"), tr("CPU"), Category::ClockAlt, cpuClockTip);
             } else {
                 setAverageSource(card, {m_cpuClockGhz}, tr("GHz"), 2, false);
-                card->setToolTip(tr("Mean clock of all CPUs (cpufreq)"));
+                card->setToolTip(cpuClockTip);
             }
         }
         m_averages.back().extra = [this, mem, gpu](int value) {
             if (gpu && value == 0)
                 return mem ? tr("Memory clock: %1 GHz").arg(number(gpuValue(GpuQuantity::MemClock), 2)) : QString();
-            return tr("Highest CPU clock: %1 GHz").arg(number(m_recorder->cpu().last().clockMax / 1000, 2));
+            const CpuChannel &c = m_recorder->cpu();
+            const QString where = c.focusCpu() >= 0
+                ? tr("CPU %1 of the busiest thread").arg(c.focusCpu())
+                : tr("Highest CPU, no busiest thread");
+            return tr("%1 · mean by load: %2 GHz · highest: %3 GHz")
+                .arg(where, number(c.loadMeanClock() / 1000, 2), number(c.last().clockMax / 1000, 2));
         };
         card->chart()->setRange(0, 0, tr("GHz"), true);
         m_valueUpdaters.push_back([this, card, gpuClock, cpu]() {
@@ -3084,7 +3098,7 @@ void GpuView::buildCards()
                 card->setValue(number(smooth("gpuclock", ghz, m_sampleNs), 2), tr("GHz"));
             }
             if (cpu) {
-                const QString value = number(smooth("cpuclock-ghz", m_recorder->cpu().last().clockMean / 1000, m_sampleNs), 2);
+                const QString value = number(smooth("cpuclock-ghz", m_recorder->cpu().focusClock() / 1000, m_sampleNs), 2);
                 if (gpuClock)
                     card->setSecondValue(value, tr("GHz"));
                 else
@@ -3431,7 +3445,7 @@ void GpuView::redraw()
         m_fpsCard->chart()->setNow(now);
     if (m_framesPageCard)
         m_framesPageCard->chart()->setNow(now);
-    for (SensorCard *card : {m_cpuPageCard, m_cpuPowerCard, m_cpuCoreCard}) {
+    for (SensorCard *card : {m_cpuPageCard, m_cpuPowerCard, m_cpuCoreCard, m_cpuMeanCard}) {
         if (card)
             card->chart()->setNow(now);
     }

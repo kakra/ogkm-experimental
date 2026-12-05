@@ -245,7 +245,8 @@ private:
     int m_ramSlot = 1;
     // The CPU page: temperature and clock, power, fans and throttling.
     void buildCpuPage();
-    SensorCard *m_cpuPageCard = nullptr, *m_cpuPowerCard = nullptr, *m_cpuCoreCard = nullptr;
+    SensorCard *m_cpuPageCard = nullptr, *m_cpuPowerCard = nullptr, *m_cpuCoreCard = nullptr,
+               *m_cpuMeanCard = nullptr;
     DetailView *m_cpuDetail = nullptr;
     int m_cpuThermLed = -1;         // the package or a core throttled
     int m_cpuPowerLed = -1;         // the package at its power limit

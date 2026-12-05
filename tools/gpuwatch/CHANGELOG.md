@@ -32,6 +32,11 @@ written, also covers everything gpuwatch had before.
   clocks down to keep a cap. amdgpu's busy share is averaged over a
   second. A GPU name that already starts with its vendor ("AMD Custom
   GPU 0405") keeps it once.
+- The CPU line of the Clocks card shows the clock of the CPU the
+  application's busiest thread runs on, without one the highest, in a
+  band over the CPUs busy for 20 % of the time or more; the mean is
+  weighted by each CPU's load and has a chart of its own on the CPU
+  page.
 
 ## 2026-12-04
 
