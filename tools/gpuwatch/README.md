@@ -387,6 +387,10 @@ temp.nct6798.temp7.group = chips
 
 Detail pages remember their chosen reference in `gpuwatch.conf`.
 
+A board sensor that reads wrong is corrected in its chip, not in
+gpuwatch, so that every program sees the same value:
+[docs/board-sensors.md](docs/board-sensors.md) shows where and how.
+
 Without a source, the parts that need it are left out and the rest works:
 
 - **No GPU source** (no GPU, a driver gpuwatch cannot read, or NVIDIA

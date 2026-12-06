@@ -18,6 +18,9 @@ written, also covers everything gpuwatch had before.
   to the next: on X11 through Qt, on Wayland under KWin through a KWin
   script that places the window and reports its position back over
   D-Bus; elsewhere on Wayland the size and maximised state.
+- [docs/board-sensors.md](docs/board-sensors.md): how to tell a board
+  sensor's offset from a wrong sensor type or an unconnected input, and
+  where to correct it so that every program reads the corrected value.
 
 ### Changed
 
