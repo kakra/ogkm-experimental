@@ -20,6 +20,7 @@
 
 #include "chartwidget.h"
 #include "crosshair.h"
+#include "rangewindow.h"
 #include "sensorcard.h"
 #include "seriesstore.h"
 #include "theme.h"
@@ -340,6 +341,17 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
 
     m_crosshair = new Crosshair(mainChart(), [this](double age) { return describe(age); }, this);
     m_crosshair->addChart(mainChart());
+    m_crosshair->enableRanges({m_card->title(), mainChart(), m_series, nullptr});
+}
+
+RangeWindow *DetailView::openRange(double oldest, double newest)
+{
+    return m_crosshair->openRange(oldest, newest);
+}
+
+const std::vector<RangeWindow *> &DetailView::rangeWindows() const
+{
+    return m_crosshair->rangeWindows();
 }
 
 void DetailView::clearCrosshair()
@@ -477,6 +489,7 @@ void DetailView::addStateStrip(std::vector<StateStrip::Row> rows)
     // the card's margins line it up with the plot.
     m_strip = new StateStrip(mainChart(), std::move(rows), m_card);
     m_crosshair->addStrip(m_strip);
+    m_crosshair->setRangeStrip(m_strip);
     static_cast<QVBoxLayout *>(m_card->layout())->addWidget(m_strip);
     m_strip->setVisible(!m_strip->isEmpty());
 }

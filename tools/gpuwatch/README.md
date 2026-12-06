@@ -62,6 +62,20 @@ and the RAM still show. What changed is listed in the
   states, each with a small LED (a filled circle in its colour where it
   was active at that time, else an empty one) and its share, and follows
   new samples in place while the mouse rests.
+- **Range summary.** Dragging over a detail page's chart or strip marks a
+  time range and opens a window with its summary: min, max and mean of
+  each of the page's series in the range, the events of counters, and
+  what the state strip held (the share of each state, the range of
+  P-states, the events of each counter). The range is a band on the
+  page, numbered and coloured like its window, for as long as the window
+  is open; several can be open at once, from several pages. It stays at
+  the same offsets before now and follows the data; the pin holds its
+  times of day instead, and the band moves left with the data. The pencil
+  edits the range exactly, as offsets (`−2:00 min` … `−30 s`) or, pinned,
+  as times of day, so several windows can cover the same range. The
+  tables are those of the detail pages. The windows are ordinary windows,
+  not tool windows, which KWin hides while another application has the
+  focus.
 - **State LEDs.** Under their sidebar entries, small LEDs with written-out
   names (Power limit, HW slowdown, Thermal, Fan stopped …) for the NVML
   clock event reasons (Power, Clocks, Temperature), the CPU's thermal and

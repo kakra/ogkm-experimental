@@ -15,6 +15,7 @@
 
 class ChartWidget;
 class Crosshair;
+class RangeWindow;
 class QGridLayout;
 class QVBoxLayout;
 class QButtonGroup;
@@ -91,6 +92,12 @@ public:
     void clearCrosshair();
     // The state strip, if one was added.
     StateStrip *stateStrip() const { return m_strip; }
+    // Marks a time range (ages in s before now) and opens its summary
+    // window, as dragging over the chart or the strip does (see
+    // Crosshair::enableRanges()).
+    RangeWindow *openRange(double oldest, double newest);
+    // The summary windows of this page that are open.
+    const std::vector<RangeWindow *> &rangeWindows() const;
 
 protected:
     void changeEvent(QEvent *event) override;

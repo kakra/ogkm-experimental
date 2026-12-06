@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include <QApplication>
+#include <QLabel>
 #include <QTest>
 
 #include <cmath>
 
 #include "chartwidget.h"
 #include "detailview.h"
+#include "rangewindow.h"
 #include "sensorcard.h"
 #include "seriesstore.h"
 #include "statestrip.h"
@@ -81,6 +83,74 @@ private slots:
         QApplication::sendEvent(chart, &leave);
         QVERIFY(std::isnan(chart->crosshair()));
         QVERIFY(std::isnan(strip->crosshair()));
+    }
+
+    // Dragging over the chart marks a range and opens its summary; each
+    // open window has its own number, and closing it frees the number and
+    // removes its band.
+    void dragOpensASummary()
+    {
+        constexpr int64_t kSecond = 1'000'000'000;
+        SeriesStore clock;
+        const int64_t t0 = 1000 * kSecond;
+        for (int i = 1; i <= 60; ++i)
+            clock.add(t0 + i * kSecond, double(i), kSecond);
+        SensorCard overview(QStringLiteral("Clocks"), QString(), Category::Clock);
+        overview.chart()->addSeries({&clock, Category::Clock});
+        DetailView page(&overview, {{QStringLiteral("Graphics"), &clock, QStringLiteral("MHz"), 0}});
+        overview.chart()->setNow(t0 + 60 * kSecond);
+        page.resize(900, 700);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+
+        ChartWidget *chart = page.mainChart();
+        const int y = chart->height() / 2;
+        // A click marks nothing.
+        QTest::mouseClick(chart, Qt::LeftButton, {}, QPoint(chart->width() / 2, y));
+        QVERIFY(page.rangeWindows().empty());
+        // A drag from the middle to near the right edge.
+        QTest::mousePress(chart, Qt::LeftButton, {}, QPoint(chart->width() / 2, y));
+        QTest::mouseMove(chart, QPoint(chart->width() * 9 / 10, y));
+        QTest::mouseRelease(chart, Qt::LeftButton, {}, QPoint(chart->width() * 9 / 10, y));
+        QCOMPARE(page.rangeWindows().size(), size_t(1));
+        RangeWindow *first = page.rangeWindows().front();
+        QCOMPARE(first->number(), 1);
+        const TimeAxis &axis = chart->timeAxis();
+        QCOMPARE(first->oldest(), axis.ageOf(0.5));
+        QVERIFY(first->newest() < first->oldest());
+
+        // An exact range: samples 41..50, mean 45.5.
+        QString error;
+        QVERIFY(first->setRange(20, 10, &error));
+        auto shows = [](QWidget *w, const QString &text) {
+            for (QLabel *l : w->findChildren<QLabel *>()) {
+                if (l->text() == text)
+                    return true;
+            }
+            return false;
+        };
+        QVERIFY(shows(first, QStringLiteral("41")));
+        QVERIFY(shows(first, QStringLiteral("50")));
+        QVERIFY(shows(first, QStringLiteral("46")));    // avg 45.5, no decimals
+        QVERIFY(!first->setRange(10, 20, &error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!first->setRange(5000, 10, &error));
+        QCOMPARE(first->oldest(), 20.0);
+
+        // Pinned, the range keeps its times: as now moves on, its ages grow.
+        first->setPinned(true);
+        clock.add(t0 + 61 * kSecond, 61, kSecond);
+        overview.chart()->setNow(t0 + 61 * kSecond);
+        QCOMPARE(first->oldest(), 21.0);
+        QCOMPARE(first->newest(), 11.0);
+
+        RangeWindow *second = page.openRange(30, 0);
+        QCOMPARE(second->number(), 2);
+        delete first;
+        QCOMPARE(page.rangeWindows().size(), size_t(1));
+        QCOMPARE(RangeWindow::nextNumber(), 1);
+        delete second;
+        QVERIFY(page.rangeWindows().empty());
     }
 };
 

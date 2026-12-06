@@ -10,6 +10,16 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+### Added
+
+- Dragging over a detail page's chart or strip marks a time range and
+  opens a window with its summary: min, max and mean of each series,
+  the events of counters and what the state strip held in the range. The
+  band stays on the page while the window is open, numbered and coloured
+  like it; several windows can be open, from several pages. The range
+  follows now by default, a pin holds its times of day, and a pencil
+  edits it exactly.
+
 ### Fixed
 
 - The Bottleneck page's present wait no longer exceeds 100 % of the

@@ -5,9 +5,14 @@
 #include <QPoint>
 
 #include <functional>
+#include <memory>
 #include <vector>
 
+#include "theme.h"
+
 class ChartWidget;
+class RangeWindow;
+struct RangeSource;
 class QTimer;
 class QWidget;
 class StateStrip;
@@ -28,12 +33,24 @@ public:
     // New data: updates the strip's tooltip in place while it shows.
     void refresh();
 
+    // Dragging over a chart or strip marks a time range (a grey dashed
+    // band while the button is down; a click marks nothing) and opens its
+    // summary (RangeWindow) from source; the bands of the open windows
+    // stay on all charts and strips. Off until enabled.
+    void enableRanges(const RangeSource &source);
+    // The strip of the source, e.g. once the page adds it.
+    void setRangeStrip(StateStrip *strip);
+    RangeWindow *openRange(double oldest, double newest);
+    const std::vector<RangeWindow *> &rangeWindows() const { return m_windows; }
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
 
 private:
     void track(QWidget *widget);
     void apply();
+    double ageAt(const QWidget *widget, double x) const;
+    void updateMarks();
 
     const ChartWidget *m_axis;
     std::function<QString(double)> m_describe;
@@ -45,4 +62,10 @@ private:
     QPoint m_global;
     StateStrip *m_onStrip = nullptr;    // the strip under the mouse, if any
     bool m_active = false;
+
+    std::unique_ptr<RangeSource> m_source;  // ranges enabled
+    std::vector<RangeWindow *> m_windows;
+    bool m_dragging = false;
+    double m_dragFrom = 0, m_dragTo = 0;    // ages (s)
+    double m_dragX = 0;                     // where it went down, px
 };
