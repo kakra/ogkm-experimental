@@ -62,6 +62,15 @@ test('sidebar',
     dependencies : [qt6_widgets_test_dep, core_dep]),
   env : ['QT_QPA_PLATFORM=offscreen'])
 
+# A process table's alignment, row colours and tints, offscreen.
+src = files('test_processtable.cpp')
+test('processtable',
+  executable('test_processtable',
+    src, '../src/processtable.cpp', '../src/theme.cpp',
+    qt6.compile_moc(sources : src, dependencies : qt6_widgets_test_dep),
+    dependencies : [qt6_widgets_test_dep, core_dep]),
+  env : ['QT_QPA_PLATFORM=offscreen'])
+
 # Where a detail page puts its state strip, offscreen.
 src = files('test_detailview.cpp')
 test('detailview',
