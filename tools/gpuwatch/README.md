@@ -24,7 +24,7 @@ and the RAM still show. What changed is listed in the
   category, each with one quantity on one axis and the GPU and the CPU as
   two lines: Power, Clocks (GHz), Temperature, Utilization, Memory (video
   memory and RAM used, GiB), Driver events, PCIe, Fans and, while it has
-  something to show, Media (the video engines, while one works) and
+  something to show, Video (the video engines, while one works) and
   Frames (while an application presents); in as many columns, up to three, as the
   cards fit beside each other, then as few as give the same number of
   rows (four cards 2 + 2, not 3 + 1), and more than three where the rows
@@ -244,7 +244,7 @@ the processes that used the GPU since
 percent of that time, so a longer interval rounds a little use to 0),
 and once a second the fan speeds and the PCIe replay counter.
 
-The Media card has the decoder and the encoder; it shows while one of
+The Video card has the decoder and the encoder; it shows while one of
 the video engines works and for half a minute after, as for Intel. Its
 page has NVJPG and the OFA in the table too, and left of it the processes
 the video engines work for, with their share of each engine and of the
@@ -267,7 +267,7 @@ values come from the DRM card:
 | RAPL zone `uncore` (`/sys/class/powercap/intel-rapl:0:N`), integrated GPUs only | Power (GPU) |
 | `drm-resident-*` of the GPU's clients in `/proc/<pid>/fdinfo/<fd>` | Memory (GPU): the memory its clients hold |
 | i915 `drm-engine-render` of the clients, same files | Utilization (Render): the render engine's busy time |
-| i915 `drm-engine-video`, `drm-engine-video-enhance` | Media: the video engines' busy time, and the processes they work for |
+| i915 `drm-engine-video`, `drm-engine-video-enhance` | Video: the video engines' busy time, and the processes they work for |
 
 Time out of RC6 is time awake, not the engines' busy time: a GT that keeps
 the display fed or waits briefly counts as awake. The engines' busy time
@@ -277,7 +277,7 @@ accounts per client in the fdinfo instead, which needs no privilege: the
 time each engine class worked for a client, summed over the user's
 processes once a second, as a share of that second (of all engines of
 the class where there are several). The Utilization card has the render
-engine (3D, compute, compositing) as its third value. The Media card and
+engine (3D, compute, compositing) as its third value. The Video card and
 page have the video engine (decoding and encoding; i915 does not tell
 them apart) and the video enhancement engine (deinterlacing, denoising,
 colour conversion and scaling), the page also the render and the copy
@@ -307,7 +307,7 @@ compositor is missing from the memory and from the engines' busy time,
 and it is a large part of both: on the test system `intel_gpu_top`,
 as root, had KWin as the client with the most memory, and the render
 engine at 65 % where gpuwatch had 30 to 44 %. The cards say "without
-kwin_wayland" under such a value, and the Media page lists every
+kwin_wayland" under such a value, and the Video page lists every
 process of the user it could not read. Reading them takes root or
 `CAP_SYS_PTRACE`; gpuwatch does not ask for either. Further,
 the kernel has to write the memory keys (i915 on recent kernels); else
@@ -333,7 +333,7 @@ and the clients' fdinfo:
 | hwmon `freq*` labels `sclk`, `mclk`; on APUs `gpu_metrics`' uclk; `pp_dpm_sclk` | Clocks; the highest GPU clock for the bottleneck rules |
 | `gpu_busy_percent`, averaged over a second; `mem_busy_percent` | Utilization |
 | `mem_info_vram_*`; on APUs plus `mem_info_gtt_*` | Memory (VRAM; on APUs the carveout and GTT together) |
-| `drm-engine-gfx`, `-compute`, `-dec`, `-enc`, `-jpeg`, `-dma` of the clients' fdinfo; `vcn_busy_percent` | Utilization (Render), Media and its processes, the copy engine |
+| `drm-engine-gfx`, `-compute`, `-dec`, `-enc`, `-jpeg`, `-dma` of the clients' fdinfo; `vcn_busy_percent` | Utilization (Render), Video and its processes, the copy engine |
 | `gpu_metrics` `indep_throttle_status` (format 1.3 and from 2.2 on) | Clock event reasons |
 | hwmon `pwm*` | Fans, as % of `pwm*_max` |
 
@@ -354,7 +354,7 @@ memory. amdgpu writes `drm-engine-dec`, `-enc` and `-jpeg` into a
 client's fdinfo only once it used them, and has no
 `drm-engine-capacity`: 100 % is one ring's time. `vcn_busy_percent`,
 where the kernel has it, counts the codec for all processes and takes
-the Media card's value; the processes still come from fdinfo, with the
+the Video card's value; the processes still come from fdinfo, with the
 same limits as for Intel (only the user's own, not KWin or gamescope).
 
 The CPU comes from sysfs: on Intel the package and core temperatures
@@ -462,9 +462,9 @@ Without a source, the parts that need it are left out and the rest works:
   alone; the header's tooltip says why.
 - **No `vram_pressure`/`fix_hits`:** no Driver events card or LEDs.
 - **No NVML:** no clock event reason LEDs and strips, no performance state,
-  no PCIe, Fans and Media cards; the status bar says "NVML unavailable" and its
+  no PCIe, Fans and Video cards; the status bar says "NVML unavailable" and its
   tooltip says why. The PCIe link badge still works. On AMD GPUs the reasons,
-  fans and Media come from amdgpu instead.
+  fans and Video come from amdgpu instead.
 
 ## Clock event reasons
 

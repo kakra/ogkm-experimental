@@ -211,10 +211,10 @@ private:
     // one quantity per chart, and health tiles for fragmentation.
     void sampleMemory(int64_t now);
     QWidget *buildMemoryPage(DetailView *detail);
-    // The Media page: the detail view with the processes on the video
+    // The Video page: the detail view with the processes on the video
     // engines left of its table.
-    QWidget *buildMediaPage(DetailView *detail);
-    void updateMediaClients();
+    QWidget *buildVideoPage(DetailView *detail);
+    void updateVideoClients();
     // The Driver events page: each counter of the files left of its
     // table, with its total, its events of the last 10 s and its last hit.
     QWidget *buildDriverEventsPage(DetailView *detail);
@@ -226,22 +226,22 @@ private:
         QLabel *idle = nullptr;     // the counters at 0
     };
     std::vector<EventTable> m_eventTables;
-    void updateNvmlMediaClients();
-    // Shows the Media card while a video engine works (active) and for
+    void updateNvmlVideoClients();
+    // Shows the Video card while a video engine works (active) and for
     // half a minute after.
-    void showMediaCard(bool active, int64_t now);
-    // NVIDIA: the Media card from NVML's NVDEC and NVENC.
-    void addNvmlMediaCard();
+    void showVideoCard(bool active, int64_t now);
+    // NVIDIA: the Video card from NVML's NVDEC and NVENC.
+    void addNvmlVideoCard();
     // The compositors among the user's processes that gpuwatch may not
     // read ("kwin_wayland"): clients for sure, and missing from the
     // GPU's memory and engine values. Empty if there are none.
     QString uncountedClients() const;
     SensorCard *m_memoryCard = nullptr;
     // The video engines: shown while they work; when they last did.
-    SensorCard *m_mediaCard = nullptr;
-    ProcessTable *m_mediaClients = nullptr;
-    QLabel *m_mediaUncounted = nullptr;
-    int64_t m_mediaSeenNs = 0;
+    SensorCard *m_videoCard = nullptr;
+    ProcessTable *m_videoClients = nullptr;
+    QLabel *m_videoUncounted = nullptr;
+    int64_t m_videoSeenNs = 0;
     SeriesStore *m_vramStore = nullptr, *m_vramTotalStore = nullptr;
     std::vector<SensorCard *> m_memoryRefCards;     // hidden sources of the page's references
     std::vector<KpiTile *> m_memoryTiles;           // fragmentation, compaction, THP, refaults, pressure

@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-// A calm list of the processes on NVIDIA's video engines for the Media
+// A calm list of the processes on NVIDIA's video engines for the Video
 // page, as ThreadRanking is for threads: values smoothed over a few
 // seconds, and rows that keep their places. NVML gives a process's share
 // in whole percent, so one that uses the engines little shows only now

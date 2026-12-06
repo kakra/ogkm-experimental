@@ -29,6 +29,11 @@ written, also covers everything gpuwatch had before.
 - The Frames page has a reference chart of the energy per frame over the
   last 10 s: GPU, CPU package and both, with a gap while no frames come.
 
+### Changed
+
+- The Media card and page are called Video, as they show the video engines;
+  a reference chosen on the Media page stays chosen.
+
 ### Fixed
 
 - The Bottleneck page's present wait no longer exceeds 100 % of the

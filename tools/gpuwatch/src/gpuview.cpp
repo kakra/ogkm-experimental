@@ -1385,11 +1385,11 @@ int GpuView::gridColumns() const
 void GpuView::relayoutGrid()
 {
     // The categories, GPU and CPU side by side in each, in a fixed order;
-    // Media and Frames last, as they show only while they have something
+    // Video and Frames last, as they show only while they have something
     // to show.
     std::vector<SensorCard *> order;
     const QString titles[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"), tr("Memory"),
-                              tr("Driver events"), tr("PCIe"), tr("Fans"), tr("Media"), tr("Frames")};
+                              tr("Driver events"), tr("PCIe"), tr("Fans"), tr("Video"), tr("Frames")};
     for (const QString &title : titles) {
         for (SensorCard *card : m_cards) {
             if (card->title() == title)
@@ -1433,7 +1433,7 @@ void GpuView::buildDetails()
     m_detailsBuilt = true;
     addFansCard();
     buildFrames();
-    const QString order[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"), tr("Media"),
+    const QString order[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"), tr("Video"),
                              tr("Memory"), tr("PCIe"), tr("Fans"), tr("Driver events")};
     for (const QString &title : order) {
         auto it = std::find_if(m_averages.begin(), m_averages.end(),
@@ -1471,8 +1471,8 @@ void GpuView::buildDetails()
         // The engines beside what the cards show.
         if (title == tr("Utilization") && hasGpu(GpuQuantity::EngineRender))
             series.push_back({tr("Render engine"), m_channel->store(GpuQuantity::EngineRender), tr("%"), 1});
-        const bool media = a.card == m_mediaCard;
-        if (media) {
+        const bool video = a.card == m_videoCard;
+        if (video) {
             if (hasGpu(GpuQuantity::EngineRender))
                 series.push_back({tr("Render engine"), m_channel->store(GpuQuantity::EngineRender), tr("%"), 1});
             if (hasGpu(GpuQuantity::EngineCopy))
@@ -1547,7 +1547,7 @@ void GpuView::buildDetails()
         detail->card()->chart()->setShowAverage(m_showAverage);
         auto *scroll = new QScrollArea(this);
         scroll->setWidget(memory  ? buildMemoryPage(detail)
-                          : media ? buildMediaPage(detail)
+                          : video ? buildVideoPage(detail)
                           : a.counter ? buildDriverEventsPage(detail)
                                       : detail);
         scroll->setWidgetResizable(true);
@@ -1674,8 +1674,8 @@ void GpuView::buildDetails()
         {tr("Temperature"), tr("Fans"), tr("Fans"), {}},
         {tr("Temperature"), tr("Power"), tr("Power"), {0}},
         {tr("Utilization"), tr("GPU clock"), tr("Clocks"), {0}},
-        {tr("Media"), tr("Utilization"), tr("Utilization"), {0}},
-        {tr("Media"), tr("GPU clock"), tr("Clocks"), {0}},
+        {tr("Video"), tr("Utilization"), tr("Utilization"), {0}},
+        {tr("Video"), tr("GPU clock"), tr("Clocks"), {0}},
         {tr("Memory"), tr("PCIe RX"), tr("PCIe"), {0}},
         {tr("Memory"), tr("Utilization"), tr("Utilization"), {0}},
         {tr("PCIe"), tr("Video memory"), tr("Memory"), {0}},
@@ -2038,10 +2038,10 @@ void GpuView::addNvmlCards()
     m_pcieCard->reserveValueWidth(QStringLiteral("25000.0"));
     m_pcieCard->setSeriesKeys(tr("RX"), tr("Received by the GPU"), tr("TX"),
                               Category::Clock, tr("Sent by the GPU"));
-    addNvmlMediaCard();
+    addNvmlVideoCard();
 }
 
-void GpuView::addNvmlMediaCard()
+void GpuView::addNvmlVideoCard()
 {
     // Decoding first, as players and browsers do it more often than
     // anything encodes; NVIDIA has an engine for each. The card shows as
@@ -2050,7 +2050,7 @@ void GpuView::addNvmlMediaCard()
     SeriesStore *encoder = m_channel->engineStore(NvmlEngine::Encoder);
     if (!decoder && !encoder)
         return;
-    auto *card = m_mediaCard = addCard(tr("Media"), QStringLiteral("NVML"), Category::Bus);
+    auto *card = m_videoCard = addCard(tr("Video"), QStringLiteral("NVML"), Category::Bus);
     card->chart()->setShowAverage(m_showAverage);
     const QString decodeTip = tr("Video decoder (NVDEC) busy: decoding video in hardware, for all processes");
     const QString encodeTip = tr("Video encoder (NVENC) busy: encoding video in hardware, for all processes");
@@ -2068,15 +2068,15 @@ void GpuView::addNvmlMediaCard()
     card->setVisible(false);
 }
 
-void GpuView::showMediaCard(bool active, int64_t now)
+void GpuView::showVideoCard(bool active, int64_t now)
 {
-    if (!m_mediaCard)
+    if (!m_videoCard)
         return;
     if (active)
-        m_mediaSeenNs = now;
-    const bool show = m_mediaSeenNs != 0 && now - m_mediaSeenNs < 30 * int64_t(1000000000);
-    if (show != !m_mediaCard->isHidden()) {
-        m_mediaCard->setVisible(show);
+        m_videoSeenNs = now;
+    const bool show = m_videoSeenNs != 0 && now - m_videoSeenNs < 30 * int64_t(1000000000);
+    if (show != !m_videoCard->isHidden()) {
+        m_videoCard->setVisible(show);
         if (m_detailsBuilt)
             relayoutGrid();
     }
@@ -2387,7 +2387,7 @@ QString GpuView::uncountedClients() const
     return names.join(QStringLiteral(", "));
 }
 
-void GpuView::updateNvmlMediaClients()
+void GpuView::updateNvmlVideoClients()
 {
     // NVML's processes on a video engine, smoothed and in calm order;
     // JPEG and OFA only where one of them uses it, as most GPUs lack or
@@ -2402,14 +2402,14 @@ void GpuView::updateNvmlMediaClients()
                          number(r.decoder, 1), number(r.encoder, 1), number(r.jpeg, 1), number(r.ofa, 1),
                          number(r.sm, 1)});
     }
-    m_mediaClients->setColumnVisible(4, jpeg);
-    m_mediaClients->setColumnVisible(5, ofa);
-    m_mediaClients->setRows(table);
-    if (!m_mediaUncounted->text().isEmpty())
-        m_mediaUncounted->clear();
+    m_videoClients->setColumnVisible(4, jpeg);
+    m_videoClients->setColumnVisible(5, ofa);
+    m_videoClients->setRows(table);
+    if (!m_videoUncounted->text().isEmpty())
+        m_videoUncounted->clear();
 }
 
-QWidget *GpuView::buildMediaPage(DetailView *detail)
+QWidget *GpuView::buildVideoPage(DetailView *detail)
 {
     // Left of the table: who the engines work for. Beside it, a list
     // that comes and goes with the processes leaves the charts' height
@@ -2420,7 +2420,7 @@ QWidget *GpuView::buildMediaPage(DetailView *detail)
     // In the statistics' style, without a title: the heads say what it
     // is, the first one's tooltip the rest.
     if (m_channel->nvmlEngines()) {
-        m_mediaClients = new ProcessTable({tr("Process"), tr("PID"), tr("Decode (%)"), tr("Encode (%)"), tr("JPEG (%)"),
+        m_videoClients = new ProcessTable({tr("Process"), tr("PID"), tr("Decode (%)"), tr("Encode (%)"), tr("JPEG (%)"),
                                            tr("OFA (%)"), tr("3D/compute (%)")},
                                           tr("The processes on the video engines, from NVML, smoothed over a few "
                                              "seconds: a player or browser listed here decodes or encodes in "
@@ -2429,32 +2429,32 @@ QWidget *GpuView::buildMediaPage(DetailView *detail)
                                              "sample with video."),
                                           page);
     } else if (m_gpuDevice.driver == "amdgpu") {
-        m_mediaClients = new ProcessTable({tr("Process"), tr("PID"), tr("Decode (%)"), tr("Encode (%)"), tr("3D/compute (%)")},
+        m_videoClients = new ProcessTable({tr("Process"), tr("PID"), tr("Decode (%)"), tr("Encode (%)"), tr("3D/compute (%)")},
                                           tr("Your processes the video codec (VCN) worked for in the last second, from "
                                              "their fdinfo: a player or browser listed here decodes or encodes in "
                                              "hardware. VCN 4 and later count decoding as encoding. Processes of "
                                              "other users are not seen."),
                                           page);
     } else {
-        m_mediaClients = new ProcessTable({tr("Process"), tr("PID"), tr("Video (%)"), tr("Enhance (%)"), tr("Render (%)")},
+        m_videoClients = new ProcessTable({tr("Process"), tr("PID"), tr("Video (%)"), tr("Enhance (%)"), tr("Render (%)")},
                                           tr("Your processes the video engines worked for in the last second, from "
                                              "their fdinfo: a player or browser listed here decodes or encodes in "
                                              "hardware. Processes of other users are not seen."),
                                           page);
     }
-    m_mediaClients->setEmptyText(tr("No process uses the video engines now."));
-    box->addWidget(m_mediaClients);
-    m_mediaUncounted = new QLabel(page);
-    m_mediaUncounted->setWordWrap(true);
-    m_mediaUncounted->setEnabled(false);    // muted
-    m_mediaUncounted->setToolTip(tr("The kernel lets only root read the file descriptors of a program that has file "
+    m_videoClients->setEmptyText(tr("No process uses the video engines now."));
+    box->addWidget(m_videoClients);
+    m_videoUncounted = new QLabel(page);
+    m_videoUncounted->setWordWrap(true);
+    m_videoUncounted->setEnabled(false);    // muted
+    m_videoUncounted->setToolTip(tr("The kernel lets only root read the file descriptors of a program that has file "
                                     "capabilities (KWin: cap_sys_nice) or made itself undumpable, also for its own "
                                     "user. What the GPU does for such a process is in none of the values here."));
     box->addSpacing(8);
-    box->addWidget(m_mediaUncounted);
+    box->addWidget(m_videoUncounted);
     box->addStretch(1);
     detail->setBesideTable(page);
-    updateMediaClients();
+    updateVideoClients();
     return detail;
 }
 
@@ -2544,12 +2544,12 @@ void GpuView::updateDriverEvents(int64_t now)
     }
 }
 
-void GpuView::updateMediaClients()
+void GpuView::updateVideoClients()
 {
-    if (!m_mediaClients)
+    if (!m_videoClients)
         return;
     if (m_channel->nvmlEngines()) {
-        updateNvmlMediaClients();
+        updateNvmlVideoClients();
         return;
     }
     const DrmClients::Totals *clients = m_channel->clients();
@@ -2576,7 +2576,7 @@ void GpuView::updateMediaClients()
                             number(enhance, 1), number(share(c, "render"), 1)});
         }
     }
-    m_mediaClients->setRows(rows);
+    m_videoClients->setRows(rows);
 
     QString note;
     if (clients && !clients->unreadable.empty()) {
@@ -2585,9 +2585,9 @@ void GpuView::updateMediaClients()
             names << QString::fromStdString(name);
         note = tr("Not readable, so not counted if they use the GPU: %1").arg(names.join(QStringLiteral(", ")));
     }
-    if (note != m_mediaUncounted->text())
-        m_mediaUncounted->setText(note);
-    m_mediaUncounted->setVisible(!note.isEmpty());
+    if (note != m_videoUncounted->text())
+        m_videoUncounted->setText(note);
+    m_videoUncounted->setVisible(!note.isEmpty());
 }
 
 QWidget *GpuView::buildMemoryPage(DetailView *detail)
@@ -2758,14 +2758,14 @@ void GpuView::nvmlSampled(GpuChannel &channel, const NvmlSample &s)
     }
     if (!s.fanPercent.empty())     // fans are read once a second
         showGpuFans(s.fanPercent, s.t_ns);
-    if (m_mediaCard && m_channel->nvmlEngines()) {
+    if (m_videoCard && m_channel->nvmlEngines()) {
         const bool both = !std::isnan(s.decoderPercent) && !std::isnan(s.encoderPercent);
         const double first = std::isnan(s.decoderPercent) ? s.encoderPercent : s.decoderPercent;
-        m_mediaCard->setValue(number(smooth("decoder", first, s.t_ns), 1), tr("%"));
+        m_videoCard->setValue(number(smooth("decoder", first, s.t_ns), 1), tr("%"));
         if (both)
-            m_mediaCard->setSecondValue(number(smooth("encoder", s.encoderPercent, s.t_ns), 1), tr("%"));
-        showMediaCard(s.decoderPercent > 0 || s.encoderPercent > 0 || s.jpegPercent > 0 || s.ofaPercent > 0, s.t_ns);
-        updateMediaClients();      // smoothed with every sample
+            m_videoCard->setSecondValue(number(smooth("encoder", s.encoderPercent, s.t_ns), 1), tr("%"));
+        showVideoCard(s.decoderPercent > 0 || s.encoderPercent > 0 || s.jpegPercent > 0 || s.ofaPercent > 0, s.t_ns);
+        updateVideoClients();      // smoothed with every sample
     }
     if (s.pstate != m_pstate) {
         m_pstate = s.pstate;
@@ -3448,11 +3448,11 @@ void GpuView::buildCards()
         });
     }
 
-    // Media: the video engines' busy time, decoding and encoding first,
+    // Video: the video engines' busy time, decoding and encoding first,
     // post-processing second. The card shows only while one of them
     // works and for half a minute after, as the Frames card.
     if (hasGpu(GpuQuantity::EngineVideo)) {
-        auto *card = m_mediaCard = addCard(tr("Media"), tr("%1: fdinfo").arg(gpuSource), Category::Bus);
+        auto *card = m_videoCard = addCard(tr("Video"), tr("%1: fdinfo").arg(gpuSource), Category::Bus);
         setAverageSource(card, {bind(card, GpuQuantity::EngineVideo, Category::Bus)}, tr("%"), 0, false);
         const bool enhance = hasGpu(GpuQuantity::EngineVideoEnhance);
         const QString videoTip =
@@ -3476,8 +3476,8 @@ void GpuView::buildCards()
             card->setValue(number(smooth("video", video, m_sampleNs), 1), tr("%"));
             if (enhance)
                 card->setSecondValue(number(smooth("enhance", post, m_sampleNs), 1), tr("%"));
-            showMediaCard(video > 0 || post > 0, m_sampleNs);
-            updateMediaClients();
+            showVideoCard(video > 0 || post > 0, m_sampleNs);
+            updateVideoClients();
         });
     }
 

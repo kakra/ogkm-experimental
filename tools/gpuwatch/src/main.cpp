@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QIcon>
+#include <QSettings>
 
 #include "accentstyle.h"
 #include "mainwindow.h"
@@ -16,6 +17,16 @@ int main(int argc, char *argv[])
     QApplication::setApplicationName(QStringLiteral("gpuwatch"));
     QApplication::setApplicationVersion(QStringLiteral(GPUWATCH_VERSION));
     QApplication::setDesktopFileName(QStringLiteral("gpuwatch"));
+    {
+        // The Media page is called Video now: keep its chosen reference.
+        QSettings settings;
+        const QString oldKey = QStringLiteral("reference/Media"), newKey = QStringLiteral("reference/Video");
+        if (settings.contains(oldKey)) {
+            if (!settings.contains(newKey))
+                settings.setValue(newKey, settings.value(oldKey));
+            settings.remove(oldKey);
+        }
+    }
     // Prefer an icon theme's version, fall back to the built-in one.
     QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("gpuwatch"),
                                                  QIcon(QStringLiteral(":/gpuwatch.svg"))));
