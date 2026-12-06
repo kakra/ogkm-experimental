@@ -167,6 +167,32 @@ void AudioChannel::sample(int64_t now, int64_t interval)
     }
     m_driverXruns.add(now, m_connected ? double(driverXruns) : NAN, interval);
     m_followerXruns.add(now, m_connected ? double(followerXruns) : NAN, interval);
+    m_xruns.add(now, m_connected ? double(driverXruns + followerXruns) : NAN, interval);
+
+    // A source for each node with a first xrun; each source gets a sample
+    // every time, so its buckets line up with the others'.
+    for (const auto &[id, pd] : pending) {
+        if (!pd.xruns)
+            continue;
+        const std::string label = m_known[id].label();
+        const bool known = std::any_of(m_xrunSources.begin(), m_xrunSources.end(), [&](const auto &x) {
+            return x->id == id && x->label == label && x->isDriver == pd.isDriver;
+        });
+        if (!known) {
+            auto x = std::make_unique<XrunSource>();
+            x->id = id;
+            x->label = label;
+            x->isDriver = pd.isDriver;
+            m_xrunSources.push_back(std::move(x));
+        }
+    }
+    for (const auto &x : m_xrunSources) {
+        const auto it = pending.find(x->id);
+        const auto node = m_known.find(x->id);
+        const bool mine = it != pending.end() && node != m_known.end() && it->second.isDriver == x->isDriver
+                          && node->second.label() == x->label;
+        x->store.add(now, m_connected ? double(mine ? it->second.xruns : 0) : NAN, interval);
+    }
 
     // Each driver, then what it drives; a follower whose driver is gone
     // from view at the end.

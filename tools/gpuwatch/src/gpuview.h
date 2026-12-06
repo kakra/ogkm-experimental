@@ -250,6 +250,13 @@ private:
     int64_t m_audioSeenNs = 0;
     QWidget *buildAudioPage(DetailView *detail);
     void updateAudioNodes();
+    // The rows at the end of every page's state strip: the xruns of
+    // PipeWire's graph, a part per node that had one (m_xrunParts, which
+    // grows with AudioChannel::xrunSources()).
+    std::vector<StateStrip::Row> commonStripRows();
+    void addStrip(DetailView *detail, std::vector<StateStrip::Row> rows);
+    void syncXrunParts();
+    std::vector<StateStrip::Part> m_xrunParts;
     SeriesStore *m_vramStore = nullptr, *m_vramTotalStore = nullptr;
     std::vector<SensorCard *> m_memoryRefCards;     // hidden sources of the page's references
     std::vector<KpiTile *> m_memoryTiles;           // fragmentation, compaction, THP, refaults, pressure

@@ -51,14 +51,20 @@ QString percent(double share)
     return share > 0 ? QStringLiteral("%1 %").arg(share * 100, 0, 'f', 0) : QString();
 }
 
+// The row's parts: its own, or those of a source that grows.
+const std::vector<StateStrip::Part> &partsOf(const StateStrip::Row &row)
+{
+    return row.source ? *row.source : row.parts;
+}
+
 // Each part of a grouped row in the bucket at age_ns: its share, or its
 // events in an Events row.
 std::vector<double> partValues(const StateStrip::Row &row, int64_t now, int64_t age_ns)
 {
     const bool events = row.kind == StateStrip::Row::Kind::Events;
-    std::vector<double> values(row.parts.size(), 0.0);
-    for (size_t k = 0; k < row.parts.size(); ++k) {
-        const Bucket *pb = row.parts[k].store->bucketAt(now, age_ns);
+    std::vector<double> values(partsOf(row).size(), 0.0);
+    for (size_t k = 0; k < partsOf(row).size(); ++k) {
+        const Bucket *pb = partsOf(row)[k].store->bucketAt(now, age_ns);
         const double v = pb && !pb->empty() ? (events ? pb->sum : pb->avg()) : 0.0;
         if (v > 0)
             values[k] = v;
@@ -70,13 +76,13 @@ std::vector<double> partValues(const StateStrip::Row &row, int64_t now, int64_t 
 // with a value, else the row's.
 Category partColor(const StateStrip::Row &row, int64_t now, int64_t age_ns)
 {
-    if (row.parts.empty())
+    if (partsOf(row).empty())
         return row.color;
     std::vector<int> ranks;
-    for (const auto &part : row.parts)
+    for (const auto &part : partsOf(row))
         ranks.push_back(part.rank);
     const int k = mostSevere(partValues(row, now, age_ns), ranks);
-    return k < 0 ? row.color : row.parts[size_t(k)].color;
+    return k < 0 ? row.color : partsOf(row)[size_t(k)].color;
 }
 
 // A grouped row's bucket at age_ns: its largest share, and the colour of
@@ -85,12 +91,12 @@ std::pair<double, Category> partShare(const StateStrip::Row &row, int64_t now, i
 {
     const std::vector<double> values = partValues(row, now, age_ns);
     std::vector<int> ranks;
-    for (const auto &part : row.parts)
+    for (const auto &part : partsOf(row))
         ranks.push_back(part.rank);
     const int k = mostSevere(values, ranks);
     if (k < 0)
         return {0.0, row.color};
-    return {*std::max_element(values.begin(), values.end()), row.parts[size_t(k)].color};
+    return {*std::max_element(values.begin(), values.end()), partsOf(row)[size_t(k)].color};
 }
 
 } // namespace
@@ -150,15 +156,15 @@ QString StateStrip::toolTipAt(double age) const
         any = any || have;
         switch (row.kind) {
         case Row::Kind::Share:
-            if (!row.parts.empty()) {
+            if (!partsOf(row).empty()) {
                 // The group, then each of its states that was active.
                 const int64_t at = int64_t(age * 1e9);
                 const auto [share, color] = partShare(row, now, at);
                 add(color, share > 0, row.name, percent(share));
                 const std::vector<double> values = partValues(row, now, at);
-                for (size_t k = 0; k < row.parts.size(); ++k) {
+                for (size_t k = 0; k < partsOf(row).size(); ++k) {
                     if (values[k] > 0)
-                        add(row.parts[k].color, true, QStringLiteral("  ") + row.parts[k].name, percent(values[k]));
+                        add(partsOf(row)[k].color, true, QStringLiteral("  ") + partsOf(row)[k].name, percent(values[k]));
                 }
                 break;
             }
@@ -180,9 +186,9 @@ QString StateStrip::toolTipAt(double age) const
             // Below it each counter that counted, with its colour.
             if (on) {
                 const std::vector<double> counts = partValues(row, now, at);
-                for (size_t k = 0; k < row.parts.size(); ++k) {
+                for (size_t k = 0; k < partsOf(row).size(); ++k) {
                     if (counts[k] > 0)
-                        add(row.parts[k].color, true, QStringLiteral("  ") + row.parts[k].name,
+                        add(partsOf(row)[k].color, true, QStringLiteral("  ") + partsOf(row)[k].name,
                             QString::number(std::lround(counts[k])));
                 }
             }
@@ -213,12 +219,12 @@ QString StateStrip::describe(double age) const
             continue;
         switch (row.kind) {
         case Row::Kind::Share:
-            if (!row.parts.empty()) {
+            if (!partsOf(row).empty()) {
                 const std::vector<double> values = partValues(row, now, int64_t(age * 1e9));
                 QStringList parts;
-                for (size_t k = 0; k < row.parts.size(); ++k) {
+                for (size_t k = 0; k < partsOf(row).size(); ++k) {
                     if (values[k] > 0)
-                        parts << QStringLiteral("%1 %2").arg(row.parts[k].name, percent(values[k]));
+                        parts << QStringLiteral("%1 %2").arg(partsOf(row)[k].name, percent(values[k]));
                 }
                 if (!parts.isEmpty())
                     lines << QStringLiteral("%1: %2").arg(row.name, parts.join(QStringLiteral(", ")));
@@ -240,9 +246,9 @@ QString StateStrip::describe(double age) const
                 break;
             const std::vector<double> counts = partValues(row, now, int64_t(age * 1e9));
             QStringList parts;
-            for (size_t k = 0; k < row.parts.size(); ++k) {
+            for (size_t k = 0; k < partsOf(row).size(); ++k) {
                 if (counts[k] > 0)
-                    parts << QStringLiteral("%1 %2").arg(row.parts[k].name).arg(std::lround(counts[k]));
+                    parts << QStringLiteral("%1 %2").arg(partsOf(row)[k].name).arg(std::lround(counts[k]));
             }
             lines << (parts.isEmpty() ? QStringLiteral("%1: %2").arg(row.name, events(b->sum))
                                       : QStringLiteral("%1: %2 (%3)").arg(row.name, events(b->sum),
@@ -289,10 +295,10 @@ std::vector<StateStrip::SummaryLine> StateStrip::summary(double oldest, double n
         const bool have = !std::isnan(r.min);
         switch (row.kind) {
         case Row::Kind::Share:
-            if (!row.parts.empty()) {
+            if (!partsOf(row).empty()) {
                 std::vector<double> shares;
                 std::vector<int> ranks;
-                for (const Part &part : row.parts) {
+                for (const Part &part : partsOf(row)) {
                     const double v = stats(part.store).avg;
                     shares.push_back(std::isnan(v) ? 0.0 : v);
                     ranks.push_back(part.rank);
@@ -300,11 +306,11 @@ std::vector<StateStrip::SummaryLine> StateStrip::summary(double oldest, double n
                 const int k = mostSevere(shares, ranks);
                 const double most = *std::max_element(shares.begin(), shares.end());
                 lines.push_back({row.name, have ? QStringLiteral("%1 %").arg(most * 100, 0, 'f', 0) : none,
-                                 k < 0 ? row.color : row.parts[size_t(k)].color, false, k >= 0});
-                for (size_t n = 0; n < row.parts.size(); ++n) {
+                                 k < 0 ? row.color : partsOf(row)[size_t(k)].color, false, k >= 0});
+                for (size_t n = 0; n < partsOf(row).size(); ++n) {
                     if (shares[n] > 0)
-                        lines.push_back({row.parts[n].name, QStringLiteral("%1 %").arg(shares[n] * 100, 0, 'f', 0),
-                                         row.parts[n].color, true, true});
+                        lines.push_back({partsOf(row)[n].name, QStringLiteral("%1 %").arg(shares[n] * 100, 0, 'f', 0),
+                                         partsOf(row)[n].color, true, true});
                 }
                 break;
             }
@@ -330,16 +336,16 @@ std::vector<StateStrip::SummaryLine> StateStrip::summary(double oldest, double n
             const long total = std::lround(r.sum);
             std::vector<double> counts;
             std::vector<int> ranks;
-            for (const Part &part : row.parts) {
+            for (const Part &part : partsOf(row)) {
                 counts.push_back(stats(part.store).sum);
                 ranks.push_back(part.rank);
             }
             const int k = mostSevere(counts, ranks);
             lines.push_back({row.name, !have ? none : events(double(total)),
-                             k < 0 ? row.color : row.parts[size_t(k)].color, false, total > 0});
-            for (size_t n = 0; n < row.parts.size(); ++n) {
+                             k < 0 ? row.color : partsOf(row)[size_t(k)].color, false, total > 0});
+            for (size_t n = 0; n < partsOf(row).size(); ++n) {
                 if (std::lround(counts[n]) > 0)
-                    lines.push_back({row.parts[n].name, QString::number(std::lround(counts[n])), row.parts[n].color,
+                    lines.push_back({partsOf(row)[n].name, QString::number(std::lround(counts[n])), partsOf(row)[n].color,
                                      true, true});
             }
             break;
@@ -465,7 +471,7 @@ void StateStrip::paintEvent(QPaintEvent *)
             Category color = row.color;
             // A grouped row: its largest share, in the colour of its most
             // severe state, looked up in the middle of the bucket.
-            if (row.kind == Row::Kind::Share && !row.parts.empty())
+            if (row.kind == Row::Kind::Share && !partsOf(row).empty())
                 std::tie(s, color) = partShare(row, now, (now - b.end_ns) + b.span_ns / 2);
             // Events: the colour of the bucket's most severe counter.
             if (row.kind == Row::Kind::Events)

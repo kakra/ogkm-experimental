@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -96,6 +97,20 @@ public:
     const SeriesStore *driverXruns() const { return &m_driverXruns; }
     SeriesStore *followerXruns() { return &m_followerXruns; }
     const SeriesStore *followerXruns() const { return &m_followerXruns; }
+    // All xruns per sample, of drivers and followers.
+    const SeriesStore *xruns() const { return &m_xruns; }
+    // Each node that had an xrun since the start, in the order of its
+    // first, with its xruns per sample from then on; their addresses
+    // stay. A node is a new source when its id comes back with another
+    // name.
+    struct XrunSource
+    {
+        uint32_t id = 0;
+        std::string label;
+        bool isDriver = false;
+        SeriesStore store;
+    };
+    const std::vector<std::unique_ptr<XrunSource>> &xrunSources() const { return m_xrunSources; }
     // The quantum and rate of the busiest driver of the latest sample.
     uint32_t quantum() const { return m_quantum; }
     uint32_t rate() const { return m_rate; }
@@ -132,5 +147,6 @@ private:
     std::map<uint32_t, Node> m_known;
     std::vector<Node> m_nodes;
     uint32_t m_quantum = 0, m_rate = 0;
-    SeriesStore m_reserve, m_driverXruns, m_followerXruns;
+    SeriesStore m_reserve, m_driverXruns, m_followerXruns, m_xruns;
+    std::vector<std::unique_ptr<XrunSource>> m_xrunSources;
 };

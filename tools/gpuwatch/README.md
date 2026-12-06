@@ -60,8 +60,13 @@ and the RAM still show. What changed is listed in the
   fallbacks, retries and failed unmaps, yellow for back-offs; the fixes
   in their teal. The tooltip gives the number per counter. It replaces
   the page's Driver events reference chart, whose place PCIe RX and
-  Utilization take. A strip has a row for each state its source
-  supports, empty where it has nothing in view, so a page keeps its
+  Utilization take. Every detail page and the Bottleneck page end
+  their strip with a row of PipeWire's xruns, marked as the event rows
+  are, in the time base of every other row, so an audio dropout lines
+  up with what else happened: orange-red where a driver had one (the
+  device's buffer ran empty or full), amber where only nodes it drives
+  were late; the tooltip names the nodes. A strip has a row for each
+  state its source supports, empty where it has nothing in view, so a page keeps its
   layout; a state without a source (a reason the GPU does not report, a
   counter file the driver lacks) gets no row.
 - **Crosshair.** On a detail page, the mouse over a chart or strip draws a

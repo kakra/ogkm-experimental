@@ -47,6 +47,9 @@ public:
         // sample: a bucket takes the colour of the most severe counter
         // that counted.
         std::vector<Part> parts = {};
+        // Instead of parts: parts kept elsewhere that grow while the strip
+        // shows them, e.g. the nodes of PipeWire that had xruns.
+        const std::vector<Part> *source = nullptr;
     };
     // One state of a Stack row: a store of 0/1 per sample, whose bucket
     // mean is the state's share of that time. Or one state or counter of

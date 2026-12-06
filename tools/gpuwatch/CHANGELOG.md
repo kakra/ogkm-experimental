@@ -39,6 +39,10 @@ written, also covers everything gpuwatch had before.
   the page charts it with crosshair and ranges, has the xruns of drivers
   and followers in its table and lists the drivers and their nodes as
   pw-top does, with units in the heads.
+- The state strips of every detail page and of the Bottleneck page end
+  with a row of PipeWire's xruns, the drivers' (device) more severe
+  than their followers' (late node), the tooltip and a range's summary
+  naming the nodes.
 
 ### Changed
 

@@ -91,6 +91,38 @@ private slots:
         QCOMPARE(text(strip.summary(500, 400)), QStringLiteral("Power=–|P-state=–|VRAM pressure=–"));
     }
 
+    // An Events row whose parts are kept elsewhere and grow while the
+    // strip shows them (the nodes of PipeWire with xruns): a part added
+    // after the strip was made is named and coloured as its own.
+    void growingPartsOfAnEventRow()
+    {
+        ChartWidget chart;
+        SeriesStore total, device, game;
+        const int64_t t0 = 100 * kSecond;
+        for (int i = 1; i <= 10; ++i) {
+            const int64_t t = t0 + i * kSecond;
+            total.add(t, (i == 4 ? 1 : 0) + (i == 8 ? 2 : 0), kSecond);
+            game.add(t, i == 4 ? 1 : 0, kSecond);
+        }
+        chart.setNow(t0 + 10 * kSecond);
+        std::vector<StateStrip::Part> parts = {{QStringLiteral("Game"), &game, Category::EventFallback, 0}};
+        StateStrip::Row row{QStringLiteral("Xruns"), &total, Category::EventFallback, StateStrip::Row::Kind::Events};
+        row.source = &parts;
+        StateStrip strip(&chart, {row});
+        QCOMPARE(strip.describe(6.5), QStringLiteral("Xruns: 1 event (Game 1)"));
+
+        // The device's xruns came later, with their own store from then.
+        for (int i = 1; i <= 10; ++i)
+            device.add(t0 + i * kSecond, i == 8 ? 2 : 0, kSecond);
+        parts.push_back({QStringLiteral("Device (driver)"), &device, Category::EventFailure, 1});
+        QCOMPARE(strip.describe(2.5), QStringLiteral("Xruns: 2 events (Device (driver) 2)"));
+        const auto lines = strip.summary(10, 0);
+        QCOMPARE(lines.size(), size_t(3));
+        QCOMPARE(lines[0].value, QStringLiteral("3 events"));
+        // The driver's xruns are the more severe.
+        QCOMPARE(lines[0].color, Category::EventFailure);
+    }
+
     // Every row stays, with nothing in view or with an empty store, so
     // the strip has its height from the start and keeps it.
     void rowsStayWithNothingInView()

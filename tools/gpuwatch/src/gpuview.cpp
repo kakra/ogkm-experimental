@@ -1785,37 +1785,41 @@ void GpuView::buildDetails()
         // The driver's reasons (amdgpu), without NVML's P-state.
         for (const QString &page : {tr("Power"), tr("Clocks"), tr("Frames")}) {
             if (auto *d = find(page))
-                d->addStateStrip(reasons(false));
+                addStrip(d, reasons(false));
         }
         if (auto *d = find(tr("Temperature")))
-            d->addStateStrip(reasons(true));
+            addStrip(d, reasons(true));
     }
     if (m_channel->nvmlStatus() == GpuChannel::NvmlStatus::Ok) {
         if (auto *d = find(tr("Power")))
-            d->addStateStrip(reasons(false));
+            addStrip(d, reasons(false));
         if (auto *d = find(tr("Clocks"))) {
             auto rows = reasons(false);
             rows.push_back(pstate);
-            d->addStateStrip(rows);
+            addStrip(d, rows);
         }
         if (auto *d = find(tr("Temperature")))
-            d->addStateStrip(reasons(true));
+            addStrip(d, reasons(true));
         if (auto *d = find(tr("Utilization")))
-            d->addStateStrip({pstate});
+            addStrip(d, {pstate});
         if (auto *d = find(tr("Frames"))) {
             auto rows = reasons(false);
             rows.push_back(pstate);
-            d->addStateStrip(rows);
+            addStrip(d, rows);
         }
     }
     if (auto *d = find(tr("PCIe")))
-        d->addStateStrip({link});
+        addStrip(d, {link});
     // An event strip under the video memory: a row per counter file of
     // the driver, VRAM pressure and Driver fixes, coloured by the most
     // severe counter that counted. None without the files.
-    if (auto *d = find(tr("Memory"))) {
-        if (auto rows = eventRows(m_recorder->counters()); !rows.empty())
-            d->addStateStrip(rows);
+    if (auto *d = find(tr("Memory")))
+        addStrip(d, eventRows(m_recorder->counters()));
+    // The rows every page has (the xruns of PipeWire's graph), alone
+    // on a page without a strip of its own.
+    for (DetailView *d : m_details) {
+        if (!d->stateStrip())
+            addStrip(d, {});
     }
 
     // Clicking an LED opens the page of its cause: power reasons Power,
@@ -2364,10 +2368,10 @@ void GpuView::buildCpuPage()
     // Throttling as a strip: the share of each bucket the package and the
     // most throttled core were held back.
     if (m_recorder->cpu().sensors().hasThrottle())
-        m_cpuDetail->addStateStrip({{tr("Package throttled"), m_recorder->cpu().packageThrottle(), Category::Temperature,
-                                     StateStrip::Row::Kind::Share},
-                                    {tr("Core throttled"), m_recorder->cpu().coreThrottle(), Category::Pressure,
-                                     StateStrip::Row::Kind::Share}});
+        addStrip(m_cpuDetail, {{tr("Package throttled"), m_recorder->cpu().packageThrottle(), Category::Temperature,
+                                StateStrip::Row::Kind::Share},
+                               {tr("Core throttled"), m_recorder->cpu().coreThrottle(), Category::Pressure,
+                                StateStrip::Row::Kind::Share}});
     auto *scroll = new QScrollArea(this);
     scroll->setWidget(m_cpuDetail);
     scroll->setWidgetResizable(true);
@@ -2599,6 +2603,40 @@ void GpuView::updateVideoClients()
     if (note != m_videoUncounted->text())
         m_videoUncounted->setText(note);
     m_videoUncounted->setVisible(!note.isEmpty());
+}
+
+std::vector<StateStrip::Row> GpuView::commonStripRows()
+{
+    std::vector<StateStrip::Row> rows;
+#ifdef GPUWATCH_PIPEWIRE
+    // The xruns of PipeWire's graph, each node a part: a driver's (the
+    // device ran dry) more severe than a follower's (a node was late).
+    syncXrunParts();
+    StateStrip::Row xruns{tr("Xruns"), m_recorder->audio().xruns(), Category::EventFallback,
+                          StateStrip::Row::Kind::Events};
+    xruns.source = &m_xrunParts;
+    rows.push_back(std::move(xruns));
+#endif
+    return rows;
+}
+
+void GpuView::addStrip(DetailView *detail, std::vector<StateStrip::Row> rows)
+{
+    for (StateStrip::Row &row : commonStripRows())
+        rows.push_back(std::move(row));
+    if (!rows.empty())
+        detail->addStateStrip(std::move(rows));
+}
+
+void GpuView::syncXrunParts()
+{
+    const auto &sources = m_recorder->audio().xrunSources();
+    for (size_t i = m_xrunParts.size(); i < sources.size(); ++i) {
+        const AudioChannel::XrunSource &x = *sources[i];
+        const QString label = QString::fromStdString(x.label);
+        m_xrunParts.push_back({x.isDriver ? tr("%1 (driver)").arg(label) : label, &x.store,
+                               x.isDriver ? Category::EventFailure : Category::EventFallback, x.isDriver ? 1 : 0});
+    }
 }
 
 QWidget *GpuView::buildAudioPage(DetailView *detail)
@@ -3586,6 +3624,7 @@ void GpuView::buildCards()
             card->setValueNote(0, tr("%1 xruns/min").arg(std::lround(xruns)));
             showWhileActive(m_audioCard, m_audioSeenNs, pw.running(), now);
             updateAudioNodes();
+            syncXrunParts();
         });
     }
 #endif
@@ -4401,9 +4440,10 @@ void GpuView::buildBottleneckPage()
                                   tr("The application's busiest thread, in % of one core"));
     m_gpuShareCard->reserveValueWidth(QStringLiteral("100.0"));
     using Row = StateStrip::Row;
-    m_verdictStrip = new StateStrip(m_gpuShareCard->chart(),
-                                    {{tr("Bottleneck"), m_verdictViews[0], Category::Frames, Row::Kind::Stack}},
-                                    m_gpuShareCard);
+    std::vector<Row> verdictRows = {{tr("Bottleneck"), m_verdictViews[0], Category::Frames, Row::Kind::Stack}};
+    for (Row &row : commonStripRows())
+        verdictRows.push_back(std::move(row));
+    m_verdictStrip = new StateStrip(m_gpuShareCard->chart(), std::move(verdictRows), m_gpuShareCard);
     // Stacked bottom to top in a fixed order; older buckets show the
     // shares of the verdicts in their time.
     m_verdictStrip->setStack(0, {{tr("GPU"), m_verdictViews[1], Category::Utilization},

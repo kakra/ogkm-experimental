@@ -166,6 +166,30 @@ private slots:
         channel.sample(3 * kInterval, kInterval);
         QCOMPARE(channel.followerXruns()->tier(0).back().last, 1.0);
         QCOMPARE(channel.driverXruns()->tier(0).back().last, 0.0);
+        QCOMPARE(channel.xruns()->tier(0).back().last, 1.0);
+
+        // A source per node with xruns, from its first on, every sample.
+        const auto &sources = channel.xrunSources();
+        QCOMPARE(sources.size(), size_t(2));
+        QCOMPARE(sources[0]->id, 40u);
+        QVERIFY(sources[0]->isDriver);
+        QCOMPARE(sources[0]->store.tier(0).size(), size_t(2));
+        QCOMPARE(sources[0]->store.tier(0).front().last, 2.0);
+        QCOMPARE(sources[0]->store.tier(0).back().last, 0.0);
+        QCOMPARE(sources[1]->id, 50u);
+        QVERIFY(!sources[1]->isDriver);
+        QCOMPARE(sources[1]->store.tier(0).back().last, 1.0);
+
+        // The id back with another name: a new source.
+        AudioChannel::NodeInfo other;
+        other.app = "mpv";
+        channel.setNode(50, other);
+        channel.post({cycle(kT0 + 105 * kMs, 1, 9, 2)});
+        channel.sample(4 * kInterval, kInterval);
+        QCOMPARE(sources.size(), size_t(3));
+        QCOMPARE(sources[2]->label, std::string("mpv"));
+        QCOMPARE(sources[1]->store.tier(0).back().last, 0.0);
+        QCOMPARE(sources[2]->store.tier(0).back().last, 1.0);
     }
 
     void gapWithoutSource()
