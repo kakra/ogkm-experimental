@@ -27,8 +27,8 @@ constexpr uint64_t Reliability = 0x400;
 
 // The kinds of clock event reasons, one row each in the state strips:
 // normal states of the GPU (idle, held clocks, the reliability voltage
-// limit, the board's limit); the power limit or brake; the thermal ones;
-// the hardware's own slowdown.
+// limit); the power limit or brake and the board's limit; the thermal
+// ones; the hardware's own slowdown.
 enum class ReasonGroup { Routine, Power, Thermal, Hardware };
 ReasonGroup reasonGroup(uint64_t bit);
 // How severe a reason is, against every other one: the higher, the more.

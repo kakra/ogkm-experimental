@@ -25,11 +25,13 @@ private slots:
     {
         QCOMPARE(reasonGroup(NvmlReason::SwPowerCap), ReasonGroup::Power);
         QCOMPARE(reasonGroup(NvmlReason::HwPowerBrake), ReasonGroup::Power);
+        // As its LED: a limit of the board's power delivery, not routine.
+        QCOMPARE(reasonGroup(NvmlReason::BoardLimit), ReasonGroup::Power);
         QCOMPARE(reasonGroup(NvmlReason::SwThermal), ReasonGroup::Thermal);
         QCOMPARE(reasonGroup(NvmlReason::HwThermal), ReasonGroup::Thermal);
         QCOMPARE(reasonGroup(NvmlReason::HwSlowdown), ReasonGroup::Hardware);
         for (uint64_t bit : {NvmlReason::GpuIdle, NvmlReason::ApplicationsClocks, NvmlReason::SyncBoost,
-                             NvmlReason::DisplayClocks, NvmlReason::Reliability, NvmlReason::BoardLimit})
+                             NvmlReason::DisplayClocks, NvmlReason::Reliability})
             QCOMPARE(reasonGroup(bit), ReasonGroup::Routine);
         // Hardware above thermal above power above routine.
         QVERIFY(reasonRank(NvmlReason::HwSlowdown) > reasonRank(NvmlReason::HwThermal));

@@ -440,9 +440,9 @@ Temperature pages, and explains it in the LED's tooltip. Several bits can
 be set at once; an LED glows on for 5 s after its bit clears.
 
 The strips have a row per kind of reason, with the reasons the GPU
-reports: Power (SW power cap, HW power brake), Thermal (SW and HW
-thermal), Hardware (HW slowdown) and Routine (idle, applications clocks,
-sync boost, display clocks, reliability, board limit). A row shows the
+reports: Power (SW power cap, HW power brake, board limit), Thermal (SW
+and HW thermal), Hardware (HW slowdown) and Routine (idle, applications
+clocks, sync boost, display clocks, reliability). A row shows the
 largest share of time one of its reasons was active, in the colour of
 the most severe one; the strip's tooltip names them with their shares.
 

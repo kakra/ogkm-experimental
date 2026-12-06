@@ -16,6 +16,9 @@ written, also covers everything gpuwatch had before.
   frame time (up to 127.8 % in Euro Truck Simulator 2 with DXVK): the
   time spent in a present call counted for the frame it ended instead of
   the next one, in whose time it lies.
+- The state strips count the board limit to the Power row, as its LED,
+  its colour and its place under Power in the sidebar do, instead of to
+  Routine.
 
 ## 2026-12-06
 

@@ -127,6 +127,7 @@ ReasonGroup reasonGroup(uint64_t bit)
     switch (bit) {
     case NvmlReason::SwPowerCap:
     case NvmlReason::HwPowerBrake:
+    case NvmlReason::BoardLimit:
         return ReasonGroup::Power;
     case NvmlReason::SwThermal:
     case NvmlReason::HwThermal:
