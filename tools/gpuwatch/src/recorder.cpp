@@ -48,6 +48,7 @@ void Recorder::sample(int64_t now, int64_t interval)
         g->sample(now, interval);
     m_cooling.sample(now, interval, m_cpu, m_fans, m_gpus);
     m_counters.sample(now, interval);
+    m_audio.sample(now, interval);
     // The GPU that renders: the busiest one.
     FrameRecorder::GpuClock clock;
     double busiest = -1;

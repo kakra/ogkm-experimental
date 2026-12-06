@@ -455,6 +455,24 @@ A board sensor that reads wrong is corrected in its chip, not in
 gpuwatch, so that every program sees the same value:
 [docs/board-sensors.md](docs/board-sensors.md) shows where and how.
 
+PipeWire's audio graph comes from its profiler, the source pw-top reads
+too (`module-profiler`, loaded by PipeWire by default). gpuwatch connects
+as an ordinary client in a thread of its own and takes, for each cycle
+of each driver (the device that clocks a graph), its quantum and rate,
+its delay and its xrun counter, and for each node the driver drives the
+times it was signalled, woke up and finished, from which come its wait
+and busy time, as in pw-top. The graph's time is from the driver's
+signal to the last finish of the driver and the followers that run in
+step with it; over the quantum it is the share of the buffer's reserve
+the cycle used, at 100 % the graph was late. Xruns are counted apart:
+a driver's (the device's buffer ran empty or full) and a follower's (it
+had not finished when the next cycle began). Between two samples
+gpuwatch keeps the busiest cycle and every xrun, not just the last
+values. Names come from the registry and the nodes' properties
+(`node.name`, `node.description`, `application.name`,
+`application.process.id`, `media.class`). The counters a node has when
+gpuwatch first sees it are not counted.
+
 Without a source, the parts that need it are left out and the rest works:
 
 - **No GPU source** (no GPU, a driver gpuwatch cannot read, or NVIDIA
@@ -465,6 +483,8 @@ Without a source, the parts that need it are left out and the rest works:
   no PCIe, Fans and Video cards; the status bar says "NVML unavailable" and its
   tooltip says why. The PCIe link badge still works. On AMD GPUs the reasons,
   fans and Video come from amdgpu instead.
+- **No PipeWire** (not built with libpipewire, not running, or without
+  its profiler): no audio graph.
 
 ## Clock event reasons
 
@@ -708,7 +728,8 @@ The thresholds are constants in `src/bottleneck.h`.
 
 Needs Qt 6 (Core, DBus, Gui, Widgets; Test for the tests), meson and ninja;
 the Vulkan headers for the layer (`-Dvulkan_layer=disabled` builds without
-it). `-Dtests=false` leaves the tests out, e.g. for a package build. The
+it); libpipewire 0.3 for the audio graph (`-Dpipewire=disabled` builds
+without it). `-Dtests=false` leaves the tests out, e.g. for a package build. The
 sidebar's test opens its window on Qt's `offscreen` platform, so the tests
 need no display.
 

@@ -16,6 +16,7 @@ class GpuChannel;
 class GpuView;
 class KeepAbove;
 class NvmlWorker;
+class PipeWireSource;
 class QStackedWidget;
 class QTimer;
 class Recorder;
@@ -86,6 +87,11 @@ private:
     bool m_clientDecorations = false;
     QByteArray m_sensorsConfig;
     std::unique_ptr<Recorder> m_recorder;
+#ifdef GPUWATCH_PIPEWIRE
+    // Feeds the recorder's audio channel from its own thread, so it ends
+    // before the recorder.
+    std::unique_ptr<PipeWireSource> m_pipewire;
+#endif
     std::vector<GpuDevice> m_gpus;
     QString m_noGpu;
     NvmlWorker *m_nvml = nullptr;

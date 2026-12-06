@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "audiochannel.h"
 #include "coolingchannel.h"
 #include "cpuchannel.h"
 #include "drivercounters.h"
@@ -17,8 +18,9 @@
 // Everything gpuwatch records, apart from what is shown: a channel for
 // each GPU, the CPU, the system memory, the system's fans with the
 // board's temperatures, the cooling figures, the driver's counters,
-// and the applications' frames. One sample() reads them all at once, so every
-// GPU has its history whichever one a window shows.
+// the applications' frames and the audio graph. One sample() reads them
+// all at once, so every GPU has its history whichever one a window
+// shows.
 class Recorder
 {
 public:
@@ -51,10 +53,13 @@ public:
     DriverCounters &counters() { return m_counters; }
     const DriverCounters &counters() const { return m_counters; }
     const FrameRecorder &frames() const { return m_frames; }
+    // PipeWire's audio graph; empty until a source posts to it.
+    AudioChannel &audio() { return m_audio; }
+    const AudioChannel &audio() const { return m_audio; }
 
     // Reads the CPU, the fans (every fourth time), the memory, every GPU,
-    // the driver's counters and the frames, taken at now_ns; interval_ns as for
-    // SeriesStore::add().
+    // the driver's counters, the frames and what came of the audio graph,
+    // taken at now_ns; interval_ns as for SeriesStore::add().
     void sample(int64_t now_ns, int64_t interval_ns);
     // The PCIe links of all GPUs, which change rarely, and the
     // applications that came or went; about once a second.
@@ -71,5 +76,6 @@ private:
     CoolingChannel m_cooling;
     FrameRecorder m_frames;
     DriverCounters m_counters;
+    AudioChannel m_audio;
     std::vector<std::unique_ptr<GpuChannel>> m_gpus;
 };

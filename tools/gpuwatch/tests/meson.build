@@ -1,13 +1,23 @@
 # SPDX-License-Identifier: MIT
 qt6_test_dep = dependency('qt6', modules : ['Core', 'Test'], include_type : 'system')
 
-foreach name : ['activity', 'amdgpu', 'amdgpumetrics', 'autopick', 'bandfill', 'bottleneck', 'configlines', 'cooling', 'cpuchannel', 'cpusensors', 'drivercounters', 'drmclients', 'efficiency', 'ema', 'fanchannel', 'frameclients', 'framerecorder', 'framering', 'gpuchannel', 'gpudevices', 'gpuinfo', 'gpuquantity', 'gridcolumns', 'hwmon', 'intelgpu', 'labelmode', 'memorychannel', 'memstats', 'pcilink', 'pressure', 'proccounters', 'recorder', 'seriesstore', 'settingsundo', 'statusfit', 'systemfans', 'thermalresistance', 'threadcpu', 'timeaxis', 'timerange', 'trend', 'videoranking']
+foreach name : ['activity', 'audiochannel', 'amdgpu', 'amdgpumetrics', 'autopick', 'bandfill', 'bottleneck', 'configlines', 'cooling', 'cpuchannel', 'cpusensors', 'drivercounters', 'drmclients', 'efficiency', 'ema', 'fanchannel', 'frameclients', 'framerecorder', 'framering', 'gpuchannel', 'gpudevices', 'gpuinfo', 'gpuquantity', 'gridcolumns', 'hwmon', 'intelgpu', 'labelmode', 'memorychannel', 'memstats', 'pcilink', 'pressure', 'proccounters', 'recorder', 'seriesstore', 'settingsundo', 'statusfit', 'systemfans', 'thermalresistance', 'threadcpu', 'timeaxis', 'timerange', 'trend', 'videoranking']
   src = files('test_@0@.cpp'.format(name))
   test(name,
     executable('test_' + name,
       src, qt6.compile_moc(sources : src, dependencies : qt6_test_dep),
       dependencies : [qt6_test_dep, core_dep]))
 endforeach
+
+# PipeWire's profiler events, built by hand as module-profiler writes
+# them; needs PipeWire's headers, not a running PipeWire.
+if pipewire_dep.found()
+  src = files('test_pwprofiler.cpp')
+  test('pwprofiler',
+    executable('test_pwprofiler',
+      src, qt6.compile_moc(sources : src, dependencies : qt6_test_dep),
+      dependencies : [qt6_test_dep, core_dep]))
+endif
 
 # The KWin script also runs in node against a stand-in for KWin's API,
 # where node is installed.

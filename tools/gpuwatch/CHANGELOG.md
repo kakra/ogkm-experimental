@@ -28,6 +28,12 @@ written, also covers everything gpuwatch had before.
   in the range, its mean power and the energy per frame.
 - The Frames page has a reference chart of the energy per frame over the
   last 10 s: GPU, CPU package and both, with a gap while no frames come.
+- gpuwatch records PipeWire's audio graph from its profiler, as pw-top
+  sees it: per driver cycle the quantum, rate and delay and how much of
+  the cycle the graph took, per node its wait and busy time, and the
+  xruns of the drivers and of the nodes they drive, the busiest cycle
+  and every xrun between two samples. Built where libpipewire 0.3 is
+  found (`-Dpipewire`).
 
 ### Changed
 

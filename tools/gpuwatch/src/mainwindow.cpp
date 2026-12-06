@@ -19,6 +19,9 @@
 #include "gpuview.h"
 #include "keepabove.h"
 #include "nvmlworker.h"
+#ifdef GPUWATCH_PIPEWIRE
+#include "pipewiresource.h"
+#endif
 #include "recorder.h"
 #include "windowframe.h"
 #include "windowgeometry.h"
@@ -66,6 +69,10 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     }
     GpuChannel *shown = openGpus();
     m_recorder->counters().open(m_options.procDir);
+#ifdef GPUWATCH_PIPEWIRE
+    m_pipewire = std::make_unique<PipeWireSource>(m_recorder->audio());
+    m_pipewire->start();
+#endif
     // NVML only for NVIDIA GPUs; the others know now that it isn't there,
     // so their views can build all pages at once.
     for (const auto &c : m_recorder->gpus()) {
