@@ -83,7 +83,7 @@ public:
         size_t frames = 0;
         double frameMs = NAN;       // median frame time
         double jitter = NAN;        // P95 / median frame time
-        double blockedMs = NAN;     // median wait in acquire, present and fences per frame
+        double blockedMs = NAN;     // median wait in present, acquire and fences per frame
         double gpuMs = NAN;         // median GPU time, NaN without measurements
         double spike = NAN;         // longest / median frame time
         // GPU time of the window's frames over their frame times, 0..1:
@@ -98,9 +98,11 @@ public:
 
     // Feeds the frames of one interval of length interval_ns ending at
     // now_ns. Frame times need the previous present: prev_ns is that of
-    // the swapchain the frames come from, 0 if unknown.
+    // the swapchain the frames come from, 0 if unknown, and
+    // prevPresentSpent_ns the time spent in its call, which lies in the
+    // first frame's time.
     void addFrames(int64_t now_ns, int64_t interval_ns, const std::vector<FrameRecord> &frames,
-                   int64_t prev_ns);
+                   int64_t prev_ns, uint32_t prevPresentSpent_ns = 0);
     // An interval without data, e.g. after the client ended.
     void addGap(int64_t now_ns, int64_t interval_ns);
     // GPU times that came in during the interval, for earlier frames.
@@ -112,7 +114,7 @@ private:
         int64_t t_ns;
         float frame_ms;
         float acquire_ms;
-        float blocked_ms;           // acquire, present and waits
+        float blocked_ms;           // the previous present, acquire and waits
     };
     std::deque<Frame> m_recent;     // the last 60 s
     struct Gpu

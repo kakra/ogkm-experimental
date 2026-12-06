@@ -10,6 +10,13 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Bottleneck page's present wait no longer exceeds 100 % of the
+  frame time (up to 127.8 % in Euro Truck Simulator 2 with DXVK): the
+  time spent in a present call counted for the frame it ended instead of
+  the next one, in whose time it lies.
+
 ## 2026-12-06
 
 ### Added

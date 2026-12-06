@@ -490,6 +490,11 @@ them. Per present it stores:
 - how long the present call took,
 - which thread presented.
 
+A frame runs from one present's entry to the next, so the time a frame
+was blocked (the Bottleneck page's present wait) is the previous
+present call and the waits since it returned, never more than the frame
+took.
+
 With FIFO (vsync) on NVIDIA nearly the whole frame is spent in
 `vkAcquireNextImageKHR`; the Frames page shows that wait per frame. The
 time between presents less these waits is no measure of work, though:

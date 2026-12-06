@@ -124,7 +124,7 @@ bool FrameClient::presenting(int64_t now_ns) const
 }
 
 void FrameClient::addFrames(int64_t now_ns, int64_t interval_ns, const std::vector<FrameRecord> &frames,
-                            int64_t prev_ns)
+                            int64_t prev_ns, uint32_t prevPresentSpent_ns)
 {
     double ftMin = INFINITY, ftMax = -INFINITY, ftSum = 0;
     int n = 0;
@@ -135,10 +135,13 @@ void FrameClient::addFrames(int64_t now_ns, int64_t interval_ns, const std::vect
             ftMax = std::max(ftMax, ft);
             ftSum += ft;
             ++n;
-            const double blocked = (double(r.acquire_ns) + r.present_spent_ns + r.wait_ns) / 1e6;
+            // A frame runs from one present's entry to the next: the
+            // previous present call is in it, this one in the next frame.
+            const double blocked = (double(r.acquire_ns) + prevPresentSpent_ns + r.wait_ns) / 1e6;
             m_recent.push_back({r.present_ns, float(ft), float(r.acquire_ns / 1e6), float(blocked)});
         }
         prev_ns = r.present_ns;
+        prevPresentSpent_ns = r.present_spent_ns;
         m_lastFrameNs = std::max(m_lastFrameNs, r.present_ns);
         if (r.tid)
             m_presentTid = int(r.tid);
@@ -285,6 +288,7 @@ struct FrameClients::Swapchain
     int64_t lastAdvanceNs = 0;
     uint64_t lastWritten = 0;
     int64_t prevPresentNs = 0;
+    uint32_t prevPresentSpentNs = 0;   // in the first frame of the next sample
     std::vector<FrameRecord> pending;
 };
 
@@ -427,8 +431,10 @@ void FrameClients::scan(int64_t now_ns)
                 s->reader = std::make_unique<FrameReader>(h);
                 std::vector<FrameRecord> old;
                 s->reader->read(old);
-                if (!old.empty())
+                if (!old.empty()) {
                     s->prevPresentNs = old.back().present_ns;
+                    s->prevPresentSpentNs = old.back().present_spent_ns;
+                }
                 s->lastWritten = s->reader->cursor();
                 s->gpuReader = std::make_unique<GpuReader>(h);
                 std::vector<GpuRecord> oldGpu;
@@ -510,7 +516,7 @@ void FrameClients::sample(int64_t now_ns, int64_t interval_ns)
             c->height = primary->header->height;
             c->presentMode = primary->header->present_mode;
         }
-        c->addFrames(now_ns, interval_ns, primary->pending, primary->prevPresentNs);
+        c->addFrames(now_ns, interval_ns, primary->pending, primary->prevPresentNs, primary->prevPresentSpentNs);
         const gpuwatch_shm_header *h = primary->header;
         auto get = [](const uint64_t &v) { return __atomic_load_n(&v, __ATOMIC_RELAXED); };
         c->gpuStats = {get(h->gpu_frames),           get(h->gpu_frames_incomplete),
@@ -520,8 +526,10 @@ void FrameClients::sample(int64_t now_ns, int64_t interval_ns)
         c->addGpu(now_ns, interval_ns, primary->gpu);
     }
     for (auto &s : m_swapchains) {
-        if (!s->pending.empty())
+        if (!s->pending.empty()) {
             s->prevPresentNs = s->pending.back().present_ns;
+            s->prevPresentSpentNs = s->pending.back().present_spent_ns;
+        }
     }
 }
 

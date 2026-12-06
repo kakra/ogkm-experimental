@@ -175,6 +175,42 @@ private slots:
         QVERIFY(win.gpuShare <= 1.0);
     }
 
+    // A thread that presents and is blocked all but 0.3 ms of each 10 ms
+    // frame, now in the present call (9 ms), now in a wait after it, as
+    // DXVK's presenter does. A record's present time lies in the next
+    // frame's interval: counted with its own frame, the frames after a
+    // long present seemed blocked for longer than they took.
+    void aWaitCountsInTheFrameItLiesIn()
+    {
+        QTemporaryDir dir;
+        Writer w(dir.path(), self(), processStartTime(self()), 0, "Game.exe");
+        FrameClients clients(dir.path().toStdString());
+        clients.scan(kSecond);
+        const uint32_t ms = 1'000'000, frame = 10 * ms, work = 300'000;
+        int64_t t = kSecond;
+        uint32_t spent = 0;
+        auto present = [&](uint32_t presentSpent) {
+            const uint32_t app = frame - spent;
+            gpuwatch_shm_write(w.h, uint64_t(t), app, presentSpent, 0, app - work, 4242);
+            spent = presentSpent;
+            t += frame;
+        };
+        // Short, long, short, long present; then, in the next sample, the
+        // frame after the long one, whose present time was in the first.
+        for (uint32_t p : {ms / 5, 9 * ms, ms / 5, 9 * ms})
+            present(p);
+        clients.sample(t, kStep);
+        for (uint32_t p : {ms / 5, 9 * ms})
+            present(p);
+        clients.sample(t, kStep);
+        const FrameClient &c = *clients.clients().front();
+        const auto win = c.window(t, kSecond);
+        QCOMPARE(win.frames, size_t(5));
+        QCOMPARE(win.frameMs, 10.0);
+        // 9.7 ms of each 10 ms blocked, never more than the frame took.
+        QVERIFY(std::abs(win.blockedMs - 9.7) < 1e-3);
+    }
+
     void leavesFilesOfOtherVersionsAlone()
     {
         QTemporaryDir dir;
