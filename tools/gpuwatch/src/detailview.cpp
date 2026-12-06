@@ -415,8 +415,12 @@ QString DetailView::describe(double age) const
                 lines << tr("  · %1: %2").arg(name).arg(b->sum, 0, 'f', 0);
         }
     }
-    if (m_ref >= 0)
-        lines << value(m_refs[size_t(m_ref)].value);
+    // The reference's series, unless the table has it and it is listed.
+    if (m_ref >= 0) {
+        const Series &ref = m_refs[size_t(m_ref)].value;
+        if (std::none_of(m_series.begin(), m_series.end(), [&](const Series &s) { return s.store == ref.store; }))
+            lines << value(ref);
+    }
     if (m_strip) {
         const QString states = m_strip->describe(age);
         if (!states.isEmpty())
