@@ -480,7 +480,8 @@ private:
     void syncSettingsPage();
     void settingsPageShown(bool shown);
     // The page's fields by key ("app/rate", "sensors/fan.nct6798.fan2",
-    // "layer/blacklist"): from what runs or from the files.
+    // "cooling/intake", "layer/blacklist"): from what runs or from the
+    // files.
     SettingsUndo::Values settingsValues(bool files) const;
     // Writes a field's value, applying it (runtime) or in the file alone.
     void writeSetting(const std::string &key, const std::string &value, bool runtime);
@@ -508,8 +509,8 @@ private:
     // The page's coloured texts again after a palette change.
     void retintSettings();
     class QLabel *makeHint(QWidget *parent);
-    // Shows the page with a section ("appearance", "sensors", "layer",
-    // "power") at the top.
+    // Shows the page with a section ("appearance", "sensors", "cooling",
+    // "layer", "power") at the top.
     void showSettings(const QString &section);
     QString layerConfigPath() const;
     // Why the CPU power is disabled (a RAPL zone gpuwatch can't read),
@@ -545,6 +546,13 @@ private:
     std::vector<QLabel *> m_sensorValues;
     bool m_sensorValuesShown = false;
     class QListWidget *m_blacklist = nullptr;
+    // The Cooling section (coolingsettings.cpp): the intake air sensor,
+    // its choices with their current readings, and the section's note.
+    QWidget *intakeField(QWidget *parent);
+    void updateIntakeChoices();
+    QString coolingNote() const;
+    QComboBox *m_intakeBox = nullptr;
+    QLabel *m_coolingNote = nullptr;
     std::set<int> m_blacklistStale;     // clients running when the list changed
     struct AverageSource
     {

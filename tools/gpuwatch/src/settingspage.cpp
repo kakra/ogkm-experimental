@@ -35,6 +35,7 @@
 
 #include "autopick.h"
 #include "configlines.h"
+#include "cooling.h"
 #include "cpusensors.h"
 #include "fieldfocus.h"
 #include "frameclients.h"
@@ -73,8 +74,10 @@ QString fixed(double v, int decimals)
 }
 
 // Keys of the page's fields: "app/…" in gpuwatch.conf, "sensors/<key>"
-// in gpuwatch-sensors.conf, "layer/blacklist" in gpuwatch-layer.conf.
+// and "cooling/intake" in gpuwatch-sensors.conf, "layer/blacklist" in
+// gpuwatch-layer.conf.
 const std::string kSensors = "sensors/";
+const std::string kIntake = "cooling/intake";
 const char *const kSchemes[] = {"auto", "light", "dark"};
 constexpr int kAnchorGap = 16;      // between the form's two parts
 constexpr int kPageMargin = 24;
@@ -240,6 +243,7 @@ SettingsUndo::Values GpuView::settingsValues(bool files) const
         if ((startsWith(key, "fan.") || startsWith(key, "temp.")) && !v.count(kSensors + key))
             v[kSensors + key] = value;
     }
+    v[kIntake] = cooling::intakeKey(sensors.text());
     v["layer/blacklist"] = join(ConfigLines(readText(layerConfigPath()).toStdString()).values("blacklist"));
     return v;
 }
@@ -282,9 +286,9 @@ void GpuView::writeSetting(const std::string &key, const std::string &value, boo
         settings.sync();
         return;
     }
-    if (startsWith(key, kSensors)) {
+    if (startsWith(key, kSensors) || key == kIntake) {
         ConfigLines config(readText(sensorsConfigFile()).toStdString());
-        const std::string k = key.substr(kSensors.size());
+        const std::string k = key == kIntake ? std::string(cooling::kIntakeKey) : key.substr(kSensors.size());
         if (value.empty())
             config.remove(k);
         else
@@ -403,6 +407,8 @@ void GpuView::retintSettings()
         if (!name.isEmpty())
             b->setIcon(tinted(segmentIcon(name), true));
     }
+    if (m_coolingNote)
+        m_coolingNote->setText(coolingNote());
     const QIcon undo = QIcon::fromTheme(QStringLiteral("edit-undo"));
     if (!undo.isNull()) {
         for (const SettingsField &f : m_settingsFields) {
@@ -607,15 +613,30 @@ QWidget *GpuView::buildSettingsPage()
     top->addWidget(m_revertAll, 0, Qt::AlignTop);
     page->addLayout(top);
 
-    // A section: a heading at the edge of the form, and a note.
-    auto section = [&](const QString &key, const QString &title, const QString &note) {
+    // A section: a heading at the edge of the form, a small tag after it
+    // in amber ("experimental"), and a note.
+    auto section = [&](const QString &key, const QString &title, const QString &note, const QString &tag = QString()) {
         page->addSpacing(14);
         auto *head = new QLabel(title, block);
         QFont font = head->font();
         font.setPointSizeF(font.pointSizeF() * 1.3);
         font.setWeight(QFont::DemiBold);
         head->setFont(font);
-        page->addWidget(head);
+        if (tag.isEmpty()) {
+            page->addWidget(head);
+        } else {
+            auto *line = new QHBoxLayout;
+            line->setSpacing(8);
+            line->addWidget(head, 0, Qt::AlignBaseline);
+            auto *label = new QLabel(tag, block);
+            QFont small = label->font();
+            small.setPointSizeF(small.pointSizeF() * 0.85);
+            label->setFont(small);
+            setTone(label, Tone::Later);
+            line->addWidget(label, 0, Qt::AlignBaseline);
+            line->addStretch(1);
+            page->addLayout(line);
+        }
         m_settingsSections[key] = head;
         if (!note.isEmpty()) {
             auto *text = new QLabel(note, block);
@@ -678,6 +699,16 @@ QWidget *GpuView::buildSettingsPage()
     m_sensorRows->setSpacing(8);
     page->addWidget(sensors);
     rebuildSensorSettings();
+
+    // Cooling (experimental): the reference for ΔT and thermal resistance.
+    section(QStringLiteral("cooling"), tr("Cooling"), QString(), tr("experimental"));
+    m_coolingNote = new QLabel(coolingNote(), block);
+    m_coolingNote->setWordWrap(true);
+    m_coolingNote->setTextFormat(Qt::RichText);
+    m_coolingNote->setProperty(kTone, int(Tone::Muted) + 1);
+    page->addWidget(m_coolingNote);
+    page->addSpacing(4);
+    row(tr("Intake air"), intakeField(block));
 
     // The Vulkan layer: its state and the programs it leaves out.
     section(QStringLiteral("layer"), tr("Vulkan layer"),
@@ -1099,6 +1130,7 @@ void GpuView::updateSensorSettingValues()
     if (m_sensorValues.empty() || (m_sensorValuesShown && m_pages->currentIndex() != m_settingsPage))
         return;
     m_sensorValuesShown = true;
+    updateIntakeChoices();
     size_t i = 0;
     for (size_t f = 0; f < m_recorder->fans().fans().fans().size() && i < m_sensorValues.size(); ++f, ++i)
         m_sensorValues[i]->setText(f < m_recorder->fans().rpm().size() && !std::isnan(m_recorder->fans().rpm()[f])

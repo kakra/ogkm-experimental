@@ -385,6 +385,16 @@ temp.nct6798.temp6.show = hide
 temp.nct6798.temp7.group = chips
 ```
 
+The cooling figures (experimental, see the Temperature page) measure the
+temperature rise of CPU and GPU over the air their coolers draw in. Which
+board input sits in that air depends on the board and the case, so
+gpuwatch never guesses it: the Settings page's Cooling section names it in
+the same file, and without it the figures are off.
+
+```
+cooling.intake = nct6798.temp4
+```
+
 Detail pages remember their chosen reference in `gpuwatch.conf`.
 
 A board sensor that reads wrong is corrected in its chip, not in

@@ -20,7 +20,7 @@ dl_dep = dependency('dl')
 
 # Everything that does not need a window, so the tests can link it.
 core_lib = static_library('gpuwatch-core',
-  files('src/activity.cpp', 'src/amdgpu.cpp', 'src/autopick.cpp', 'src/amdgpumetrics.cpp', 'src/bandfill.cpp', 'src/bottleneck.cpp', 'src/configlines.cpp', 'src/cpuchannel.cpp', 'src/cpusensors.cpp', 'src/drivercounters.cpp', 'src/drmclients.cpp', 'src/ema.cpp', 'src/fanchannel.cpp', 'src/frameclients.cpp',
+  files('src/activity.cpp', 'src/amdgpu.cpp', 'src/autopick.cpp', 'src/amdgpumetrics.cpp', 'src/bandfill.cpp', 'src/bottleneck.cpp', 'src/configlines.cpp', 'src/cooling.cpp', 'src/cpuchannel.cpp', 'src/cpusensors.cpp', 'src/drivercounters.cpp', 'src/drmclients.cpp', 'src/ema.cpp', 'src/fanchannel.cpp', 'src/frameclients.cpp',
         'src/framerecorder.cpp', 'src/framering.cpp', 'src/gpuchannel.cpp', 'src/gpudevices.cpp', 'src/gridcolumns.cpp', 'src/gpuinfo.cpp', 'src/gpuquantity.cpp', 'src/hwmon.cpp', 'src/intelgpu.cpp', 'src/labelmode.cpp', 'src/memorychannel.cpp', 'src/memstats.cpp',
         'src/nvml.cpp', 'src/pcilink.cpp', 'src/pressure.cpp', 'src/proccounters.cpp', 'src/recorder.cpp',
         'src/seriesstore.cpp', 'src/settingsundo.cpp', 'src/statusfit.cpp', 'src/systemfans.cpp', 'src/threadcpu.cpp', 'src/timeaxis.cpp', 'src/trend.cpp', 'src/videoranking.cpp', 'src/windowplacement.cpp'),
@@ -36,7 +36,7 @@ moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/gpuview.h', 'src
 resources = qt6.compile_resources(sources : files('data/gpuwatch.qrc'))
 
 executable('gpuwatch',
-  files('src/accentstyle.cpp', 'src/chartwidget.cpp', 'src/crosshair.cpp', 'src/detailview.cpp',
+  files('src/accentstyle.cpp', 'src/chartwidget.cpp', 'src/coolingsettings.cpp', 'src/crosshair.cpp', 'src/detailview.cpp',
         'src/emblembutton.cpp', 'src/fieldfocus.cpp', 'src/keepabove.cpp', 'src/kwinscript.cpp',
         'src/headerbadges.cpp', 'src/kpitiles.cpp', 'src/main.cpp',
         'src/gpuview.cpp', 'src/mainwindow.cpp', 'src/processtable.cpp',

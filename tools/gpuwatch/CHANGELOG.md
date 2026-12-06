@@ -21,6 +21,11 @@ written, also covers everything gpuwatch had before.
 - [docs/board-sensors.md](docs/board-sensors.md): how to tell a board
   sensor's offset from a wrong sensor type or an unconnected input, and
   where to correct it so that every program reads the corrected value.
+- A Cooling section on the Settings page, tagged experimental, chooses
+  an intake air sensor (`cooling.intake` in `gpuwatch-sensors.conf`) as
+  the reference for the cooling figures; its choices list the board's
+  plausible sensors first, with their current readings. None is chosen
+  by default.
 
 ### Changed
 
