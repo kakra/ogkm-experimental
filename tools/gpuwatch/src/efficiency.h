@@ -62,3 +62,28 @@ private:
     int64_t m_window;
     SeriesStore m_gpu, m_cpu, m_sum;
 };
+
+// The energy of a power series since a start, summed from its samples
+// as they come: unlike the series, it keeps all of it however long
+// gpuwatch runs. Samples without data (a gap) add neither energy nor
+// time.
+class EnergyCounter
+{
+public:
+    // Adds the samples of power newer than the last call.
+    void sample(const SeriesStore &power);
+
+    double joules() const { return m_joules; }
+    double seconds() const { return m_seconds; }  // the time with data
+    // The mean power over that time, NaN before any.
+    double meanWatts() const;
+
+private:
+    double m_joules = 0, m_seconds = 0;
+    int64_t m_lastEnd = 0;
+};
+
+// An energy as shown: joules below one watt-hour ("850 J", "2400 J"),
+// then watt-hours ("1.00 Wh", "12.3 Wh", "412 Wh") and from 1000 Wh
+// kilowatt-hours ("1.23 kWh"); "–" for NaN.
+std::string formatEnergy(double joules);

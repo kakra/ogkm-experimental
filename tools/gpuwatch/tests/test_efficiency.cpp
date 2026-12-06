@@ -145,6 +145,31 @@ private slots:
         QVERIFY(std::isnan(at(e.sum(), 160)));
     }
 
+    // The energy since the start: each sample once, gaps left out, and
+    // samples missed between two calls caught up.
+    void counter()
+    {
+        SeriesStore power;
+        EnergyCounter e;
+        QVERIFY(std::isnan(e.meanWatts()));
+        for (int i = 1; i <= 8; ++i) {
+            power.add(t0 + i * kQuarter, i == 4 ? std::nan("") : 100.0, kQuarter);
+            if (i % 3 != 0)     // calls miss some samples
+                e.sample(power);
+        }
+        e.sample(power);
+        e.sample(power);    // nothing new
+        QCOMPARE(e.seconds(), 1.75);
+        QCOMPARE(e.joules(), 175.0);
+        QCOMPARE(e.meanWatts(), 100.0);
+        QCOMPARE(formatEnergy(850.4), std::string("850 J"));
+        QCOMPARE(formatEnergy(2400), std::string("2400 J"));
+        QCOMPARE(formatEnergy(3600), std::string("1.00 Wh"));
+        QCOMPARE(formatEnergy(3600 * 12.34), std::string("12.3 Wh"));
+        QCOMPARE(formatEnergy(3600 * 1234.0), std::string("1.23 kWh"));
+        QCOMPARE(formatEnergy(std::nan("")), std::string("\u2013"));
+    }
+
     // No frames in the range, or no range: no value.
     void withoutFrames()
     {

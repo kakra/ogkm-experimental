@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <charconv>
 
 #include "seriesstore.h"
@@ -103,4 +104,39 @@ void EnergyPerFrameSeries::sample(int64_t now, int64_t interval, const SeriesSto
     m_gpu.add(now, g, interval);
     m_cpu.add(now, c, interval);
     m_sum.add(now, g + c, interval);    // NaN unless both
+}
+
+void EnergyCounter::sample(const SeriesStore &power)
+{
+    // The samples since the last call, oldest first; tier 0 keeps one
+    // bucket per sample.
+    const auto &t0 = power.tier(0);
+    auto it = t0.end();
+    while (it != t0.begin() && std::prev(it)->end_ns > m_lastEnd)
+        --it;
+    for (; it != t0.end(); ++it) {
+        m_lastEnd = it->end_ns;
+        if (it->empty() || it->span_ns <= 0)
+            continue;
+        const double s = double(it->span_ns) / 1e9;
+        m_joules += it->avg() * s;
+        m_seconds += s;
+    }
+}
+
+double EnergyCounter::meanWatts() const
+{
+    return m_seconds > 0 ? m_joules / m_seconds : std::nan("");
+}
+
+std::string formatEnergy(double joules)
+{
+    if (std::isnan(joules))
+        return "\u2013";
+    if (joules < 3599.5)
+        return fixed(joules, 0) + " J";
+    const double wh = joules / 3600;
+    if (wh < 999.5)
+        return threeFigures(wh) + " Wh";
+    return threeFigures(wh / 1000) + " kWh";
 }
