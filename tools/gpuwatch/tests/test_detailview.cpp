@@ -8,6 +8,7 @@
 #include "chartwidget.h"
 #include "crosshair.h"
 #include "detailview.h"
+#include "efficiency.h"
 #include "rangewindow.h"
 #include "sensorcard.h"
 #include "seriesstore.h"
@@ -152,6 +153,42 @@ private slots:
         QCOMPARE(RangeWindow::nextNumber(), 1);
         delete second;
         QVERIFY(page.rangeWindows().empty());
+    }
+
+    // Powers have their energy since the start in a column; one whose
+    // reading is closed says so.
+    void energySinceStart()
+    {
+        constexpr int64_t kSecond = 1'000'000'000;
+        SeriesStore gpu, cpu;
+        EnergyCounter gpuEnergy, cpuEnergy;
+        const int64_t t0 = 1000 * kSecond;
+        for (int i = 1; i <= 60; ++i)
+            gpu.add(t0 + i * kSecond, 300, kSecond);
+        gpuEnergy.sample(gpu);
+        SensorCard overview(QStringLiteral("Power"), QString(), Category::Power);
+        overview.chart()->addSeries({&gpu, Category::Power});
+        DetailView::Series g{QStringLiteral("GPU"), &gpu, QStringLiteral("W"), 1};
+        g.energy = &gpuEnergy;
+        DetailView::Series c{QStringLiteral("CPU"), &cpu, QStringLiteral("W"), 1};
+        c.energy = &cpuEnergy;
+        c.energyMissing = QStringLiteral("energy_uj is readable by root only");
+        DetailView page(&overview, {g, c});
+        overview.chart()->setNow(t0 + 60 * kSecond);
+        page.resize(900, 700);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        page.refresh(t0 + 60 * kSecond);
+        QLabel *energy = nullptr, *closed = nullptr;
+        for (QLabel *l : page.findChildren<QLabel *>()) {
+            if (l->text() == QStringLiteral("5.00 Wh"))    // 300 W for 60 s
+                energy = l;
+            if (l->text() == QStringLiteral("not readable"))
+                closed = l;
+        }
+        QVERIFY(energy);
+        QVERIFY(closed);
+        QCOMPARE(closed->toolTip(), c.energyMissing);
     }
 
     // A page with frames: the summary says what a frame cost, GPU, CPU

@@ -336,6 +336,9 @@ private:
     // the card a reference of the Frames page, null without any power.
     EnergyPerFrameSeries m_energyPerFrame{10'000'000'000LL};  // kAverageWindow
     SensorCard *m_energyCard = nullptr;
+    // The energy since the start of the GPU's board power and the CPU
+    // package, for the Power page.
+    EnergyCounter m_gpuEnergy, m_cpuEnergy;
     const SeriesStore *gpuPowerStore() const;
     const SeriesStore *cpuPowerStore() const;
     // The Frames page's card: frame time and GPU time, where the overview's

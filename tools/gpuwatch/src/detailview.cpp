@@ -20,6 +20,7 @@
 
 #include "chartwidget.h"
 #include "crosshair.h"
+#include "efficiency.h"
 #include "rangewindow.h"
 #include "sensorcard.h"
 #include "seriesstore.h"
@@ -239,6 +240,7 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
     }
     auto *tables = new Tables(this);
     m_cells.resize(m_series.size());
+    m_energyCells.assign(m_series.size(), nullptr);
     for (const QString &group : groups) {
         auto *table = new QWidget(tables);
         auto *grid = new QGridLayout(table);
@@ -256,19 +258,32 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
             m_mutedLabels.push_back(l);
             return l;
         };
+        // Powers: their energy since the start in a column after the
+        // windows.
+        const bool energy = std::any_of(m_series.begin(), m_series.end(), [&](const Series &s) {
+            return s.group == group && (s.energy || !s.energyMissing.isEmpty());
+        });
         int row = 0;
         if (!group.isEmpty()) {
             auto *title = new QLabel(group, table);
             title->setFont(heading);
-            grid->addWidget(title, row++, 0, 1, 10, Qt::AlignLeft);
+            grid->addWidget(title, row++, 0, 1, energy ? 11 : 10, Qt::AlignLeft);
         }
         const QString windows[] = {tr("10 s"), tr("1 min"), tr("15 min")};
         for (int w = 0; w < 3; ++w)
             grid->addWidget(mutedLabel(windows[w], Qt::AlignCenter), row, 1 + 3 * w, 1, 3);
+        if (energy)
+            grid->addWidget(mutedLabel(tr("since start"), Qt::AlignRight), row, 10);
         ++row;
         const QString columns[] = {tr("min"), tr("max"), tr("avg")};
         for (int c = 0; c < 9; ++c)
             grid->addWidget(mutedLabel(columns[c % 3], Qt::AlignRight), row, 1 + c);
+        if (energy) {
+            QLabel *l = mutedLabel(tr("energy"), Qt::AlignRight);
+            l->setToolTip(tr("The energy since gpuwatch started, summed from every sample; not wall power, "
+                             "only what the source measures"));
+            grid->addWidget(l, row, 10);
+        }
         ++row;
         for (size_t i = 0; i < m_series.size(); ++i) {
             const auto &s = m_series[i];
@@ -289,6 +304,14 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
                 cells.push_back(cell);
             }
             m_cells[i] = std::move(cells);
+            if (s.energy || !s.energyMissing.isEmpty()) {
+                auto *cell = new QLabel(s.energyMissing.isEmpty() ? QStringLiteral("–") : tr("not readable"), table);
+                cell->setFont(figures);
+                cell->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                cell->setToolTip(s.energyMissing);
+                grid->addWidget(cell, row, 10);
+                m_energyCells[i] = cell;
+            }
             ++row;
         }
         tables->add(table);
@@ -618,6 +641,11 @@ void DetailView::refresh(int64_t now_ns)
                 if (!first && !m_frozen && static_cast<FlashLabel *>(cell)->flash(now))
                     flashed = true;
             }
+        }
+        if (m_energyCells[i] && s.energy && s.energyMissing.isEmpty()) {
+            const QString text = QString::fromStdString(formatEnergy(s.energy->joules()));
+            if (m_energyCells[i]->text() != text)
+                m_energyCells[i]->setText(text);
         }
         const auto verdict = trend::judge(mean[0], mean[1], mean[2], s.direction,
                                           trend::minimumChange(s.counter ? "/s" : s.unit.toStdString()));

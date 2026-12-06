@@ -1455,6 +1455,19 @@ void GpuView::buildDetails()
             if (a.second)
                 series.push_back({names.value(1), a.second, a.unit, a.decimals, false, a.scale});
         }
+        // The powers' energy since the start; the CPU's where RAPL is
+        // closed with why.
+        if (title == tr("Power")) {
+            for (DetailView::Series &s : series) {
+                if (s.store && s.store == gpuPowerStore()) {
+                    s.energy = &m_gpuEnergy;
+                } else if (s.store == m_recorder->cpu().power()) {
+                    s.energy = &m_cpuEnergy;
+                    if (!m_recorder->cpu().sensors().hasPower())
+                        s.energyMissing = raplHint();
+                }
+            }
+        }
         // The engines beside what the cards show.
         if (title == tr("Utilization") && hasGpu(GpuQuantity::EngineRender))
             series.push_back({tr("Render engine"), m_channel->store(GpuQuantity::EngineRender), tr("%"), 1});
@@ -3609,6 +3622,10 @@ void GpuView::sample(int64_t now)
         update();
 
     sampleFrames(now);
+    if (const SeriesStore *gpu = gpuPowerStore())
+        m_gpuEnergy.sample(*gpu);
+    if (const SeriesStore *cpu = cpuPowerStore())
+        m_cpuEnergy.sample(*cpu);
     if (m_energyCard)
         m_energyPerFrame.sample(now, kSampleMs * int64_t(1000000), m_frameRecorder->fps(), gpuPowerStore(), cpuPowerStore());
     refreshLeds(now);

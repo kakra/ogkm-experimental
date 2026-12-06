@@ -15,6 +15,7 @@
 
 class ChartWidget;
 class Crosshair;
+class EnergyCounter;
 struct RangeEnergy;
 class RangeWindow;
 class QGridLayout;
@@ -48,6 +49,11 @@ public:
         // A counter's parts, each with its own events per sample: the
         // crosshair's tooltip lists those with events under the series.
         std::vector<std::pair<QString, const SeriesStore *>> parts = {};
+        // A power (W): its energy since the start, in a column of its
+        // group's table, and in a range's summary. Where its reading is
+        // closed, energyMissing says why, in place of the figure.
+        const EnergyCounter *energy = nullptr;
+        QString energyMissing = QString();
     };
 
     DetailView(SensorCard *overview, std::vector<Series> series, QWidget *parent = nullptr);
@@ -112,6 +118,7 @@ private:
     SensorCard *m_card;
     std::vector<Series> m_series;
     std::vector<std::vector<QLabel *>> m_cells;  // per series: 9 values
+    std::vector<QLabel *> m_energyCells;          // per series, null without
     std::vector<QLabel *> m_names;                // per series
     // Per series: the colour's verdict, and since when it is steady again
     // (0 while it holds): the colour fades back to the text's over
