@@ -61,6 +61,15 @@ if vulkan_dep.found()
       dependencies : [qt6_test_dep, vulkan_dep.partial_dependency(compile_args : true, includes : true)]))
 endif
 
+# The order of the sidebar's pages.
+src = files('test_pageorder.cpp')
+test('pageorder',
+  executable('test_pageorder',
+    src, '../src/pageorder.cpp',
+    qt6.compile_moc(sources : src, dependencies : qt6_test_dep),
+    include_directories : include_directories('../src'),
+    dependencies : [qt6_test_dep]))
+
 # The sidebar's rows against what its delegate draws, in a window on the
 # offscreen platform.
 qt6_widgets_test_dep = dependency('qt6', modules : ['Core', 'Gui', 'Widgets', 'Test'], include_type : 'system')

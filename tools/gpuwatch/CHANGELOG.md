@@ -10,6 +10,8 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+## 2026-12-07
+
 ### Added
 
 - Dragging over a detail page's chart or strip, or over the Bottleneck
@@ -57,6 +59,10 @@ written, also covers everything gpuwatch had before.
 
 - The Media card and page are called Video, as they show the video engines;
   a reference chosen on the Media page stays chosen.
+- The sidebar lists the pages in three groups, with a little room
+  between them: Overview, Bottleneck and Frames; the GPU's Utilization,
+  Clocks, Power, Temperature, Fans, Memory, PCIe, Video and Driver
+  events; and the system's CPU and Audio.
 
 ### Fixed
 

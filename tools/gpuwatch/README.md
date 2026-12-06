@@ -20,7 +20,12 @@ and the RAM still show. What changed is listed in the
   wider buckets (min, max, mean), so short spikes stay visible. The store
   keeps about an hour.
 - **Overview and detail pages.** A sidebar switches between the overview of
-  all cards and one detail page per card. The overview's cards go by
+  all cards and one detail page per card, in three groups with a little
+  room between them: what an application does (Overview, Bottleneck,
+  Frames), the GPU (Utilization, Clocks, Power, Temperature, Fans,
+  Memory, PCIe, Video, Driver events) and the system (CPU, Audio); Video
+  only where the GPU reports its video engines, Audio only where gpuwatch
+  is built with PipeWire. The overview's cards go by
   category, each with one quantity on one axis and the GPU and the CPU as
   two lines: Power, Clocks (GHz), Temperature, Utilization, Memory (video
   memory and RAM used, GiB), Driver events, PCIe, Fans and, while it has

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "gpuview.h"
+#include "pageorder.h"
 
 #include "processtable.h"
 #include "mainwindow.h"
@@ -903,8 +904,8 @@ QIcon GpuView::tinted(const QIcon &icon, bool checkable) const
 void GpuView::takeScreenshot(bool ask)
 {
     const int page = m_pages->currentIndex();
-    if (page > 0 && size_t(page - 1) < m_details.size())
-        m_details[size_t(page - 1)]->clearCrosshair();
+    if (DetailView *d = detailOn(page))
+        d->clearCrosshair();
     const QPixmap grab = m_pages->currentWidget()->grab();
 
     QStringList footer{QStringLiteral("gpuwatch"), m_device->text()};
@@ -1423,8 +1424,38 @@ void GpuView::showPage(int page)
         settingsPageShown(page == m_settingsPage);
     if (page == m_settingsPage)
         updateSensorSettingValues();
-    if (page > 0 && size_t(page - 1) < m_details.size())
-        m_details[size_t(page - 1)]->refresh(monotonicNs());
+    if (DetailView *d = detailOn(page))
+        d->refresh(monotonicNs());
+}
+
+DetailView *GpuView::detailOn(int page) const
+{
+    const auto it = m_pageDetails.find(page);
+    return it == m_pageDetails.end() ? nullptr : it->second;
+}
+
+void GpuView::queuePage(const QString &name, QWidget *widget, Category category, DetailView *detail)
+{
+    m_builtPages.push_back({name, widget, category, detail});
+}
+
+void GpuView::placePages()
+{
+    std::vector<QString> names;
+    for (const BuiltPage &p : m_builtPages)
+        names.push_back(p.name);
+    for (const pageorder::Slot &slot : pageorder::arrange(names)) {
+        const BuiltPage &p = m_builtPages[slot.page];
+        const int page = m_pages->addWidget(p.widget);
+        if (slot.groupStart)
+            m_sidebar->startGroup();
+        m_sidebar->addEntry(p.name, int(p.category));
+        if (p.detail)
+            m_pageDetails[page] = p.detail;
+        if (p.widget == m_bottleneckScroll)
+            m_bottleneckPageIndex = page;
+    }
+    m_builtPages.clear();
 }
 
 void GpuView::buildDetails()
@@ -1563,9 +1594,8 @@ void GpuView::buildDetails()
                                       : detail);
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
-        m_pages->addWidget(scroll);
+        queuePage(title, scroll, a.card->category(), detail);
         m_details.push_back(detail);
-        m_sidebar->addEntry(title, int(a.card->category()));
     }
 
     buildCpuPage();
@@ -1657,12 +1687,12 @@ void GpuView::buildDetails()
         scroll->setWidget(m_framesPage);
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
-        m_pages->addWidget(scroll);
+        queuePage(tr("Frames"), scroll, Category::Frames, m_framesDetail);
         m_details.push_back(m_framesDetail);
-        m_sidebar->addEntry(tr("Frames"), int(Category::Frames));
         buildBottleneckPage();
         updateClients();
     }
+    placePages();
 
     // Reference charts: (page, label, source page, series of the source).
     auto find = [this](const QString &title) -> DetailView * {
@@ -1825,13 +1855,7 @@ void GpuView::buildDetails()
     // Clicking an LED opens the page of its cause: power reasons Power,
     // thermal ones Temperature, the other reasons Clocks, the counters
     // Driver events.
-    auto pageOf = [this](const QString &title) {
-        for (size_t i = 0; i < m_details.size(); ++i) {
-            if (m_details[i]->card()->title() == title)
-                return int(i) + 1;
-        }
-        return -1;
-    };
+    auto pageOf = [this](const QString &title) { return pageNamed(title); };
     m_leds->onClick = [this, pageOf](int item) {
         QString title;
         for (const auto &r : m_reasonLeds) {
@@ -1876,14 +1900,10 @@ void GpuView::buildDetails()
     // Once the dynamic lines (the system's fans) had time to show.
     QTimer::singleShot(5000, this, [this]() { checkHeadValues(); });
 
-    for (size_t i = 0; i < m_details.size(); ++i) {
-        if (m_details[i]->card()->title().compare(m_options.page, Qt::CaseInsensitive) == 0)
-            showPage(int(i) + 1);
+    for (int page = 1; page < m_pages->count(); ++page) {
+        if (pageName(page).compare(m_options.page, Qt::CaseInsensitive) == 0)
+            showPage(page);
     }
-    if (m_options.page.compare(tr("Bottleneck"), Qt::CaseInsensitive) == 0)
-        showPage(bottleneckPage());
-    if (m_options.page.compare(tr("Settings"), Qt::CaseInsensitive) == 0)
-        showPage(m_settingsPage);
 }
 
 bool GpuView::eventFilter(QObject *watched, QEvent *event)
@@ -2376,9 +2396,8 @@ void GpuView::buildCpuPage()
     scroll->setWidget(m_cpuDetail);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    m_pages->addWidget(scroll);
+    queuePage(tr("CPU"), scroll, Category::Clock, m_cpuDetail);
     m_details.push_back(m_cpuDetail);
-    m_sidebar->addEntry(tr("CPU"), int(Category::Clock));
 }
 
 namespace {
@@ -3839,8 +3858,8 @@ void GpuView::sample(int64_t now)
     if (m_frames)
         updateAlarms(now);
     updateAverages(now);
-    if (const int page = m_pages->currentIndex(); page > 0 && size_t(page - 1) < m_details.size())
-        m_details[size_t(page - 1)]->refreshLive(now);
+    if (DetailView *d = detailOn(m_pages->currentIndex()))
+        d->refreshLive(now);
     updateDriverEvents(now);
     if (!m_counters.empty()) {
         // Events of the last 10 s, per source: a figure per bar series.
@@ -3988,8 +4007,8 @@ QString GpuView::pageName(int page) const
         return tr("Settings");
     if (m_detailsBuilt && page == bottleneckPage())
         return tr("Bottleneck");
-    if (page > 0 && size_t(page - 1) < m_details.size())
-        return m_details[size_t(page - 1)]->card()->title();
+    if (DetailView *d = detailOn(page))
+        return d->card()->title();
     return QString();
 }
 
@@ -4072,9 +4091,8 @@ void GpuView::updateStatus()
     // Badges appear and change with the first readings.
     updateMinimumWidth();
 
-    const int page = m_pages->currentIndex();
-    if (page > 0 && size_t(page - 1) < m_details.size())
-        m_details[size_t(page - 1)]->refresh(monotonicNs());
+    if (DetailView *d = detailOn(m_pages->currentIndex()))
+        d->refresh(monotonicNs());
 
     const int64_t cpu = cpuNs(), wall = monotonicNs();
     if (m_lastWallNs) {
@@ -4595,8 +4613,8 @@ void GpuView::buildBottleneckPage()
     scroll->setWidget(m_bottleneckPage);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    m_pages->addWidget(scroll);
-    m_sidebar->addEntry(tr("Bottleneck"), int(Category::Frames));
+    m_bottleneckScroll = scroll;
+    queuePage(tr("Bottleneck"), scroll, Category::Frames);
 
     // The badge on the overview's Frames card; both open this page.
     auto *cardBadge = new ClickBadge(tr("Bottleneck"), m_framesCard);

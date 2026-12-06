@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <utility>
 
 #include "theme.h"
 
@@ -33,6 +34,9 @@ static_assert(Sidebar::kMinBottomRowHeight == kRowHeight + 2 * kBottomInset);
 constexpr int kColorRole = Qt::UserRole + 1;
 constexpr int kEntryRole = Qt::UserRole + 2;     // index for onSelect
 constexpr int kIconRole = Qt::UserRole + 3;      // an icon instead of the square
+constexpr int kGroupRole = Qt::UserRole + 4;     // the first entry of a group
+// Above the first entry of a group: room with a short line in it.
+constexpr int kGroupGap = 9;
 
 // A small gear, where the icon theme has none: teeth around a ring.
 QIcon gearIcon()
@@ -82,6 +86,17 @@ int statusLines(size_t n)
     return n == 0 ? 0 : n <= 4 ? int(n) : int((n + 1) / 2);
 }
 
+int groupGap(const QModelIndex &index)
+{
+    return index.data(kGroupRole).toBool() ? kGroupGap : 0;
+}
+
+// The part of an entry's row below its group's gap, inset to its box.
+QRectF entryBox(const QRect &row, const QModelIndex &index)
+{
+    return QRectF(row).adjusted(8, 2 + groupGap(index), -8, -2);
+}
+
 QColor sidebarBackground(const QPalette &palette)
 {
     const QColor window = palette.color(QPalette::Window);
@@ -115,7 +130,7 @@ public:
             return {kCollapsed, m_owner->bottomRowHeight()};
         const auto *status = statusOf(index);
         const size_t n = status ? shownCount(*status) : 0;
-        return {kCollapsed, kRowHeight + (n ? statusLines(n) * kStatusLine + 4 : 0)};
+        return {kCollapsed, groupGap(index) + kRowHeight + (n ? statusLines(n) * kStatusLine + 4 : 0)};
     }
 
     // Where status LED i of an entry is drawn, in the row rect r.
@@ -159,7 +174,7 @@ public:
         }
         const auto *status = statusOf(index);
         if (status && m_owner->statusToolTip) {
-            const QRectF r = QRectF(option.rect).adjusted(8, 2, -8, -2);
+            const QRectF r = entryBox(option.rect, index);
             const size_t n = shownCount(*status);
             for (size_t i = 0, slot = 0; i < status->size(); ++i) {
                 if (!(*status)[i].visible())
@@ -187,7 +202,14 @@ public:
         // A bottom entry (Settings) a little higher than the others, as far
         // from the window's bottom as from the sides; the top one as far
         // from the top through the layout's margin.
-        QRectF r = QRectF(option.rect).adjusted(8, 2, -8, -2);
+        QRectF r = entryBox(option.rect, index);
+        if (const int gap = groupGap(index)) {
+            QColor line = theme.muted;
+            line.setAlphaF(0.35);
+            p->setPen(QPen(line, 1));
+            const double y = option.rect.top() + gap / 2.0 + 1.5;
+            p->drawLine(QPointF(r.left() + 10, y), QPointF(r.right() - 10, y));
+        }
         if (index.data(kEntryRole).toInt() < 0) {
             r = QRectF(option.rect).adjusted(kBottomInset, 0, -kBottomInset, -kBottomInset);
             r.setTop(r.bottom() - kRowHeight);
@@ -429,7 +451,7 @@ void Sidebar::updateOverflow()
         const QListWidgetItem *row = m_list->item(entry);
         if (!row)
             continue;
-        const QRectF r = QRectF(m_list->visualItemRect(row)).adjusted(8, 2, -8, -2);
+        const QRectF r = entryBox(m_list->visualItemRect(row), m_list->indexFromItem(row));
         const size_t n = size_t(std::count_if(status.begin(), status.end(), [](const Status &s) { return s.visible(); }));
         for (size_t i = 0, slot = 0; i < status.size(); ++i) {
             const Status &s = status[i];
@@ -485,8 +507,14 @@ int Sidebar::addEntry(const QString &name, int category)
     auto *item = new QListWidgetItem(name, m_list);
     item->setData(kColorRole, category);
     item->setData(kEntryRole, m_list->count() - 1);
+    item->setData(kGroupRole, std::exchange(m_groupNext, false) && m_list->count() > 1);
     item->setToolTip(name);
     return m_list->count() - 1;
+}
+
+void Sidebar::startGroup()
+{
+    m_groupNext = true;
 }
 
 int Sidebar::addBottomEntry(const QString &name, int category)
@@ -569,7 +597,7 @@ void Sidebar::fit()
     auto total = [this]() {
         int height = 0;
         for (int row = 0; row < m_list->count(); ++row) {
-            height += kRowHeight;
+            height += kRowHeight + (m_list->item(row)->data(kGroupRole).toBool() ? kGroupGap : 0);
             if (const auto *status = this->status(row)) {
                 const size_t n = size_t(std::count_if(status->begin(), status->end(),
                                                       [](const Status &s) { return s.visible(); }));

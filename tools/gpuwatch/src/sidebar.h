@@ -26,6 +26,9 @@ public:
 
     // category: a Category for the colour square, -1 for a muted one.
     int addEntry(const QString &name, int category = -1);
+    // The next entry begins a group: a little room above it, with a short
+    // line. Indices are those of the entries alone.
+    void startGroup();
     // An entry pinned to the bottom (Settings); its index follows those
     // of addEntry, so add it last.
     int addBottomEntry(const QString &name, int category = -1);
@@ -106,4 +109,5 @@ private:
     int m_overflowEntry = -1;       // the first lit LED out of sight
     bool m_collapsed = false;
     bool m_topDivider = true;
+    bool m_groupNext = false;
 };

@@ -388,8 +388,10 @@ private:
     void updateBottleneck(const FrameClient *client, int64_t now);
     // The notes of the Frames and Bottleneck pages without an application.
     void updateNotes();
-    int bottleneckPage() const { return int(m_details.size()) + 1; }
+    int bottleneckPage() const { return m_bottleneckPageIndex; }
+    int m_bottleneckPageIndex = -1;
     QWidget *m_bottleneckPage = nullptr;
+    QWidget *m_bottleneckScroll = nullptr;
     // The page still shows the previous client: drawn once, also without
     // frames.
     bool m_bottleneckStale = false;
@@ -436,7 +438,21 @@ private:
     QWidget *m_header = nullptr;
     Sidebar *m_sidebar = nullptr;
     QStackedWidget *m_pages = nullptr;
-    std::vector<DetailView *> m_details;     // page i + 1
+    std::vector<DetailView *> m_details;     // in the order built
+    // A page built, added to the stack and the sidebar in their order by
+    // placePages() (pageorder).
+    struct BuiltPage
+    {
+        QString name;
+        QWidget *widget = nullptr;
+        Category category = Category::Clock;
+        DetailView *detail = nullptr;   // a detail page's
+    };
+    std::vector<BuiltPage> m_builtPages;
+    void queuePage(const QString &name, QWidget *widget, Category category, DetailView *detail = nullptr);
+    void placePages();
+    std::map<int, DetailView *> m_pageDetails;
+    DetailView *detailOn(int page) const;
     bool m_detailsBuilt = false;
     QTimer *m_redrawTimer = nullptr;
     QTimer *m_statusTimer = nullptr;
