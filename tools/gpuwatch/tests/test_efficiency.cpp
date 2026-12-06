@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: MIT
+#include <QTest>
+
+#include <cmath>
+
+#include "efficiency.h"
+#include "seriesstore.h"
+
+class TestEfficiency : public QObject
+{
+    Q_OBJECT
+
+    static constexpr int64_t kSecond = 1'000'000'000;
+    static constexpr int64_t kQuarter = kSecond / 4;
+    static constexpr int64_t t0 = 100 * kSecond;
+
+    // Samples i = 1..count, four per second, from t0 on.
+    template<typename P, typename F>
+    static void fill(SeriesStore &power, SeriesStore &fps, int count, P watts, F rate)
+    {
+        for (int i = 1; i <= count; ++i) {
+            const int64_t t = t0 + i * kQuarter;
+            power.add(t, watts(i), kQuarter);
+            fps.add(t, rate(i), kQuarter);
+        }
+    }
+
+private slots:
+    // 300 W at 60 fps: 5 J per frame, over all of it or a part.
+    void constantRate()
+    {
+        SeriesStore power, fps;
+        fill(power, fps, 80, [](int) { return 300.0; }, [](int) { return 60.0; });
+        const int64_t now = t0 + 20 * kSecond;
+        auto e = energyPerFrame(power, fps, now, 20 * kSecond, 0);
+        QCOMPARE(e.seconds, 20.0);
+        QCOMPARE(e.frames, 1200.0);
+        QCOMPARE(e.joules, 6000.0);
+        QCOMPARE(e.perFrame(), 5.0);
+        QCOMPARE(e.framesPerJoule(), 0.2);
+        // A range across bucket borders: its part of each.
+        e = energyPerFrame(power, fps, now, 10 * kSecond + kQuarter / 2, 5 * kSecond);
+        QCOMPARE(e.seconds, 5.125);
+        QCOMPARE(e.perFrame(), 5.0);
+    }
+
+    // The integral over the frames, not the mean of the momentary
+    // values: 10 s at 150 W and 30 fps (5 J per frame), 10 s at 300 W
+    // and 120 fps (2.5 J per frame) take 4500 J for 1500 frames, 3 J
+    // per frame, where the mean of the momentary values is 3.75 J.
+    void integratesNotMeans()
+    {
+        SeriesStore power, fps;
+        fill(power, fps, 80, [](int i) { return i <= 40 ? 150.0 : 300.0; },
+             [](int i) { return i <= 40 ? 30.0 : 120.0; });
+        const auto e = energyPerFrame(power, fps, t0 + 20 * kSecond, 20 * kSecond, 0);
+        QCOMPARE(e.frames, 1500.0);
+        QCOMPARE(e.joules, 4500.0);
+        QCOMPARE(e.perFrame(), 3.0);
+        QVERIFY(std::abs(e.perFrame() - (5.0 + 2.5) / 2) > 0.5);
+    }
+
+    // A gap in the frames (no game) adds no energy; one in power no
+    // frames.
+    void gapsCountForNeither()
+    {
+        SeriesStore power, fps;
+        // Frames missing for samples 21..40 (5 s), power for 61..80.
+        fill(power, fps, 80, [](int i) { return i > 60 ? std::nan("") : 200.0; },
+             [](int i) { return i > 20 && i <= 40 ? std::nan("") : 50.0; });
+        const auto e = energyPerFrame(power, fps, t0 + 20 * kSecond, 20 * kSecond, 0);
+        QCOMPARE(e.seconds, 10.0);
+        QCOMPARE(e.frames, 500.0);
+        QCOMPARE(e.joules, 2000.0);
+        QCOMPARE(e.perFrame(), 4.0);
+    }
+
+    // In merged buckets a gap is part of a bucket: only the share with
+    // data counts.
+    void gapsInMergedBuckets()
+    {
+        SeriesStore::Config c;
+        c.tier0 = 4;
+        c.perTier = 4;
+        c.tiers = 4;
+        SeriesStore power(c), fps(c);
+        // 40 samples: frames in every other one, so every merged bucket
+        // is half gap; power throughout.
+        fill(power, fps, 40, [](int) { return 100.0; },
+             [](int i) { return i % 2 ? 40.0 : std::nan(""); });
+        const auto e = energyPerFrame(power, fps, t0 + 10 * kSecond, 10 * kSecond, 0);
+        QVERIFY(e.seconds > 0);
+        QVERIFY(e.seconds <= 5.0 + 1e-9);
+        QVERIFY(std::abs(e.perFrame() - 2.5) < 1e-9);
+    }
+
+    // No frames in the range, or no range: no value.
+    void withoutFrames()
+    {
+        SeriesStore power, fps;
+        fill(power, fps, 40, [](int) { return 100.0; }, [](int) { return std::nan(""); });
+        auto e = energyPerFrame(power, fps, t0 + 10 * kSecond, 10 * kSecond, 0);
+        QCOMPARE(e.frames, 0.0);
+        QVERIFY(std::isnan(e.perFrame()));
+        QVERIFY(std::isnan(e.framesPerJoule()));
+        SeriesStore empty;
+        e = energyPerFrame(empty, fps, t0 + 10 * kSecond, 10 * kSecond, 0);
+        QVERIFY(std::isnan(e.perFrame()));
+        // Before the data.
+        SeriesStore p2, f2;
+        fill(p2, f2, 40, [](int) { return 100.0; }, [](int) { return 60.0; });
+        e = energyPerFrame(p2, f2, t0 + 10 * kSecond, 500 * kSecond, 400 * kSecond);
+        QVERIFY(std::isnan(e.perFrame()));
+    }
+};
+
+QTEST_MAIN(TestEfficiency)
+#include "test_efficiency.moc"

@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <cstdint>
+
+class SeriesStore;
+
+// The energy a range of frames took: the integral of a power series (W)
+// over the time the frame rate (frames/s) has data in the range, and the
+// frames in that time, the integral of the frame rate. Not the mean of
+// momentary values: a minute at 30 fps and 300 W (10 J per frame) and
+// one at 120 fps and 300 W (2.5 J per frame) take 4 J per frame over
+// both, not 6.25 J.
+struct EnergyPerFrame
+{
+    double joules = 0;  // energy in the time with both series' data
+    double frames = 0;  // frames in that time
+    double seconds = 0; // that time
+
+    // Joules per frame; NaN without frames.
+    double perFrame() const;
+    // Frames per joule, the same as fps per watt; NaN without energy.
+    double framesPerJoule() const;
+};
+
+// Over the range from oldest_ns to newest_ns before now_ns (as
+// SeriesStore::rangeStats()). Each bucket of fps that overlaps the range
+// gives its mean rate for the part in the range and the share of it with
+// data (a merged bucket may hold a gap); power over the same part from
+// its own buckets. Where either series has no data (a gap, no game, no
+// power reading), the time counts for neither, so a gap in the frames
+// does not add energy, and one in power no frames.
+EnergyPerFrame energyPerFrame(const SeriesStore &power, const SeriesStore &fps,
+                              int64_t now_ns, int64_t oldest_ns, int64_t newest_ns);
