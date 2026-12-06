@@ -371,12 +371,9 @@ private:
     StateStrip *m_verdictStrip = nullptr;
     SensorCard *m_gpuShareCard = nullptr;
     SensorCard *m_waitCard = nullptr;
-    std::vector<std::vector<QLabel *>> m_threadRows;   // name, TID, core, CPU, delay, faults, I/O wait, note
-    std::vector<QWidget *> m_rowTints;                  // behind the rows
+    ProcessTable *m_threadTable = nullptr;             // name, TID, core, CPU, delay, faults, I/O wait, note
     class Crosshair *m_bottleneckCrosshair = nullptr;
     std::map<int, Glow> m_threadGlow;                  // red rows, by tid
-    QGridLayout *m_threadGrid = nullptr;             // the table, for hiding a column
-    std::vector<QLabel *> m_threadHeads;
     static constexpr size_t kTableRows = 5;
     const SeriesStore *m_gpuShareView = nullptr;      // % of the frame time
     const SeriesStore *m_waitShareView = nullptr;     // % of the frame time

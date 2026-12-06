@@ -62,6 +62,10 @@ written, also covers everything gpuwatch had before.
 - A detail page's state strip lies in the main chart's card, under its
   time axis, as on the Bottleneck page, instead of in a card of its own
   under it: the page gains the room of that card's margins.
+- The Bottleneck page's thread table looks like the other tables: on
+  the page instead of a card, with the spacing of the statistics and
+  the units in parentheses in its heads; the first head's tooltip says
+  what the table lists.
 
 ### Fixed
 

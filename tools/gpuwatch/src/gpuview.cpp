@@ -248,34 +248,6 @@ private:
 
 namespace {
 
-// The tint behind a row of the thread table, e.g. of the presenting
-// thread: under the row's labels, over its whole width.
-class RowTint : public QWidget
-{
-public:
-    explicit RowTint(QWidget *parent)
-        : QWidget(parent)
-    {
-        setAttribute(Qt::WA_TransparentForMouseEvents);
-    }
-
-protected:
-    void paintEvent(QPaintEvent *) override
-    {
-        QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        // Blue, the colour of present waits: far in hue from the red of
-        // busy threads, and light enough that red and normal text keep a
-        // contrast of at least 4.5:1 on it (WCAG AA) in both schemes.
-        const Theme theme = Theme::fromPalette(palette());
-        QColor c = theme.color(Category::Clock);
-        c.setAlphaF(theme.dark ? 0.2f : 0.12f);
-        p.setPen(Qt::NoPen);
-        p.setBrush(c);
-        p.drawRoundedRect(QRectF(rect()), 4, 4);
-    }
-};
-
 int64_t monotonicNs()
 {
     timespec ts;
@@ -4308,54 +4280,18 @@ void GpuView::buildBottleneckPage()
     crosshair->addChart(m_waitCard->chart());
     crosshair->addStrip(m_verdictStrip);
 
-    // The busiest threads right now.
-    auto *table = new NoteCard(QString(), QString(), content);
-    table->setMaximumWidth(QWIDGETSIZE_MAX);
-    for (QLabel *l : table->findChildren<QLabel *>())
-        l->hide();
-    auto *grid = new QGridLayout;
-    grid->setVerticalSpacing(1);
-    grid->setHorizontalSpacing(12);
-    const QStringList heads = {tr("Thread"), tr("TID"), tr("Core"), tr("CPU, % of a core"), tr("Run delay, %"),
-                               tr("Major faults/s"), tr("I/O wait, %"), QString()};
-    // The heads and figures as in the detail pages' statistics: small
-    // muted heads, tabular digits.
-    QFont small = table->font();
-    small.setPointSizeF(small.pointSizeF() * 0.85);
-    QFont figures = table->font();
-    figures.setFeature(QFont::Tag("tnum"), 1);
-    for (int c = 0; c < heads.size(); ++c) {
-        auto *h = new QLabel(heads[c], table);
-        h->setContentsMargins(6, 0, 6, 0);
-        h->setFont(small);
-        h->setForegroundRole(QPalette::WindowText);
-        grid->addWidget(h, 0, c, c == 0 ? Qt::AlignLeft : Qt::AlignRight);
-        m_threadHeads.push_back(h);
-    }
-    for (int r = 0; r < int(kTableRows); ++r) {
-        // Before the labels, so it lies under them.
-        auto *tint = new RowTint(table);
-        tint->hide();
-        grid->addWidget(tint, r + 1, 0, 1, int(heads.size()));
-        m_rowTints.push_back(tint);
-        std::vector<QLabel *> cells;
-        for (int c = 0; c < int(heads.size()); ++c) {
-            auto *l = new QLabel(table);
-            l->setContentsMargins(6, 0, 6, 0);
-            l->setForegroundRole(QPalette::WindowText);
-            if (c >= 1 && c <= 6)
-                l->setFont(figures);
-            grid->addWidget(l, r + 1, c, c == 0 || c == 7 ? Qt::AlignLeft : Qt::AlignRight);
-            cells.push_back(l);
-        }
-        m_threadRows.push_back(cells);
-    }
-    grid->setColumnStretch(8, 1);
-    // Block I/O waits per thread need kernel.task_delayacct.
-    m_threadGrid = grid;
-    static_cast<QVBoxLayout *>(table->layout())->setContentsMargins(20, 10, 20, 10);
-    static_cast<QVBoxLayout *>(table->layout())->addLayout(grid);
-    col->addWidget(table);
+    // The busiest threads right now, in the style of the detail pages'
+    // statistics, on the page under the cards.
+    m_threadTable = new ProcessTable({tr("Thread"), tr("TID"), tr("Core"), tr("CPU (% of a core)"), tr("Run delay (%)"),
+                                      tr("Major faults (/s)"), tr("I/O wait (%)"), QString()},
+                                     tr("The application's busiest threads, smoothed over 3 s. The thread that "
+                                        "presents the frames is tinted blue; threads of the application that hold "
+                                        "a core or wait for one show red."),
+                                     content);
+    m_threadTable->reserveRowTints();
+    m_threadTable->setColumnAlignment(7, Qt::AlignLeft);    // the notes
+    m_threadTable->setRows(std::vector<QStringList>(kTableRows));
+    col->addWidget(m_threadTable);
     m_bottleneckStack->addWidget(content);
     layout->addWidget(m_bottleneckStack, 1);
 
@@ -4491,16 +4427,27 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
     m_waitCard->setSecondValue(shown("bn-delay", m_frameRecorder->cpu().ok ? m_frameRecorder->cpu().busiestDelay : NAN), tr("%"));
     m_waitCard->setThirdValue(shown("bn-stall", stall), tr("%"));
     const auto &rows = m_frameRecorder->ranking().rows();
-    for (size_t r = 0; r < m_threadRows.size(); ++r) {
+    // Always kTableRows rows, empty ones under the threads, so the page
+    // keeps its height.
+    std::vector<QStringList> cells(kTableRows);
+    // Blue, the colour of present waits: far in hue from the red of busy
+    // threads, and light enough that red and normal text keep a contrast
+    // of at least 4.5:1 on it (WCAG AA) in both schemes.
+    QColor tint = theme.color(Category::Clock);
+    tint.setAlphaF(theme.dark ? 0.2f : 0.12f);
+    for (size_t r = 0; r < kTableRows; ++r) {
         const bool have = r < rows.size();
-        const auto *u = have ? &rows[r] : nullptr;
-        m_threadRows[r][0]->setText(have ? QString::fromStdString(u->name) : QString());
-        m_threadRows[r][1]->setText(have ? QString::number(u->tid) : QString());
+        if (!have) {
+            m_threadTable->setRowTint(r, QColor());
+            m_threadTable->setRowColor(r, QColor());
+            continue;
+        }
+        const auto *u = &rows[r];
         // The CPU it last ran on, P- or E-core on a hybrid CPU, and whether
         // that core was throttled for temperature in the last sample.
         QString core;
         bool coreThrottled = false;
-        if (have && u->processor >= 0) {
+        if (u->processor >= 0) {
             const auto type = m_recorder->cpu().sensors().coreType(u->processor);
             core = (type == CpuSensors::CoreType::Performance ? tr("P %1")
                     : type == CpuSensors::CoreType::Efficient ? tr("E %1")
@@ -4509,62 +4456,40 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
             coreThrottled = size_t(u->processor) < m_recorder->cpu().last().cpuThrottled.size()
                             && m_recorder->cpu().last().cpuThrottled[size_t(u->processor)];
         }
-        m_threadRows[r][2]->setText(core);
-        m_threadRows[r][3]->setText(have ? number(u->cpu, 1) : QString());
-        m_threadRows[r][4]->setText(have ? number(u->delay, 1) : QString());
-        m_threadRows[r][5]->setText(have ? number(u->majorFaults, 0) : QString());
-        m_threadRows[r][6]->setText(have ? number(u->ioWait, 1) : QString());
         // The thread that presents the frames, tinted.
-        const bool presents = have && c && c->presentTid() && u->tid == c->presentTid();
+        const bool presents = c && c->presentTid() && u->tid == c->presentTid();
         QStringList notes;
-        if (have && u->foreign)
+        if (u->foreign)
             notes << tr("overlay, ignored");
         else if (presents)
             notes << tr("presents the frames");
         if (coreThrottled)
             notes << tr("core throttled");
-        m_threadRows[r][7]->setText(notes.join(QStringLiteral(" · ")));
-        m_rowTints[r]->setVisible(presents);
+        cells[r] = {QString::fromStdString(u->name), QString::number(u->tid), core, number(u->cpu, 1),
+                    number(u->delay, 1), number(u->majorFaults, 0), number(u->ioWait, 1),
+                    notes.join(QStringLiteral(" · "))};
+        m_threadTable->setRowTint(r, presents ? tint : QColor());
         // A thread of the application that holds a core or waits for one
         // shows red, and fades back after.
-        double glow = 0;
-        if (have) {
-            const bool hot = !u->foreign && (u->cpu >= bottleneck::kThreadBusy
-                                             || u->delay >= bottleneck::kContentionDelay || coreThrottled);
-            glow = m_threadGlow[u->tid].update(now, hot);
+        const bool hot = !u->foreign && (u->cpu >= bottleneck::kThreadBusy
+                                         || u->delay >= bottleneck::kContentionDelay || coreThrottled);
+        const double glow = m_threadGlow[u->tid].update(now, hot);
+        if (glow <= 0) {
+            m_threadTable->setRowColor(r, QColor());
+            continue;
         }
-        const Theme theme = Theme::fromPalette(palette());
         const QColor a = theme.text, red = theme.color(Category::Pressure);
         const float t = float(glow);
-        const QColor color = QColor::fromRgbF(a.redF() + t * (red.redF() - a.redF()),
-                                              a.greenF() + t * (red.greenF() - a.greenF()),
-                                              a.blueF() + t * (red.blueF() - a.blueF()));
-        for (QLabel *cell : m_threadRows[r]) {
-            QPalette p = cell->palette();
-            if (p.color(QPalette::WindowText) != color) {
-                p.setColor(QPalette::WindowText, color);
-                cell->setPalette(p);
-            }
-        }
+        m_threadTable->setRowColor(r, QColor::fromRgbF(a.redF() + t * (red.redF() - a.redF()),
+                                                       a.greenF() + t * (red.greenF() - a.greenF()),
+                                                       a.blueF() + t * (red.blueF() - a.blueF())));
     }
+    m_threadTable->setRows(cells);
     // Glows of threads that are gone.
     for (auto it = m_threadGlow.begin(); it != m_threadGlow.end();) {
         const bool listed = std::any_of(rows.begin(), rows.end(), [&](const auto &row) { return row.tid == it->first; });
         it = listed ? std::next(it) : m_threadGlow.erase(it);
     }
-    // The heads muted, in the theme's colour of the moment.
-    const QColor headColor = Theme::fromPalette(palette()).muted;
-    for (QLabel *h : m_threadHeads) {
-        QPalette p = h->palette();
-        if (p.color(QPalette::WindowText) != headColor) {
-            p.setColor(QPalette::WindowText, headColor);
-            h->setPalette(p);
-        }
-    }
     // The I/O wait column only with delay accounting.
-    const bool ioWait = m_frameRecorder->hasIoWait();
-    if (QLayoutItem *head = m_threadGrid->itemAtPosition(0, 6); head && head->widget())
-        head->widget()->setVisible(ioWait);
-    for (const auto &row : m_threadRows)
-        row[6]->setVisible(ioWait);
+    m_threadTable->setColumnVisible(6, m_frameRecorder->hasIoWait());
 }
