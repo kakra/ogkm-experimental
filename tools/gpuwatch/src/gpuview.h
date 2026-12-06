@@ -454,6 +454,7 @@ private:
     // The system's fans and the board's temperatures: a store each from
     // the start, a series once shown.
     std::vector<bool> m_systemFanShown;
+    qsizetype m_systemFansVisible = -1;    // fans visible at the last sample
     std::vector<Category> m_systemFanColors;    // of their lines, once shown
     bool m_systemFanThird = false;              // the third large value is a system fan's
     SensorCard *m_tempsRefCard = nullptr;
@@ -524,7 +525,9 @@ private:
     QWidget *formRow(QWidget *parent, QWidget *left, QWidget *right, bool top = false);
     void layoutSettingsForm();
     // Exclusive buttons side by side for a field's values; index maps a
-    // value to its button where that is not the plain match.
+    // value to its button where that is not the plain match. While the
+    // value is Auto (the option of the empty value), the buttons other
+    // than the one pick gives (-1: none) are dimmed.
     struct Segment
     {
         std::string value;
@@ -533,7 +536,7 @@ private:
         QString tip;
     };
     QWidget *segments(QWidget *parent, const std::string &key, const std::vector<Segment> &options,
-                      std::function<int(const std::string &)> index = {});
+                      std::function<int(const std::string &)> index = {}, std::function<int()> pick = {});
     void pickSegment(const std::string &key, const std::string &value);
     std::vector<std::pair<QPointer<QWidget>, QPointer<QWidget>>> m_formLefts;     // box, content
     std::vector<QPointer<QWidget>> m_formRights;

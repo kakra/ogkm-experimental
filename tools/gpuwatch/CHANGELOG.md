@@ -34,6 +34,9 @@ written, also covers everything gpuwatch had before.
   coloured by its most severe counter in the time (orange-red for
   refused allocations and maps, amber for fallbacks, retries and failed
   unmaps, yellow for back-offs); the tooltip lists the counters.
+- The Settings page shows what Auto picks for a sensor's Show and
+  Group: while Auto is set, the choices it does not pick are dimmed,
+  until the mouse is over them.
 
 ### Fixed
 

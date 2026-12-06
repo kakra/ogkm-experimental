@@ -33,6 +33,7 @@
 #include <array>
 #include <cmath>
 
+#include "autopick.h"
 #include "configlines.h"
 #include "cpusensors.h"
 #include "fieldfocus.h"
@@ -170,6 +171,21 @@ QIcon segmentIcon(const QString &name)
         return icon;
     }
     return name.startsWith(QLatin1String("gpuwatch-")) ? drawnIcon(name) : QIcon::fromTheme(name);
+}
+
+// Checks button i; while Auto is checked, the buttons it does not pick
+// are dimmed (AccentStyle draws them paler).
+void checkSegment(const std::vector<QToolButton *> &buttons, int i, int automatic, int pick)
+{
+    const std::vector<bool> dim = autopick::dimmed(buttons.size(), i, automatic, pick);
+    for (size_t b = 0; b < buttons.size(); ++b) {
+        const QSignalBlocker block(buttons[b]);
+        buttons[b]->setChecked(int(b) == i);
+        if (buttons[b]->property("gpuwatchDim").toBool() != dim[b]) {
+            buttons[b]->setProperty("gpuwatchDim", bool(dim[b]));
+            buttons[b]->update();
+        }
+    }
 }
 
 } // namespace
@@ -397,7 +413,7 @@ void GpuView::retintSettings()
 }
 
 QWidget *GpuView::segments(QWidget *parent, const std::string &key, const std::vector<Segment> &options,
-                              std::function<int(const std::string &)> index)
+                              std::function<int(const std::string &)> index, std::function<int()> pick)
 {
     // Side by side, one of them checked, like the header's buttons; an
     // icon where the theme has one, else the text.
@@ -406,7 +422,10 @@ QWidget *GpuView::segments(QWidget *parent, const std::string &key, const std::v
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(2);
     std::vector<QToolButton *> buttons;
+    int automatic = -1;
     for (const Segment &o : options) {
+        if (o.value.empty())
+            automatic = int(buttons.size());
         auto *b = new QToolButton(box);
         b->setCheckable(true);
         b->setAutoExclusive(true);
@@ -453,12 +472,8 @@ QWidget *GpuView::segments(QWidget *parent, const std::string &key, const std::v
     }
     return settingsField(
         key, box,
-        [buttons, index](const std::string &v) {
-            const int i = index(v);
-            for (size_t b = 0; b < buttons.size(); ++b) {
-                const QSignalBlocker block(buttons[b]);
-                buttons[b]->setChecked(int(b) == i);
-            }
+        [buttons, index, automatic, pick](const std::string &v) {
+            checkSegment(buttons, index(v), automatic, pick ? pick() : -1);
         },
         [options, index](const std::string &v) {
             const int i = index(v);
@@ -878,7 +893,7 @@ void GpuView::rebuildSensorSettings()
     }
     std::vector<std::string> present;
     auto add = [&](const std::string &prefix, const QString &id, const QString &fallback, bool fan,
-                   const QString &later, const QString &autoGroup) {
+                   const QString &later, const QString &autoGroup, std::function<int()> shows, int group) {
         present.push_back(prefix);
         const std::string key = kSensors + prefix;
         std::array<QWidget *, kColumns> cells{};
@@ -927,13 +942,15 @@ void GpuView::rebuildSensorSettings()
                                    const auto it = m_settingsNow.find(key);
                                    const bool dash = it != m_settingsNow.end() && it->second == "-";
                                    return v == "always" ? 1 : v == "hide" || dash ? 2 : 0;
-                               });
+                               },
+                               shows);
         if (!fan) {
             cells[Group] = segments(parent, key + ".group",
                                     {{"", tr("Auto"), nullptr, tr("Automatic: %1").arg(autoGroup)},
                                      {"chips", tr("Chips"), "gpuwatch-chip", tr("Chips: beside GPU and CPU package")},
                                      {"board", tr("Board"), "gpuwatch-board", tr("Board: the mainboard's other sensors")},
-                                     {"drives", tr("Drives"), "drive-harddisk", tr("Drives")}});
+                                     {"drives", tr("Drives"), "drive-harddisk", tr("Drives")}},
+                                    {}, [group]() { return group; });
         }
         auto *hint = makeHint(parent);
         hint->setText(later);
@@ -955,7 +972,10 @@ void GpuView::rebuildSensorSettings()
         add("fan." + f.chip + "." + f.channel,
             QString::fromStdString(f.label.empty() ? id : id + " (" + f.label + ")"),
             QString::fromStdString(f.label.empty() ? id : f.label), true,
-            stays ? tr("Line stays until the next start") : QString(), QString());
+            stays ? tr("Line stays until the next start") : QString(), QString(), [this, i]() {
+                const auto &fans = m_recorder->fans().fans().fans();
+                return i < fans.size() && fans[i].visible() ? 1 : 2;
+            }, -1);
     }
     const QString groupNames[] = {tr("Chips"), tr("Board"), tr("Drives")};
     // Without configuration: their own names and groups.
@@ -963,6 +983,7 @@ void GpuView::rebuildSensorSettings()
     for (const SystemTemps::Sensor &s : m_recorder->fans().temps().sensors()) {
         bool differs = false;
         QString autoGroup, ownName = QString::fromStdString(s.chip + " " + s.channel);
+        int group = -1;
         for (const SystemTemps::Sensor &w : wanted.sensors()) {
             if (w.chip == s.chip && w.channel == s.channel)
                 differs = w.name != s.name || w.group != s.group || w.hidden != s.hidden
@@ -971,11 +992,13 @@ void GpuView::rebuildSensorSettings()
         for (const SystemTemps::Sensor &p : plain.sensors()) {
             if (p.chip == s.chip && p.channel == s.channel) {
                 autoGroup = groupNames[int(p.group)];
+                group = int(p.group) + 1;   // after Auto
                 ownName = QString::fromStdString(p.name);
             }
         }
         add("temp." + s.chip + "." + s.channel, QString::fromStdString(s.chip + " " + s.channel), ownName, false,
-            differs ? tr("Applies at the next start") : QString(), autoGroup);
+            differs ? tr("Applies at the next start") : QString(), autoGroup,
+            [sensor = &s]() { return sensor->visible ? 1 : 2; }, group);
     }
 
     // Entries of sensors that are not present: unknown, removable; a

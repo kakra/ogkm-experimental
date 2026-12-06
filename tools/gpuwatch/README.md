@@ -735,9 +735,10 @@ The Settings page edits these files and `gpuwatch-sensors.conf` and
 line, keeping comments and entries it does not know. Edited outside
 gpuwatch, they apply live, about 300 ms after saving, and the page follows;
 fields changed on the open page keep their value, and the field being typed
-in keeps its focus and cursor. A fan newly hidden keeps its line until the
-next start, temperatures are chosen at the start, and the layer reads its
-list when an application starts.
+in keeps its focus and cursor. Where a sensor's Show or Group is Auto, the
+choices Auto does not pick are dimmed. A fan newly hidden keeps its line
+until the next start, temperatures are chosen at the start, and the layer
+reads its list when an application starts.
 
 ## Performance
 

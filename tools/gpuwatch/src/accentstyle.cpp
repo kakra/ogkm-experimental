@@ -98,7 +98,14 @@ void AccentStyle::drawComplexControl(ComplexControl control, const QStyleOptionC
         QProxyStyle::drawPrimitive(PE_IndicatorArrowDown, &arrow, painter, widget);
         label.rect.adjust(0, 0, -(size - 2), 0);
     }
+    // Dimmed (a choice Auto does not pick) unless checked or under the
+    // mouse.
+    const bool dim = button->property("gpuwatchDim").toBool() && !(opt.state & (State_On | State_MouseOver));
+    painter->save();
+    if (dim)
+        painter->setOpacity(0.4);
     drawControl(CE_ToolButtonLabel, &label, painter, widget);
+    painter->restore();
 }
 
 QSize AccentStyle::sizeFromContents(ContentsType type, const QStyleOption *option, const QSize &size,

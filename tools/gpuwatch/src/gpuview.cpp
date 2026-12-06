@@ -2168,6 +2168,12 @@ void GpuView::sampleSystemFans(int64_t now)
         lines << tr("%1: %2 rpm").arg(QString::fromStdString(f.name), number(m_recorder->fans().rpm()[i]));
     }
     updateSensorSettingValues();
+    // A fan that started turning: on the Settings page, its Auto now
+    // picks Always.
+    if (lines.size() != m_systemFansVisible) {
+        m_systemFansVisible = lines.size();
+        syncSettingsPage();
+    }
     if (!m_fanCard)
         return;
     m_fanCard->setToolTip(lines.join(QLatin1Char('\n')));

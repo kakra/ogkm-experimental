@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 qt6_test_dep = dependency('qt6', modules : ['Core', 'Test'], include_type : 'system')
 
-foreach name : ['activity', 'amdgpu', 'amdgpumetrics', 'bandfill', 'bottleneck', 'configlines', 'cpuchannel', 'cpusensors', 'drivercounters', 'drmclients', 'ema', 'fanchannel', 'frameclients', 'framerecorder', 'framering', 'gpuchannel', 'gpudevices', 'gpuinfo', 'gpuquantity', 'gridcolumns', 'hwmon', 'intelgpu', 'labelmode', 'memorychannel', 'memstats', 'pcilink', 'pressure', 'proccounters', 'recorder', 'seriesstore', 'settingsundo', 'statusfit', 'systemfans', 'threadcpu', 'timeaxis', 'trend', 'videoranking']
+foreach name : ['activity', 'amdgpu', 'amdgpumetrics', 'autopick', 'bandfill', 'bottleneck', 'configlines', 'cpuchannel', 'cpusensors', 'drivercounters', 'drmclients', 'ema', 'fanchannel', 'frameclients', 'framerecorder', 'framering', 'gpuchannel', 'gpudevices', 'gpuinfo', 'gpuquantity', 'gridcolumns', 'hwmon', 'intelgpu', 'labelmode', 'memorychannel', 'memstats', 'pcilink', 'pressure', 'proccounters', 'recorder', 'seriesstore', 'settingsundo', 'statusfit', 'systemfans', 'threadcpu', 'timeaxis', 'trend', 'videoranking']
   src = files('test_@0@.cpp'.format(name))
   test(name,
     executable('test_' + name,
