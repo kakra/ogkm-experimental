@@ -19,6 +19,12 @@ for the overview.
   the fork branch, then re-export; never edit the generated files in
   `patches/` by hand. Only `patches/<release>/sources.tsv` is maintained by
   hand.
+- `userspace/<component>/<version>/` holds experimental patches for user
+  space components (such as KWin), exported with `git format-patch` from a
+  clone of that component and never edited by hand; `sources.tsv` and the
+  component's `README.md` are maintained by hand. `<version>` is the
+  upstream tag the patches apply to, or `master`. The README states what
+  each patch does, why, its upstream status and what was tested.
 - Before adding logs or traces, run `tools/sanitize-log.sh` and show the
   maintainer what was replaced. No host names, home paths, user names, mail
   addresses, serial numbers, MAC addresses or file system UUIDs.
@@ -56,7 +62,7 @@ Co-Authored-By: ...
 
 - `<area>` is one of `repo` (top-level files such as README, LICENSE,
   HISTORY.md, AGENTS.md), `driver` (the submodule outside an export), `tools`,
-  `patches`, `docs`, `evidence`, `analysis`, `github`.
+  `patches`, `userspace`, `docs`, `evidence`, `analysis`, `github`.
 - The summary is imperative and lower case, without a final period, and the
   whole subject line has at most 72 characters.
 - The `References:` list is optional and plain text (see the rule above).

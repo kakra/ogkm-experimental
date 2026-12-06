@@ -1,0 +1,117 @@
+From 8afa35d4d0ab3bf54bc9818aff6639bded6a56f4 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 3 Dec 2026 01:37:47 +0100
+Subject: [PATCH] wayland: create the udmabuf of a shm buffer on first use
+
+ShmClientBuffer creates a udmabuf for every wl_shm buffer in its
+constructor. UDMABUF_CREATE pins all pages of the buffer with
+memfd_pin_folios(), shmem pages that are not populated yet are
+allocated as unmovable for that, and every reference and release of
+the buffer adds a DMA_BUF_IOCTL_SYNC. The udmabuf is only used by
+EglDisplay::importBufferAsImage(), which by default does not import
+udmabufs on NVIDIA and i915. On those GPUs every shm buffer is pinned
+and unpinned for nothing: with Chrome and Discord open, kwin_wayland
+pinned about 500,000 pages in eight minutes on an NVIDIA system, and
+the pinned shmem pages ended up as unmovable pages in movable
+pageblocks, which compaction cannot clean up.
+
+Create the udmabuf in udmabufAttributes() when it is asked for the
+first time, and issue the initial DMA_BUF_SYNC_START there if the
+buffer is not referenced at that moment, so the START/END pairing of
+onReferenced() and onReleased() stays the same. Check
+KWIN_DISABLE_UDMABUF_IMPORT and the GPU type before asking for the
+udmabuf in EglDisplay::importBufferAsImage(), so it is not created
+where it would not be imported.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/opengl/egldisplay.cpp       |  5 +++--
+ src/wayland/shmclientbuffer.cpp | 32 +++++++++++++++++++-------------
+ src/wayland/shmclientbuffer_p.h |  3 ++-
+ 3 files changed, 24 insertions(+), 16 deletions(-)
+
+diff --git a/src/opengl/egldisplay.cpp b/src/opengl/egldisplay.cpp
+index bb80806e3f..f5629b8b23 100644
+--- a/src/opengl/egldisplay.cpp
++++ b/src/opengl/egldisplay.cpp
+@@ -432,8 +432,9 @@ EGLImageKHR EglDisplay::importBufferAsImage(GraphicsBuffer *buffer,
+     if (buffer->dmabufAttributes()) {
+         image = importDmaBufAsImage(*buffer->dmabufAttributes(), coefficients, range);
+         // On Nvidia, sampling from udmabuf just results in black,
+-        // and on i915 there are glitches on some systems
+-    } else if (buffer->udmabufAttributes() && !s_disableUdmabuf.value_or(m_drmDevice && (m_drmDevice->isNvidia() || m_drmDevice->isI915()))) {
++        // and on i915 there are glitches on some systems. Check that
++        // first: asking a shm buffer for its udmabuf creates one.
++    } else if (!s_disableUdmabuf.value_or(m_drmDevice && (m_drmDevice->isNvidia() || m_drmDevice->isI915())) && buffer->udmabufAttributes()) {
+         image = importDmaBufAsImage(*buffer->udmabufAttributes(), coefficients, range);
+     }
+     m_importCache[key] = image;
+diff --git a/src/wayland/shmclientbuffer.cpp b/src/wayland/shmclientbuffer.cpp
+index 8afebc81f4..7eecc92d26 100644
+--- a/src/wayland/shmclientbuffer.cpp
++++ b/src/wayland/shmclientbuffer.cpp
+@@ -187,21 +187,8 @@ const struct wl_buffer_interface ShmClientBuffer::implementation = {
+ ShmClientBuffer::ShmClientBuffer(ShmPool *pool, ShmAttributes attributes, wl_client *client, uint32_t id)
+     : m_shmPool(pool)
+     , m_shmAttributes(std::move(attributes))
+-    , m_udmabufAttributes(GpuManager::self()->createUdmabuf(&m_shmAttributes))
+ {
+     m_shmPool->ref();
+-    if (m_udmabufAttributes) {
+-#if defined(Q_OS_LINUX)
+-        // This START is for the corresponding END to work
+-        // when the buffer is first referenced.
+-        // It's needed to tell the kernel to take CPU-side
+-        // writes into account for our future GPU-side reads.
+-        struct dma_buf_sync sync = {
+-            .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE,
+-        };
+-        ioctl(m_udmabufAttributes->fd[0].get(), DMA_BUF_IOCTL_SYNC, &sync);
+-#endif
+-    }
+ 
+     connect(this, &GraphicsBuffer::released, this, &ShmClientBuffer::onReleased);
+     connect(this, &GraphicsBuffer::referenced, this, &ShmClientBuffer::onReferenced);
+@@ -262,6 +249,25 @@ const ShmAttributes *ShmClientBuffer::shmAttributes() const
+ 
+ const DmaBufAttributes *ShmClientBuffer::udmabufAttributes() const
+ {
++    // Creating a udmabuf pins all pages of the buffer, and only a renderer
++    // that imports it needs one, so create it on first use instead of for
++    // every shm buffer.
++    if (!m_udmabufCreated) {
++        m_udmabufCreated = true;
++        m_udmabufAttributes = GpuManager::self()->createUdmabuf(&m_shmAttributes);
++#if defined(Q_OS_LINUX)
++        if (m_udmabufAttributes && !isReferenced()) {
++            // This START is for the corresponding END to work
++            // when the buffer is referenced next time.
++            // It's needed to tell the kernel to take CPU-side
++            // writes into account for our future GPU-side reads.
++            struct dma_buf_sync sync = {
++                .flags = DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE,
++            };
++            ioctl(m_udmabufAttributes->fd[0].get(), DMA_BUF_IOCTL_SYNC, &sync);
++        }
++#endif
++    }
+     return m_udmabufAttributes ? &*m_udmabufAttributes : nullptr;
+ }
+ uint32_t ShmClientBuffer::format() const
+diff --git a/src/wayland/shmclientbuffer_p.h b/src/wayland/shmclientbuffer_p.h
+index f6f813bee6..68f79ea67c 100644
+--- a/src/wayland/shmclientbuffer_p.h
++++ b/src/wayland/shmclientbuffer_p.h
+@@ -89,7 +89,8 @@ private:
+     wl_resource *m_resource = nullptr;
+     ShmPool *m_shmPool;
+     ShmAttributes m_shmAttributes;
+-    std::optional<DmaBufAttributes> m_udmabufAttributes;
++    mutable std::optional<DmaBufAttributes> m_udmabufAttributes;
++    mutable bool m_udmabufCreated = false;
+     std::optional<ShmAccess> m_shmAccess;
+ };
+ 
+-- 
+2.47.3
+

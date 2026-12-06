@@ -57,6 +57,7 @@ risk. No backup, no mercy. ;-)
 |---|---|
 | `driver/` | Submodule: [fork](https://github.com/kakra/open-gpu-kernel-modules) of the upstream repository, one branch `ogkm/<release>` per driver release |
 | `patches/<release>/` | The series exported from the fork branch, applicable with `git am` to the upstream tag `<release>` |
+| `userspace/` | Experimental patches for user space components outside the driver, such as [KWin](userspace/kwin/README.md); not upstream, under the licenses of the components they change |
 | `evidence/` | Raw data per investigation: logs, traces, memory statistics, with the exact steps to capture them |
 | `analysis/` | Summaries and evaluations that tie evidence, code paths and patches together |
 | `docs/` | Workflow, building, test system, patch reviews |
@@ -117,4 +118,5 @@ instead.
 Patches are derived from the NVIDIA open GPU kernel modules and are under the
 same terms (MIT, dual MIT/GPLv2 when linked into a Linux kernel module).
 Everything else in this repository is under the same terms, see
-[LICENSE](LICENSE).
+[LICENSE](LICENSE), except the patches in `userspace/`, which are under the
+licenses of the components they change (see the README in each folder).

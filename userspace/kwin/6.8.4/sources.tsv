@@ -1,0 +1,2 @@
+# subject	source (Markdown)
+wayland: create the udmabuf of a shm buffer on first use	own, branch `kakra/6.8-backports` (09e0359f6e) on top of KWin `v6.8.4`; not upstream

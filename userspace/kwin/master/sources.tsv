@@ -1,0 +1,2 @@
+# subject	source (Markdown)
+wayland: create the udmabuf of a shm buffer on first use	own, branch `kakra/shm-lazy-udmabuf` (8afa35d4d0) on top of KWin `master` (d4afb5440f); not upstream
