@@ -103,21 +103,13 @@ StateStrip::StateStrip(const ChartWidget *chart, std::vector<Row> rows, QWidget 
 {
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     setAttribute(Qt::WA_OpaquePaintEvent);
-}
-
-bool StateStrip::updateRows()
-{
     // Every row stays, with or without something to show in view, so the
-    // page keeps its layout; the caller leaves out rows without a source.
-    if (m_laidOut)
-        return false;
-    m_laidOut = true;
+    // page keeps its layout from the start; the caller leaves out rows
+    // without a source.
     m_visible.resize(m_rows.size());
     for (size_t i = 0; i < m_rows.size(); ++i)
         m_visible[i] = i;
     setFixedHeight(int(m_visible.size()) * (kRow + kGap));
-    updateGeometry();
-    return true;
 }
 
 void StateStrip::setCrosshair(double age)

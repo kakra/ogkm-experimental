@@ -68,6 +68,10 @@ written, also covers everything gpuwatch had before.
   second time where the page's table has it too (Memory page).
 - Saving a sensor's name on the Settings page no longer scrolls the
   page down, and the field keeps its cursor and selection.
+- State strips have their height from the start: a detail page's strip
+  no longer appears with the first update and pushes the reference
+  chart and the tables down, and the Bottleneck page's chart no longer
+  shrinks once.
 
 ## 2026-12-05
 

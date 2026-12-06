@@ -4482,8 +4482,6 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
     }
     m_verdict->setToolTip(toolTip);
     m_verdictRule->setToolTip(toolTip);
-    if (m_verdictStrip->updateRows())
-        m_verdictStrip->updateGeometry();
     m_bottleneckCrosshair->refresh();
     // Shown numbers smoothed over about a second, as on the other cards.
     auto shown = [&](const char *key, double v) { return number(smooth(key, v, now), 1); };

@@ -62,8 +62,8 @@ public:
     // Draws on the time axis and "now" of chart.
     StateStrip(const ChartWidget *chart, std::vector<Row> rows, QWidget *parent = nullptr);
 
-    // Lays out the rows on the first call; true if the height changed.
-    bool updateRows();
+    // Its height is that of all rows from the start, so it never changes
+    // the layout of its page.
     bool isEmpty() const { return m_visible.empty(); }
     // A vertical line at this age (s), NaN for none.
     void setCrosshair(double age);
@@ -88,7 +88,6 @@ private:
     const ChartWidget *m_chart;
     std::vector<Row> m_rows;
     std::vector<size_t> m_visible;
-    bool m_laidOut = false;
     double m_crosshair = std::nan("");
     std::vector<std::vector<Part>> m_stacks;   // per row
     void paintStack(QPainter &p, const Theme &theme, size_t row, int y);

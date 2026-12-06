@@ -34,7 +34,6 @@ private slots:
         row.parts = {{QStringLiteral("Power limit"), &limit, Category::Power, 1},
                      {QStringLiteral("Power brake"), &brake, Category::Temperature, 2}};
         StateStrip strip(&chart, {row});
-        QVERIFY(strip.updateRows());
         QVERIFY(!strip.isEmpty());
         QCOMPARE(strip.describe(0.1), QStringLiteral("Power: Power limit 100 %, Power brake 100 %"));
         QCOMPARE(strip.describe(0.6), QStringLiteral("Power: Power limit 100 %"));
@@ -46,7 +45,7 @@ private slots:
     }
 
     // Every row stays, with nothing in view or with an empty store, so
-    // the strip keeps its height.
+    // the strip has its height from the start and keeps it.
     void rowsStayWithNothingInView()
     {
         ChartWidget chart;
@@ -60,25 +59,27 @@ private slots:
         StateStrip strip(&chart, {{QStringLiteral("share"), &share, Category::Clock, StateStrip::Row::Kind::Share},
                                   {QStringLiteral("events"), &events, Category::Pressure, StateStrip::Row::Kind::Events},
                                   {QStringLiteral("empty"), &empty, Category::Clock, StateStrip::Row::Kind::Share}});
-        QVERIFY(strip.updateRows());
         QVERIFY(!strip.isEmpty());
+        // Before it was shown or painted: all three rows.
         const int height = strip.height();
-        QVERIFY(height > 0);
+        QCOMPARE(height, 3 * 7);
+        QCOMPARE(strip.sizeHint().height(), height);
+        QCOMPARE(strip.minimumHeight(), height);
+        QCOMPARE(strip.maximumHeight(), height);
 
         // A share and events come into view and go out of it again: the
         // height does not change.
         share.add(t0 + 10 * kSecond, 0.5, kSecond);
         events.add(t0 + 10 * kSecond, 3, kSecond);
         chart.setNow(t0 + 11 * kSecond);
-        QVERIFY(!strip.updateRows());
+        strip.grab();
         QCOMPARE(strip.height(), height);
         chart.setNow(t0 + 100000 * kSecond);
-        QVERIFY(!strip.updateRows());
+        strip.grab();
         QCOMPARE(strip.height(), height);
 
         // Without rows (no source) the strip is empty.
         StateStrip none(&chart, {});
-        none.updateRows();
         QVERIFY(none.isEmpty());
         QCOMPARE(none.height(), 0);
     }
@@ -129,7 +130,6 @@ private slots:
         ChartWidget chart;
         chart.setNow(kSecond);
         StateStrip strip(&chart, eventRows(both));
-        strip.updateRows();
         QCOMPARE(strip.describe(0.5), QStringLiteral("VRAM pressure: 32 events (vidmem_alloc_fail 2, gem_backoff 30)"));
     }
 };

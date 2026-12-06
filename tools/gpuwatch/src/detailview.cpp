@@ -537,6 +537,7 @@ void DetailView::addStateStrip(std::vector<StateStrip::Row> rows)
     auto *layout = new QVBoxLayout(m_stripPanel);
     layout->setContentsMargins(14, 8, 14, 8);
     layout->addWidget(m_strip);
+    m_stripPanel->setVisible(!m_strip->isEmpty());
 }
 
 void DetailView::changeEvent(QEvent *event)
@@ -593,8 +594,6 @@ void DetailView::refreshLive(int64_t now_ns)
     if (m_frozen)
         now_ns = m_frozen;
     if (m_strip) {
-        if (m_strip->updateRows())
-            m_stripPanel->setVisible(!m_strip->isEmpty());
         m_strip->update();
         // The strip's tooltip follows the data in place.
         if (m_crosshairActive && m_onStrip && !m_crosshairTimer->isActive())
