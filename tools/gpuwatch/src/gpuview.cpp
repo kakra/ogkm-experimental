@@ -1558,14 +1558,28 @@ void GpuView::buildDetails()
         m_framesDetail->card()->chart()->setShowAverage(m_showAverage);
         m_framesDetail->addReference(tr("FPS"), m_fpsCard, {0}, m_framesDetail->series()[0]);
         m_framesDetail->addReference(tr("Busiest thread"), m_cpuCard, {0}, m_framesDetail->series()[3]);
+        if (m_energyCard) {
+            // The value: both where both are there, else the one there is.
+            const bool both = gpuPowerStore() && cpuPowerStore();
+            const SeriesStore *value = both ? &m_energyPerFrame.sum()
+                                       : gpuPowerStore() ? &m_energyPerFrame.gpu()
+                                                         : &m_energyPerFrame.cpu();
+            m_framesDetail->addReference(
+                tr("Energy per frame"), m_energyCard, {}, {tr("Energy per frame"), value, tr("J"), 2},
+                tr("Joules per frame over the last 10 s: the energy over the frames, not a mean of momentary "
+                   "values. %1")
+                    .arg(both ? tr("GPU board power, CPU package (RAPL) and their sum, the figure.")
+                         : gpuPowerStore() ? tr("GPU board power; the CPU package's power is not readable.")
+                                           : tr("CPU package (RAPL); the GPU has no power reading.")));
+        }
         // A range's summary with what a frame cost: GPU board power and
         // the CPU package from RAPL, where readable.
         {
             const CpuSensors &sensors = m_recorder->cpu().sensors();
             RangeEnergy energy;
             energy.frames = m_fpsView;
-            energy.gpu = hasGpu(GpuQuantity::Power) ? m_channel->store(GpuQuantity::Power) : nullptr;
-            energy.cpu = sensors.hasPowerZone() ? m_recorder->cpu().power() : nullptr;
+            energy.gpu = gpuPowerStore();
+            energy.cpu = cpuPowerStore();
             if (!sensors.hasPowerZone())
                 energy.cpuHint = tr("No CPU package power: the system has no RAPL power zone.");
             else if (!sensors.hasPower())
@@ -3116,6 +3130,16 @@ const GpuSensors *GpuView::gpuSensors() const
     return m_channel ? m_channel->sensors() : nullptr;
 }
 
+const SeriesStore *GpuView::gpuPowerStore() const
+{
+    return hasGpu(GpuQuantity::Power) ? m_channel->store(GpuQuantity::Power) : nullptr;
+}
+
+const SeriesStore *GpuView::cpuPowerStore() const
+{
+    return m_recorder->cpu().sensors().hasPower() ? m_recorder->cpu().power() : nullptr;
+}
+
 bool GpuView::hasGpu(GpuQuantity quantity) const
 {
     return m_channel && m_channel->has(quantity);
@@ -3585,6 +3609,8 @@ void GpuView::sample(int64_t now)
         update();
 
     sampleFrames(now);
+    if (m_energyCard)
+        m_energyPerFrame.sample(now, kSampleMs * int64_t(1000000), m_frameRecorder->fps(), gpuPowerStore(), cpuPowerStore());
     refreshLeds(now);
     if (m_frames)
         updateAlarms(now);
@@ -3620,6 +3646,8 @@ void GpuView::redraw()
         m_cpuCard->chart()->setNow(now);
     if (m_fpsCard)
         m_fpsCard->chart()->setNow(now);
+    if (m_energyCard)
+        m_energyCard->chart()->setNow(now);
     if (m_framesPageCard)
         m_framesPageCard->chart()->setNow(now);
     for (SensorCard *card : {m_cpuPageCard, m_cpuPowerCard, m_cpuCoreCard, m_cpuMeanCard}) {
@@ -3864,6 +3892,19 @@ void GpuView::buildFrames()
     m_fpsCard->hide();
     m_fpsCard->chart()->addSeries({m_fpsView, Category::Frames, ChartSeries::Kind::Gauge, false});
     m_fpsCard->chart()->setRange(0, 0, tr("fps"), true);
+    // Joules per frame: the GPU in the power's colour, the CPU in its
+    // colour on the Power card, the sum in green.
+    if (gpuPowerStore() || cpuPowerStore()) {
+        m_energyCard = new SensorCard(tr("Energy per frame"), tr("power over frames"), Category::Power, this);
+        m_energyCard->hide();
+        if (gpuPowerStore())
+            m_energyCard->chart()->addSeries({&m_energyPerFrame.gpu(), Category::Power, ChartSeries::Kind::Gauge, false});
+        if (cpuPowerStore())
+            m_energyCard->chart()->addSeries({&m_energyPerFrame.cpu(), Category::Clock, ChartSeries::Kind::Gauge, false});
+        if (gpuPowerStore() && cpuPowerStore())
+            m_energyCard->chart()->addSeries({&m_energyPerFrame.sum(), Category::Utilization, ChartSeries::Kind::Gauge, false});
+        m_energyCard->chart()->setRange(0, 0, tr("J"), true);
+    }
 
     // The Frames page: frame time and the GPU's share of it on one axis.
     m_framesPageCard = new SensorCard(tr("Frames"), tr("Vulkan layer"), Category::Frames, this);

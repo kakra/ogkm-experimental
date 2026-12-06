@@ -150,7 +150,11 @@ and the RAM still show. What changed is listed in the
   from 1000 frames in the window on), the slowest frame, the GPU time per
   frame with the frame rate it would allow, and the busiest thread of the
   application (see
-  [Frame data](#frame-data-vulkan-layer)).
+  [Frame data](#frame-data-vulkan-layer)). A reference chart, Energy per
+  frame, follows what a frame costs: joules per frame of the GPU's board
+  power, the CPU package (RAPL, where readable) and their sum, each over
+  the last 10 s like the other figures of the page, as energy over the
+  frames; a gap while no frames come.
 - **CPU.** The Temperature and Power cards show the CPU package next to
   the GPU, the Fans card the system's fans next to the GPU's. A CPU page
   charts the package temperature with the mean clock, the hottest core,

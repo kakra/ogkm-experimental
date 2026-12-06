@@ -22,6 +22,7 @@
 #include "detailview.h"
 #include "mainwindow.h"
 #include "recorder.h"
+#include "efficiency.h"
 #include "ema.h"
 #include "gpudevices.h"
 #include "gpuquantity.h"
@@ -331,6 +332,12 @@ private:
     SensorCard *m_framesCard = nullptr;
     SensorCard *m_cpuCard = nullptr;    // not on the overview: a reference
     SensorCard *m_fpsCard = nullptr;    // the same
+    // Joules per frame over 10 s, of the GPU, the CPU package and both;
+    // the card a reference of the Frames page, null without any power.
+    EnergyPerFrameSeries m_energyPerFrame{10'000'000'000LL};  // kAverageWindow
+    SensorCard *m_energyCard = nullptr;
+    const SeriesStore *gpuPowerStore() const;
+    const SeriesStore *cpuPowerStore() const;
     // The Frames page's card: frame time and GPU time, where the overview's
     // Frames card shows the frame rate and frame time.
     SensorCard *m_framesPageCard = nullptr;

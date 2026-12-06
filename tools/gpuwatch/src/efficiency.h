@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <string>
 
-class SeriesStore;
+#include "seriesstore.h"
 
 // The energy a range of frames took: the integral of a power series (W)
 // over the time the frame rate (frames/s) has data in the range, and the
@@ -39,3 +39,26 @@ EnergyPerFrame energyPerFrame(const SeriesStore &power, const SeriesStore &fps,
 std::string formatJoules(double joules);
 // Frames per joule as fps per watt: "0.415", "12.3", "–" for NaN.
 std::string formatFramesPerJoule(double frames);
+
+// Joules per frame as series, for a chart: with each sample, the energy
+// per frame over the window before it (energyPerFrame()), of the GPU, the
+// CPU package and both. A gap where the newest sample has no frames (no
+// game, or it paused) or a power has no data in the window; the sum only
+// where both have.
+class EnergyPerFrameSeries
+{
+public:
+    explicit EnergyPerFrameSeries(int64_t window_ns);
+
+    // fps: the frame rate; gpu and cpu: power (W), nullptr where none.
+    void sample(int64_t now_ns, int64_t interval_ns, const SeriesStore &fps, const SeriesStore *gpu,
+                const SeriesStore *cpu);
+
+    const SeriesStore &gpu() const { return m_gpu; }
+    const SeriesStore &cpu() const { return m_cpu; }
+    const SeriesStore &sum() const { return m_sum; }
+
+private:
+    int64_t m_window;
+    SeriesStore m_gpu, m_cpu, m_sum;
+};

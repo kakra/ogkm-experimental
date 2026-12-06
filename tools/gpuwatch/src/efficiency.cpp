@@ -81,3 +81,26 @@ std::string formatFramesPerJoule(double frames)
         return "\u2013";
     return fixed(frames, frames < 1 ? 3 : frames < 10 ? 2 : 1);
 }
+
+EnergyPerFrameSeries::EnergyPerFrameSeries(int64_t window_ns)
+    : m_window(window_ns)
+{
+}
+
+void EnergyPerFrameSeries::sample(int64_t now, int64_t interval, const SeriesStore &fps, const SeriesStore *gpu,
+                                  const SeriesStore *cpu)
+{
+    // Frames in the newest sample: its bucket has data and is not older
+    // than about one interval (an ended game's store stops).
+    const auto &t0 = fps.tier(0);
+    const bool frames = !t0.empty() && !t0.back().empty() && now - t0.back().end_ns <= std::max<int64_t>(interval, 1) * 2;
+    auto perFrame = [&](const SeriesStore *power) {
+        if (!frames || !power)
+            return std::nan("");
+        return energyPerFrame(*power, fps, now, m_window, 0).perFrame();
+    };
+    const double g = perFrame(gpu), c = perFrame(cpu);
+    m_gpu.add(now, g, interval);
+    m_cpu.add(now, c, interval);
+    m_sum.add(now, g + c, interval);    // NaN unless both
+}

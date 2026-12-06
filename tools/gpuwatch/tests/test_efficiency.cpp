@@ -110,6 +110,41 @@ private slots:
         QCOMPARE(formatFramesPerJoule(std::nan("")), std::string("\u2013"));
     }
 
+    // The running series: the energy per frame over the window before
+    // each sample, a gap while no frames come.
+    void series()
+    {
+        SeriesStore power, cpuPower, fps;
+        EnergyPerFrameSeries e(10 * kSecond);
+        // 20 s of 60 fps at 300 W GPU and 60 W CPU, then 10 s without
+        // frames, then 10 s at 120 fps.
+        for (int i = 1; i <= 160; ++i) {
+            const int64_t t = t0 + i * kQuarter;
+            power.add(t, 300, kQuarter);
+            cpuPower.add(t, 60, kQuarter);
+            fps.add(t, i <= 80 ? 60.0 : i <= 120 ? std::nan("") : 120.0, kQuarter);
+            e.sample(t, kQuarter, fps, &power, i <= 140 ? &cpuPower : nullptr);
+        }
+        auto at = [](const SeriesStore &s, int i) {
+            const auto &t = s.tier(0);
+            const Bucket &b = t[t.size() - size_t(160 - i) - 1];
+            return b.empty() ? std::nan("") : b.last;
+        };
+        QCOMPARE(at(e.gpu(), 80), 5.0);
+        QCOMPARE(at(e.cpu(), 80), 1.0);
+        QCOMPARE(at(e.sum(), 80), 6.0);
+        // No frames: gaps.
+        QVERIFY(std::isnan(at(e.gpu(), 100)));
+        QVERIFY(std::isnan(at(e.sum(), 100)));
+        // Frames again: the window holds only the new ones, 2.5 J.
+        QCOMPARE(at(e.gpu(), 140), 2.5);
+        QCOMPARE(at(e.sum(), 140), 3.0);
+        // Without the CPU's power: the GPU alone, no sum.
+        QCOMPARE(at(e.gpu(), 160), 2.5);
+        QVERIFY(std::isnan(at(e.cpu(), 160)));
+        QVERIFY(std::isnan(at(e.sum(), 160)));
+    }
+
     // No frames in the range, or no range: no value.
     void withoutFrames()
     {

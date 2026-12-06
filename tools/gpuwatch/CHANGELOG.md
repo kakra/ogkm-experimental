@@ -22,6 +22,8 @@ written, also covers everything gpuwatch had before.
 - The summary of a range on the Frames page says what a frame cost:
   joules per frame of the GPU, the CPU package (RAPL, where readable)
   and both, from the energy over the frames, and fps per watt.
+- The Frames page has a reference chart of the energy per frame over the
+  last 10 s: GPU, CPU package and both, with a gap while no frames come.
 
 ### Fixed
 
