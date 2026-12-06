@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include "coolingchannel.h"
 #include "cpuchannel.h"
 #include "drivercounters.h"
 #include "fanchannel.h"
@@ -15,8 +16,8 @@
 
 // Everything gpuwatch records, apart from what is shown: a channel for
 // each GPU, the CPU, the system memory, the system's fans with the
-// board's temperatures, the driver's counters, and the applications'
-// frames. One sample() reads them all at once, so every
+// board's temperatures, the cooling figures, the driver's counters,
+// and the applications' frames. One sample() reads them all at once, so every
 // GPU has its history whichever one a window shows.
 class Recorder
 {
@@ -41,6 +42,10 @@ public:
     const MemoryChannel &memory() const { return m_memory; }
     FanChannel &fans() { return m_fans; }
     const FanChannel &fans() const { return m_fans; }
+    const CoolingChannel &cooling() const { return m_cooling; }
+    // A changed gpuwatch-sensors.conf: the fans' names and visibility and
+    // the intake sensor of the cooling figures.
+    void applyConfig(const std::string &config);
     FrameRecorder &frames() { return m_frames; }
     // The driver's counters; none until opened.
     DriverCounters &counters() { return m_counters; }
@@ -63,6 +68,7 @@ private:
     CpuChannel m_cpu;
     MemoryChannel m_memory;
     FanChannel m_fans;
+    CoolingChannel m_cooling;
     FrameRecorder m_frames;
     DriverCounters m_counters;
     std::vector<std::unique_ptr<GpuChannel>> m_gpus;

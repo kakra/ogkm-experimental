@@ -74,6 +74,44 @@ private slots:
         s.pci = "0000:03:00.0";
         QVERIFY(!recorder.addNvml(s, kInterval));
     }
+
+    // The cooling figures against the intake sensor the configuration
+    // names, gaps without it; a GPU without a power cap has no R.
+    void recordsTheCoolingFigures()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const QString sys = root.filePath(QStringLiteral("sys")), proc = root.filePath(QStringLiteral("proc"));
+        writeFile(proc + QStringLiteral("/stat"), "cpu  100 0 100 800 0 0 0 0\n");
+        const QString board = sys + QStringLiteral("/class/hwmon/hwmon3");
+        writeFile(board + QStringLiteral("/name"), "nct6798\n");
+        writeFile(board + QStringLiteral("/fan1_input"), "900\n");
+        writeFile(board + QStringLiteral("/temp4_input"), "25000\n");
+        const QString hwmon = root.filePath(QStringLiteral("gpu"));
+        writeFile(hwmon + QStringLiteral("/name"), "nvidia\n");
+        writeFile(hwmon + QStringLiteral("/temp1_input"), "65000\n");
+        writeFile(hwmon + QStringLiteral("/temp1_label"), "gpu\n");
+        GpuDevice device;
+        device.pci = "0000:01:00.0";
+        device.driver = "nvidia";
+        device.hwmon = hwmon.toStdString();
+
+        Recorder recorder("cooling.intake = nct6798.temp4\n", sys.toStdString(), proc.toStdString(),
+                          root.filePath(QStringLiteral("shm")).toStdString());
+        recorder.addGpu(device);
+        QCOMPARE(recorder.cooling().intake(), 0);
+        recorder.sample(kInterval, kInterval);
+        const Bucket &rise = recorder.cooling().gpuRise(0)->tier(0).back();
+        QVERIFY(!rise.empty());
+        QCOMPARE(rise.last, 40.0);
+        QVERIFY(recorder.cooling().gpuResistance(0)->tier(0).back().empty());
+
+        recorder.applyConfig(std::string());
+        QCOMPARE(recorder.cooling().intake(), -1);
+        recorder.sample(2 * kInterval, kInterval);
+        QVERIFY(recorder.cooling().gpuRise(0)->tier(0).back().empty());
+        QVERIFY(recorder.cooling().cpuRise()->tier(0).back().empty());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestRecorder)

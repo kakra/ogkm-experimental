@@ -2276,7 +2276,7 @@ void GpuView::reloadConfig()
     const QByteArray text = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
     if (text != m_sensorsConfig) {
         m_sensorsConfig = text;
-        m_recorder->fans().applyConfig(text.toStdString());
+        m_recorder->applyConfig(text.toStdString());
         m_systemFanThird = false;
         for (size_t i = 0; i < m_recorder->fans().fans().fans().size(); ++i) {
             if (m_recorder->fans().fans().fans()[i].visible())
