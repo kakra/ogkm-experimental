@@ -308,6 +308,40 @@ private slots:
         auto none = s.windowStats(1000 * tick, tick);
         QVERIFY(std::isnan(none.avg));
     }
+    void rangeStatsOfAPastRange()
+    {
+        SeriesStore s;
+        const int64_t tick = 250'000'000;
+        for (int i = 1; i <= 80; ++i)
+            s.add(i * tick, double(i), tick);
+        // From 20 to 10 ticks before the newest: samples 61..70.
+        const auto r = s.rangeStats(80 * tick, 20 * tick, 10 * tick);
+        QCOMPARE(r.min, 61.0);
+        QCOMPARE(r.max, 70.0);
+        QCOMPARE(r.avg, 65.5);
+        QCOMPARE(r.sum, 655.0);
+        QCOMPARE(r.covered_ns, 10 * tick);
+        // Nothing that old.
+        const auto none = s.rangeStats(80 * tick, 1000 * tick, 900 * tick);
+        QVERIFY(std::isnan(none.min) && std::isnan(none.avg));
+        QCOMPARE(none.sum, 0.0);
+    }
+
+    void rangeStatsSplitsMergedBuckets()
+    {
+        // One event per sample, merged into buckets of 2 and 4 samples: a
+        // range counts the events in it, a partly covered bucket in
+        // proportion.
+        SeriesStore s(smallConfig());
+        for (int i = 1; i <= 16; ++i)
+            s.add(i * kStep, 1.0, kStep);
+        QCOMPARE(s.rangeStats(16 * kStep, 12 * kStep, 2 * kStep).sum, 10.0);
+        QCOMPARE(s.rangeStats(16 * kStep, 13 * kStep, 2 * kStep).sum, 11.0);
+        // Half of a 4-sample bucket.
+        QCOMPARE(s.rangeStats(16 * kStep, 14 * kStep, 12 * kStep).sum, 2.0);
+        QCOMPARE(s.rangeStats(16 * kStep, 14 * kStep, 12 * kStep).avg, 1.0);
+    }
+
     void extentOfTheWindowOnly()
     {
         // A burst older than the window (but still kept) neither raises

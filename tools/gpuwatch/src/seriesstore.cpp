@@ -190,6 +190,39 @@ SeriesStore::Stats SeriesStore::windowStats(int64_t now_ns, int64_t window_ns) c
     return {lo, hi, recentMean(now_ns, window_ns)};
 }
 
+SeriesStore::RangeStats SeriesStore::rangeStats(int64_t now_ns, int64_t oldest_ns, int64_t newest_ns) const
+{
+    const int64_t start = now_ns - oldest_ns;
+    const int64_t end = now_ns - newest_ns;
+    double lo = INFINITY, hi = -INFINITY, weighted = 0, sum = 0;
+    int64_t covered = 0;
+    bool any = false;
+    forEachNewestFirst([&](const Bucket &b, int) {
+        if (b.empty())
+            return;
+        // The bucket covers (end_ns - span_ns, end_ns]; a single sample
+        // without span counts where its time lies in the range.
+        const int64_t from = std::max(b.end_ns - b.span_ns, start);
+        const int64_t to = std::min(b.end_ns, end);
+        if (b.span_ns > 0 ? to <= from : (b.end_ns <= start || b.end_ns > end))
+            return;
+        lo = std::min(lo, b.min);
+        hi = std::max(hi, b.max);
+        any = true;
+        if (b.span_ns > 0) {
+            const int64_t part = to - from;
+            weighted += b.avg() * double(part);
+            covered += part;
+            sum += b.sum * double(part) / double(b.span_ns);
+        } else {
+            sum += b.sum;
+        }
+    });
+    if (!any)
+        return {std::nan(""), std::nan(""), std::nan(""), 0.0, 0};
+    return {lo, hi, covered > 0 ? weighted / double(covered) : std::nan(""), sum, covered};
+}
+
 SeriesStore::Extent SeriesStore::extent(int64_t now_ns, int64_t window_ns) const
 {
     Extent e{std::nan(""), std::nan(""), 0.0};

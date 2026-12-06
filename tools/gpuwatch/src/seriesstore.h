@@ -113,6 +113,19 @@ public:
     };
     Stats windowStats(int64_t now_ns, int64_t window_ns) const;
 
+    // A time range in the past: from oldest_ns to newest_ns before now_ns
+    // (oldest_ns > newest_ns >= 0). Min and max of the buckets that
+    // overlap it, the mean weighted by how much of each bucket lies in
+    // it, and the sum of the samples in it, a partly covered bucket's sum
+    // in proportion (events of a counter); gaps left out. All NaN and a
+    // sum of 0 without data; covered_ns is the time with data in it.
+    struct RangeStats
+    {
+        double min, max, avg, sum;
+        int64_t covered_ns;
+    };
+    RangeStats rangeStats(int64_t now_ns, int64_t oldest_ns, int64_t newest_ns) const;
+
     // What a chart of window_ns before now_ns scales to, from the buckets
     // that end within it: the extremes (gauges) and the largest sum
     // (counters' bars); gaps left out, NaN (0 for the sum) without data.
