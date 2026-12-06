@@ -155,6 +155,7 @@ private slots:
         QCOMPARE(channel.driverXruns()->tier(0).back().last, 2.0);
         QCOMPARE(channel.followerXruns()->tier(0).back().last, 2.0);
         QCOMPARE(channel.nodes()[0].newXruns, 2u);
+        QCOMPARE(channel.nodes()[0].xrun_ns, 2 * kInterval);
         QCOMPARE(channel.nodes()[1].xruns, uint64_t(2));
 
         // A node removed and its id given to a new one: its count starts

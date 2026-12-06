@@ -135,6 +135,8 @@ void AudioChannel::sample(int64_t now, int64_t interval)
         n.newXruns = pd.xruns;
         n.xruns += pd.xruns;
         n.seen_ns = now;
+        if (pd.xruns)
+            n.xrun_ns = now;
         if (pd.isDriver) {
             m_running = true;
             driverXruns += pd.xruns;

@@ -227,9 +227,9 @@ private:
     };
     std::vector<EventTable> m_eventTables;
     void updateNvmlVideoClients();
-    // Shows the Video card while a video engine works (active) and for
-    // half a minute after.
-    void showVideoCard(bool active, int64_t now);
+    // Shows a card while what it shows is active and for half a minute
+    // after; seenNs keeps when it last was (Video, Audio).
+    void showWhileActive(SensorCard *card, int64_t &seenNs, bool active, int64_t now);
     // NVIDIA: the Video card from NVML's NVDEC and NVENC.
     void addNvmlVideoCard();
     // The compositors among the user's processes that gpuwatch may not
@@ -242,6 +242,14 @@ private:
     ProcessTable *m_videoClients = nullptr;
     QLabel *m_videoUncounted = nullptr;
     int64_t m_videoSeenNs = 0;
+    // PipeWire's audio graph: shown while a driver cycles; the page lists
+    // the drivers and their nodes left of its table.
+    SensorCard *m_audioCard = nullptr;
+    ProcessTable *m_audioNodes = nullptr;
+    QLabel *m_audioStatus = nullptr;
+    int64_t m_audioSeenNs = 0;
+    QWidget *buildAudioPage(DetailView *detail);
+    void updateAudioNodes();
     SeriesStore *m_vramStore = nullptr, *m_vramTotalStore = nullptr;
     std::vector<SensorCard *> m_memoryRefCards;     // hidden sources of the page's references
     std::vector<KpiTile *> m_memoryTiles;           // fragmentation, compaction, THP, refaults, pressure

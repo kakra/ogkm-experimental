@@ -24,8 +24,9 @@ and the RAM still show. What changed is listed in the
   category, each with one quantity on one axis and the GPU and the CPU as
   two lines: Power, Clocks (GHz), Temperature, Utilization, Memory (video
   memory and RAM used, GiB), Driver events, PCIe, Fans and, while it has
-  something to show, Video (the video engines, while one works) and
-  Frames (while an application presents); in as many columns, up to three, as the
+  something to show, Video (the video engines, while one works), Audio
+  (PipeWire's graph, while a driver cycles) and Frames (while an
+  application presents); in as many columns, up to three, as the
   cards fit beside each other, then as few as give the same number of
   rows (four cards 2 + 2, not 3 + 1), and more than three where the rows
   don't fit the height and the width allows it; so a maximized Full HD
@@ -472,6 +473,17 @@ values. Names come from the registry and the nodes' properties
 (`node.name`, `node.description`, `application.name`,
 `application.process.id`, `media.class`). The counters a node has when
 gpuwatch first sees it are not counted.
+
+The Audio card shows the used reserve of the busiest driver, its peak of
+the last 10 s as the value and the xruns of the last minute under it; it
+shows while a driver cycles and for half a minute after. Its page has
+the reserve as a band of the cycles per sample, and in its table the
+xruns of drivers and followers, so a dragged range says the peak reserve
+and the xruns in it. Left of the table the drivers are listed with the
+nodes they drive under them, as in pw-top: quantum, rate, wait, busy,
+B/Q, the graph's share of the quantum and the xruns since gpuwatch
+started, red for 10 s after an xrun. Long node names are shortened in
+the middle.
 
 Without a source, the parts that need it are left out and the rest works:
 

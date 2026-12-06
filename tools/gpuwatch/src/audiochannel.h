@@ -75,6 +75,7 @@ public:
         uint64_t xruns = 0;         // since gpuwatch started
         uint32_t newXruns = 0;      // in the latest sample
         int64_t seen_ns = 0;        // the latest sample it cycled in
+        int64_t xrun_ns = 0;        // the latest sample with xruns of it, 0 for none
         // A name for people: the application, else the description, the
         // program, node.name or media.name, else the id.
         std::string label() const;

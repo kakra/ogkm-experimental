@@ -4,6 +4,7 @@
 #include "processtable.h"
 #include "mainwindow.h"
 
+#include "audiochannel.h"
 #include "gpuchannel.h"
 
 #include <QActionGroup>
@@ -1385,11 +1386,11 @@ int GpuView::gridColumns() const
 void GpuView::relayoutGrid()
 {
     // The categories, GPU and CPU side by side in each, in a fixed order;
-    // Video and Frames last, as they show only while they have something
+    // Video, Audio and Frames last, as they show only while they have something
     // to show.
     std::vector<SensorCard *> order;
     const QString titles[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"), tr("Memory"),
-                              tr("Driver events"), tr("PCIe"), tr("Fans"), tr("Video"), tr("Frames")};
+                              tr("Driver events"), tr("PCIe"), tr("Fans"), tr("Video"), tr("Audio"), tr("Frames")};
     for (const QString &title : titles) {
         for (SensorCard *card : m_cards) {
             if (card->title() == title)
@@ -1434,7 +1435,7 @@ void GpuView::buildDetails()
     addFansCard();
     buildFrames();
     const QString order[] = {tr("Power"), tr("Clocks"), tr("Temperature"), tr("Utilization"), tr("Video"),
-                             tr("Memory"), tr("PCIe"), tr("Fans"), tr("Driver events")};
+                             tr("Memory"), tr("PCIe"), tr("Fans"), tr("Driver events"), tr("Audio")};
     for (const QString &title : order) {
         auto it = std::find_if(m_averages.begin(), m_averages.end(),
                                [&](const AverageSource &a) { return a.card->title() == title; });
@@ -1515,6 +1516,15 @@ void GpuView::buildDetails()
             else
                 series.insert(series.begin(), {tr("GPU memory"), m_vramStore, tr("GiB"), 2, false, 1.0, usage});
         }
+        const bool audio = a.card == m_audioCard;
+        if (audio) {
+            const AudioChannel &pw = m_recorder->audio();
+            series = {
+                {tr("Reserve used"), pw.reserve(), tr("%"), 1, false, 1.0, QString(), trend::Direction::LowerBetter},
+                {tr("Driver xruns"), pw.driverXruns(), tr("/s"), 2, true},
+                {tr("Follower xruns"), pw.followerXruns(), tr("/s"), 2, true},
+            };
+        }
         if (title == tr("Temperature")) {
             const std::vector<DetailView::Series> cooling = coolingSeries();
             series.insert(series.end(), cooling.begin(), cooling.end());
@@ -1548,6 +1558,7 @@ void GpuView::buildDetails()
         auto *scroll = new QScrollArea(this);
         scroll->setWidget(memory  ? buildMemoryPage(detail)
                           : video ? buildVideoPage(detail)
+                          : audio ? buildAudioPage(detail)
                           : a.counter ? buildDriverEventsPage(detail)
                                       : detail);
         scroll->setWidgetResizable(true);
@@ -2068,15 +2079,15 @@ void GpuView::addNvmlVideoCard()
     card->setVisible(false);
 }
 
-void GpuView::showVideoCard(bool active, int64_t now)
+void GpuView::showWhileActive(SensorCard *card, int64_t &seenNs, bool active, int64_t now)
 {
-    if (!m_videoCard)
+    if (!card)
         return;
     if (active)
-        m_videoSeenNs = now;
-    const bool show = m_videoSeenNs != 0 && now - m_videoSeenNs < 30 * int64_t(1000000000);
-    if (show != !m_videoCard->isHidden()) {
-        m_videoCard->setVisible(show);
+        seenNs = now;
+    const bool show = seenNs != 0 && now - seenNs < 30 * int64_t(1000000000);
+    if (show != !card->isHidden()) {
+        card->setVisible(show);
         if (m_detailsBuilt)
             relayoutGrid();
     }
@@ -2590,6 +2601,73 @@ void GpuView::updateVideoClients()
     m_videoUncounted->setVisible(!note.isEmpty());
 }
 
+QWidget *GpuView::buildAudioPage(DetailView *detail)
+{
+    // Left of the table, as on the Video page: the drivers, each with
+    // the nodes it drives under it, as pw-top lists them.
+    auto *page = new QWidget(detail);
+    auto *box = new QVBoxLayout(page);
+    box->setContentsMargins(0, 4, 0, 0);
+    m_audioNodes = new ProcessTable(
+        {tr("Node"), tr("Name"), tr("Quantum (frames)"), tr("Rate (Hz)"), tr("Wait (µs)"), tr("Busy (µs)"),
+         tr("B/Q (%)"), tr("Graph (%)"), tr("Xruns")},
+        tr("PipeWire's drivers, each with the nodes it drives indented under it, from its profiler as pw-top "
+           "shows them, the busiest cycle of the latest sample: Wait from the signal to waking up, Busy from "
+           "waking up to finishing, B/Q the busy time over the driver's quantum, Graph (drivers) the time the "
+           "whole graph needed over the quantum. Xruns since gpuwatch started: of a driver, its device's buffer "
+           "ran empty or full; of a node, it had not finished when the next cycle began. A row with an xrun in "
+           "the last 10 s is red. Quantum and rate of a node are the ones it asks for."),
+        page);
+    m_audioNodes->setEmptyText(tr("No audio driver cycles now."));
+    m_audioNodes->setColumnAlignment(1, Qt::AlignLeft);
+    m_audioNodes->reserveRowTints();
+    box->addWidget(m_audioNodes);
+    m_audioStatus = new QLabel(page);
+    m_audioStatus->setWordWrap(true);
+    m_audioStatus->setEnabled(false);   // muted
+    box->addSpacing(8);
+    box->addWidget(m_audioStatus);
+    box->addStretch(1);
+    detail->setBesideTable(page);
+    updateAudioNodes();
+    return detail;
+}
+
+void GpuView::updateAudioNodes()
+{
+    if (!m_audioNodes)
+        return;
+    const AudioChannel &pw = m_recorder->audio();
+    const int64_t now = pw.reserve()->newestNs();
+    const auto &nodes = pw.nodes();
+    // ALSA's node names run to 90 characters and differ at their end:
+    // shortened in the middle, so the table leaves room for the
+    // statistics beside it.
+    const auto shorten = [](const std::string &text, int keep) {
+        const QString t = QString::fromStdString(text);
+        return t.size() <= keep ? t : t.left(keep / 2 - 1) + QStringLiteral("…") + t.right(keep - keep / 2);
+    };
+    std::vector<QStringList> rows;
+    for (const AudioChannel::Node &n : nodes) {
+        const QString label = shorten(n.label(), 26);
+        rows.push_back({n.isDriver ? label : QStringLiteral("    ") + label, shorten(n.nodeName(), 26),
+                        n.quantum ? QString::number(n.quantum) : QString(),
+                        n.rate ? QString::number(n.rate) : QString(), number(n.waitUs, 1), number(n.busyUs, 1),
+                        number(n.busyShare, 2), n.isDriver ? number(n.reserve, 2) : QString(),
+                        QString::number(n.xruns)});
+    }
+    m_audioNodes->setRows(rows);
+    const Theme theme = Theme::fromPalette(palette());
+    for (size_t r = 0; r < nodes.size(); ++r) {
+        const bool recent = nodes[r].xrun_ns != 0 && now - nodes[r].xrun_ns < kAverageWindow;
+        m_audioNodes->setRowColor(r, recent ? theme.color(Category::EventFailure) : QColor());
+    }
+    const QString status = pw.connected() ? QString() : QString::fromStdString(pw.error());
+    if (status != m_audioStatus->text())
+        m_audioStatus->setText(status);
+    m_audioStatus->setVisible(!status.isEmpty());
+}
+
 QWidget *GpuView::buildMemoryPage(DetailView *detail)
 {
     // References, one quantity each, from hidden source cards.
@@ -2764,7 +2842,7 @@ void GpuView::nvmlSampled(GpuChannel &channel, const NvmlSample &s)
         m_videoCard->setValue(number(smooth("decoder", first, s.t_ns), 1), tr("%"));
         if (both)
             m_videoCard->setSecondValue(number(smooth("encoder", s.encoderPercent, s.t_ns), 1), tr("%"));
-        showVideoCard(s.decoderPercent > 0 || s.encoderPercent > 0 || s.jpegPercent > 0 || s.ofaPercent > 0, s.t_ns);
+        showWhileActive(m_videoCard, m_videoSeenNs, s.decoderPercent > 0 || s.encoderPercent > 0 || s.jpegPercent > 0 || s.ofaPercent > 0, s.t_ns);
         updateVideoClients();      // smoothed with every sample
     }
     if (s.pstate != m_pstate) {
@@ -3476,10 +3554,41 @@ void GpuView::buildCards()
             card->setValue(number(smooth("video", video, m_sampleNs), 1), tr("%"));
             if (enhance)
                 card->setSecondValue(number(smooth("enhance", post, m_sampleNs), 1), tr("%"));
-            showVideoCard(video > 0 || post > 0, m_sampleNs);
+            showWhileActive(m_videoCard, m_videoSeenNs, video > 0 || post > 0, m_sampleNs);
             updateVideoClients();
         });
     }
+
+#ifdef GPUWATCH_PIPEWIRE
+    // Audio: PipeWire's graph, system-wide as the CPU: the used reserve
+    // of the busiest driver, the peak of the last 10 s as the value, the
+    // xruns of the last minute under it. Shows while a driver cycles and
+    // for half a minute after, as Video.
+    {
+        AudioChannel &pw = m_recorder->audio();
+        auto *card = m_audioCard = addCard(tr("Audio"), tr("PipeWire profiler"), Category::Utilization);
+        card->chart()->addSeries({pw.reserve(), Category::Utilization, ChartSeries::Kind::Gauge, false});
+        setAverageSource(card, {pw.reserve()}, tr("%"), 1, false);
+        card->setToolTip(tr("The share of the cycle the audio graph needed of the busiest PipeWire driver: from "
+                            "the driver's signal until it and the nodes it drives finished, over the quantum. At "
+                            "100 % the graph was late and the device's buffer ran empty (xrun). The value is the "
+                            "peak of the last 10 s, the line under it the xruns of the last minute."));
+        card->chart()->setRange(0, 0, tr("%"), true);
+        card->setVisible(false);
+        m_valueUpdaters.push_back([this, card]() {
+            const AudioChannel &pw = m_recorder->audio();
+            const int64_t now = pw.reserve()->newestNs();
+            const SeriesStore::Stats peak = pw.reserve()->windowStats(now, kAverageWindow);
+            card->setValue(number(peak.max, 1), tr("%"));
+            const int64_t minute = 60 * int64_t(1000000000);
+            const double xruns = pw.driverXruns()->rangeStats(now, minute, 0).sum
+                                 + pw.followerXruns()->rangeStats(now, minute, 0).sum;
+            card->setValueNote(0, tr("%1 xruns/min").arg(std::lround(xruns)));
+            showWhileActive(m_audioCard, m_audioSeenNs, pw.running(), now);
+            updateAudioNodes();
+        });
+    }
+#endif
 
     // Memory: video memory used and RAM used (MemTotal - MemAvailable) on
     // one axis in GiB; the page cache and swap in the RAM's note. Without

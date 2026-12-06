@@ -34,6 +34,11 @@ written, also covers everything gpuwatch had before.
   xruns of the drivers and of the nodes they drive, the busiest cycle
   and every xrun between two samples. Built where libpipewire 0.3 is
   found (`-Dpipewire`).
+- An Audio card and page: the used reserve of the busiest PipeWire
+  driver (peak of 10 s, xruns per minute), shown while a driver cycles;
+  the page charts it with crosshair and ranges, has the xruns of drivers
+  and followers in its table and lists the drivers and their nodes as
+  pw-top does, with units in the heads.
 
 ### Changed
 
