@@ -263,6 +263,101 @@ QString StateStrip::describe(double age) const
     return lines.join(QLatin1Char('\n'));
 }
 
+std::vector<StateStrip::SummaryLine> StateStrip::summary(double oldest, double newest) const
+{
+    const int64_t now = m_chart->now();
+    const int64_t from = int64_t(oldest * 1e9), to = int64_t(newest * 1e9);
+    auto stats = [&](const SeriesStore *store) { return store->rangeStats(now, from, to); };
+    std::vector<SummaryLine> lines;
+    const QString none = QStringLiteral("–");
+    auto pstate = [](double v) { return QStringLiteral("P%1").arg(std::lround(v)); };
+    auto link = [](double v) {
+        const int l = int(std::lround(v));
+        return QStringLiteral("Gen%1 x%2").arg(l / 100).arg(l % 100);
+    };
+    for (size_t i : m_visible) {
+        const Row &row = m_rows[i];
+        const SeriesStore::RangeStats r = stats(row.store);
+        const bool have = !std::isnan(r.min);
+        switch (row.kind) {
+        case Row::Kind::Share:
+            if (!row.parts.empty()) {
+                std::vector<double> shares;
+                std::vector<int> ranks;
+                for (const Part &part : row.parts) {
+                    const double v = stats(part.store).avg;
+                    shares.push_back(std::isnan(v) ? 0.0 : v);
+                    ranks.push_back(part.rank);
+                }
+                const int k = mostSevere(shares, ranks);
+                const double most = *std::max_element(shares.begin(), shares.end());
+                lines.push_back({row.name, have ? QStringLiteral("%1 %").arg(most * 100, 0, 'f', 0) : none,
+                                 k < 0 ? row.color : row.parts[size_t(k)].color, false, k >= 0});
+                for (size_t n = 0; n < row.parts.size(); ++n) {
+                    if (shares[n] > 0)
+                        lines.push_back({row.parts[n].name, QStringLiteral("%1 %").arg(shares[n] * 100, 0, 'f', 0),
+                                         row.parts[n].color, true, true});
+                }
+                break;
+            }
+            lines.push_back({row.name, have ? QStringLiteral("%1 %").arg(r.avg * 100, 0, 'f', 0) : none, row.color,
+                             false, have && r.max > 0});
+            break;
+        case Row::Kind::PState:
+            lines.push_back({row.name,
+                             !have ? none
+                             : std::lround(r.min) == std::lround(r.max)
+                                 ? pstate(r.min)
+                                 : QStringLiteral("%1–%2, avg %3").arg(pstate(r.min), pstate(r.max)).arg(r.avg, 0, 'f', 1),
+                             row.color, false, have});
+            break;
+        case Row::Kind::Link:
+            lines.push_back({row.name,
+                             !have ? none
+                             : std::lround(r.min) == std::lround(r.max) ? link(r.max)
+                                                                        : QStringLiteral("%1 – %2").arg(link(r.min), link(r.max)),
+                             row.color, false, have});
+            break;
+        case Row::Kind::Events: {
+            const long total = std::lround(r.sum);
+            std::vector<double> counts;
+            std::vector<int> ranks;
+            for (const Part &part : row.parts) {
+                counts.push_back(stats(part.store).sum);
+                ranks.push_back(part.rank);
+            }
+            const int k = mostSevere(counts, ranks);
+            lines.push_back({row.name, !have ? none : events(double(total)),
+                             k < 0 ? row.color : row.parts[size_t(k)].color, false, total > 0});
+            for (size_t n = 0; n < row.parts.size(); ++n) {
+                if (std::lround(counts[n]) > 0)
+                    lines.push_back({row.parts[n].name, QString::number(std::lround(counts[n])), row.parts[n].color,
+                                     true, true});
+            }
+            break;
+        }
+        case Row::Kind::Stack: {
+            // Each state's share, normalized as in the row.
+            std::vector<double> shares;
+            double sum = 0;
+            for (const Part &part : m_stacks[i]) {
+                const double v = stats(part.store).avg;
+                shares.push_back(std::isnan(v) ? 0.0 : v);
+                sum += shares.back();
+            }
+            lines.push_back({row.name, sum > 0 ? QString() : none, row.color, false, sum > 0});
+            for (size_t n = 0; n < m_stacks[i].size(); ++n) {
+                if (shares[n] > 0)
+                    lines.push_back({m_stacks[i][n].name, QStringLiteral("%1 %").arg(shares[n] / sum * 100, 0, 'f', 0),
+                                     m_stacks[i][n].color, true, true});
+            }
+            break;
+        }
+        }
+    }
+    return lines;
+}
+
 QSize StateStrip::sizeHint() const
 {
     return {200, int(m_visible.size()) * (kRow + kGap)};

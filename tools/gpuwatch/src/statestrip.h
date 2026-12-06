@@ -75,6 +75,25 @@ public:
     // (s), else an empty circle), its name and its share or value; empty
     // where there is no data.
     QString toolTipAt(double age) const;
+    // A summary of the time from oldest to newest age (s) before the
+    // chart's now: per row a line with its name and what it held, and
+    // below it (part) a line per state or counter that was active, in
+    // their colours. Share rows give the share of time, a group its
+    // largest; PState and Link the range of values; Events rows the
+    // events, a partly covered bucket in proportion; Stack rows the share
+    // of each state. "–" where a row has no data in the range.
+    struct SummaryLine
+    {
+        QString name;
+        QString value;
+        Category color = Category::Clock;
+        bool part = false;      // a state or counter of the row above
+        bool active = false;    // it was active or counted in the range
+    };
+    std::vector<SummaryLine> summary(double oldest, double newest) const;
+    // The rows' names, in order; for a frame around a summary.
+    const std::vector<Row> &rows() const { return m_rows; }
+
     // The states of a Stack row, bottom to top. Their stores must take
     // their samples together, so their buckets line up.
     void setStack(size_t row, std::vector<Part> parts);

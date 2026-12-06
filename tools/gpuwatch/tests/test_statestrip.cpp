@@ -44,6 +44,53 @@ private slots:
         QVERIFY(strip.toolTipAt(0.6).startsWith(QStringLiteral("<table cellspacing=\"0\" cellpadding=\"1\"><tr><td style=\"color:%1\">").arg(limitColor)));
     }
 
+    // The summary of a range: shares, the most severe state of a group,
+    // the range of P-states and the events of each counter.
+    void summarizesARange()
+    {
+        ChartWidget chart;
+        SeriesStore limit, brake, pstate, events, retry, fail;
+        const int64_t t0 = 100 * kSecond;
+        // 20 s at one sample per second.
+        for (int i = 1; i <= 20; ++i) {
+            const int64_t t = t0 + i * kSecond;
+            limit.add(t, i > 10 ? 1 : 0, kSecond);
+            brake.add(t, i == 15 ? 1 : 0, kSecond);
+            pstate.add(t, i > 15 ? 0 : 2, kSecond);
+            retry.add(t, i == 12 ? 2 : 0, kSecond);
+            fail.add(t, i == 18 ? 1 : 0, kSecond);
+            events.add(t, (i == 12 ? 2 : 0) + (i == 18 ? 1 : 0), kSecond);
+        }
+        chart.setNow(t0 + 20 * kSecond);
+        StateStrip::Row power{QStringLiteral("Power"), &limit, Category::Power, StateStrip::Row::Kind::Share};
+        power.parts = {{QStringLiteral("Power limit"), &limit, Category::Power, 1},
+                       {QStringLiteral("Power brake"), &brake, Category::Temperature, 2}};
+        StateStrip::Row ev{QStringLiteral("VRAM pressure"), &events, Category::Pressure, StateStrip::Row::Kind::Events};
+        ev.parts = {{QStringLiteral("sysmem_page_retry"), &retry, Category::EventFallback, 2},
+                    {QStringLiteral("vidmem_alloc_fail"), &fail, Category::EventFailure, 3}};
+        StateStrip strip(&chart, {power, {QStringLiteral("P-state"), &pstate, Category::Clock, StateStrip::Row::Kind::PState}, ev});
+
+        auto text = [](const std::vector<StateStrip::SummaryLine> &lines) {
+            QStringList out;
+            for (const auto &l : lines)
+                out << QStringLiteral("%1%2=%3").arg(l.part ? QStringLiteral("  ") : QString(), l.name, l.value);
+            return out.join(QLatin1Char('|'));
+        };
+        // The last 10 s: samples 11..20.
+        QCOMPARE(text(strip.summary(10, 0)),
+                 QStringLiteral("Power=100 %|  Power limit=100 %|  Power brake=10 %|P-state=P0–P2, avg 1.0"
+                                "|VRAM pressure=3 events|  sysmem_page_retry=2|  vidmem_alloc_fail=1"));
+        // The group and the events take the colour of their most severe part.
+        const auto lines = strip.summary(10, 0);
+        QCOMPARE(lines[0].color, Category::Temperature);
+        QCOMPARE(lines[4].color, Category::EventFailure);
+        // The first 10 s: nothing active, P2 throughout.
+        QCOMPARE(text(strip.summary(20, 10)), QStringLiteral("Power=0 %|P-state=P2|VRAM pressure=0 events"));
+        QVERIFY(!strip.summary(20, 10)[0].active);
+        // Before the data: no values.
+        QCOMPARE(text(strip.summary(500, 400)), QStringLiteral("Power=–|P-state=–|VRAM pressure=–"));
+    }
+
     // Every row stays, with nothing in view or with an empty store, so
     // the strip has its height from the start and keeps it.
     void rowsStayWithNothingInView()
