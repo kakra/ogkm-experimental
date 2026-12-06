@@ -42,7 +42,10 @@ and the RAM still show. What changed is listed in the
   each source since gpuwatch started (J, Wh, kWh), summed from every
   sample: the GPU's board power and the CPU package from RAPL, only what
   these measure, not the power at the wall. Where the RAPL counter is
-  closed, the CPU's cell says "not readable", its tooltip why.
+  closed, the CPU's cell says "not readable", its tooltip why. Its
+  references include the Energy per frame chart of the Frames page, and
+  a range's summary on it has the energy of each source in the range with
+  its mean power, and the energy per frame as on the Frames page.
 - **State strips.** In the main chart's card of a detail page, under its
   time axis as on the Bottleneck page, thin bands show
   the clock event reasons (Power, Clocks; only the thermal ones on
@@ -88,7 +91,8 @@ and the RAM still show. What changed is listed in the
   frames; where the frames or a power have a gap, that time counts for
   neither. Without the CPU's power (no RAPL zone, or its counter not
   readable) the GPU's row stands alone with a note why; without frames
-  in the range there is no table.
+  in the range there is no table. The same table is in the summary of a
+  range on the Power page.
 - **State LEDs.** Under their sidebar entries, small LEDs with written-out
   names (Power limit, HW slowdown, Thermal, Fan stopped …) for the NVML
   clock event reasons (Power, Clocks, Temperature), the CPU's thermal and

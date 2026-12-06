@@ -47,7 +47,8 @@ struct RangeSource
 // of counters, and what the page's state strip held, in the tables of the
 // detail pages (ProcessTable), and with the source's energy what a frame
 // cost: joules per frame of the GPU, the CPU package and both, and the
-// frames per joule (fps per watt). Its band stays on the page while it is
+// frames per joule (fps per watt); the series that are powers (with an
+// EnergyCounter) also with their energy in the range. Its band stays on the page while it is
 // open; several can be open at once, from several pages, each with its own
 // number and colour.
 //
@@ -118,6 +119,9 @@ private:
     // the indices of its series.
     std::vector<std::pair<ProcessTable *, std::vector<size_t>>> m_tables;
     ProcessTable *m_states = nullptr;
+    // The energy of the series that are powers, by index.
+    ProcessTable *m_powers = nullptr;
+    std::vector<size_t> m_powerSeries;
     ProcessTable *m_energy = nullptr;
     QLabel *m_energyHint = nullptr;
     QTimer *m_timer;

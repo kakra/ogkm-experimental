@@ -340,6 +340,7 @@ private:
     // package, for the Power page.
     EnergyCounter m_gpuEnergy, m_cpuEnergy;
     const SeriesStore *gpuPowerStore() const;
+    void addEnergyPerFrame(DetailView *page);
     const SeriesStore *cpuPowerStore() const;
     // The Frames page's card: frame time and GPU time, where the overview's
     // Frames card shows the frame rate and frame time.

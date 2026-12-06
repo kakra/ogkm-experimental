@@ -23,7 +23,9 @@ written, also covers everything gpuwatch had before.
   joules per frame of the GPU, the CPU package (RAPL, where readable)
   and both, from the energy over the frames, and fps per watt.
 - The Power page's table has the energy of the GPU and the CPU package
-  since gpuwatch started.
+  since gpuwatch started; the Energy per frame chart is one of its
+  references, and a range's summary there has the energy of each source
+  in the range, its mean power and the energy per frame.
 - The Frames page has a reference chart of the energy per frame over the
   last 10 s: GPU, CPU package and both, with a gap while no frames come.
 

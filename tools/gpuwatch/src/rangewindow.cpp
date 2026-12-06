@@ -255,6 +255,22 @@ void RangeWindow::build()
         m_tables.emplace_back(table, std::move(members));
     }
 
+    // The energy of the powers in the range, with their mean power.
+    for (size_t i = 0; i < m_source->series.size(); ++i) {
+        const auto &s = m_source->series[i];
+        if (s.energy || !s.energyMissing.isEmpty())
+            m_powerSeries.push_back(i);
+    }
+    if (!m_powerSeries.empty()) {
+        m_powers = new ProcessTable({tr("Energy"), tr("in range"), tr("mean")},
+                                    tr("The energy of each power in the range, the integral over the time "
+                                       "with data, and its mean power; only what the source measures, not "
+                                       "the power at the wall"),
+                                    this);
+        m_powers->setColumnAlignment(0, Qt::AlignRight);
+        layout->addWidget(m_powers);
+    }
+
     // What a frame cost: rows only for what has frames and power in the
     // range, the CPU's missing reading said below the table.
     const RangeEnergy &energy = m_source->energy;
@@ -406,6 +422,20 @@ void RangeWindow::refresh()
                                                 : QString::number(std::lround(r.sum))});
         }
         table->setRows(rows);
+    }
+    if (m_powers) {
+        std::vector<QStringList> rows;
+        for (size_t i : m_powerSeries) {
+            const auto &s = series[i];
+            if (!s.energyMissing.isEmpty()) {
+                rows.push_back({s.name, tr("not readable"), QString()});
+                continue;
+            }
+            const SeriesStore::RangeStats r = s.store->rangeStats(t, from, to);
+            const double joules = r.covered_ns > 0 ? r.avg * double(r.covered_ns) / 1e9 : std::nan("");
+            rows.push_back({s.name, qs(formatEnergy(joules)), QStringLiteral("%1 %2").arg(format(r.avg, 1), s.unit)});
+        }
+        m_powers->setRows(rows);
     }
     if (m_energy) {
         const RangeEnergy &energy = m_source->energy;

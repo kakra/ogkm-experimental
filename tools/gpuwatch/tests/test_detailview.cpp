@@ -189,6 +189,16 @@ private slots:
         QVERIFY(energy);
         QVERIFY(closed);
         QCOMPARE(closed->toolTip(), c.energyMissing);
+
+        // A range's summary: the energy of each power in it, its mean.
+        RangeWindow *w = page.openRange(20, 10);
+        QStringList shown;
+        for (QLabel *l : w->findChildren<QLabel *>())
+            shown << l->text();
+        QVERIFY(shown.contains(QStringLiteral("3000 J")));     // 300 W for 10 s
+        QVERIFY(shown.contains(QStringLiteral("300.0 W")));
+        QVERIFY(shown.contains(QStringLiteral("not readable")));
+        delete w;
     }
 
     // A page with frames: the summary says what a frame cost, GPU, CPU

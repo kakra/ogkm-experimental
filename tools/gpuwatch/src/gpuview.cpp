@@ -1571,34 +1571,7 @@ void GpuView::buildDetails()
         m_framesDetail->card()->chart()->setShowAverage(m_showAverage);
         m_framesDetail->addReference(tr("FPS"), m_fpsCard, {0}, m_framesDetail->series()[0]);
         m_framesDetail->addReference(tr("Busiest thread"), m_cpuCard, {0}, m_framesDetail->series()[3]);
-        if (m_energyCard) {
-            // The value: both where both are there, else the one there is.
-            const bool both = gpuPowerStore() && cpuPowerStore();
-            const SeriesStore *value = both ? &m_energyPerFrame.sum()
-                                       : gpuPowerStore() ? &m_energyPerFrame.gpu()
-                                                         : &m_energyPerFrame.cpu();
-            m_framesDetail->addReference(
-                tr("Energy per frame"), m_energyCard, {}, {tr("Energy per frame"), value, tr("J"), 2},
-                tr("Joules per frame over the last 10 s: the energy over the frames, not a mean of momentary "
-                   "values. %1")
-                    .arg(both ? tr("GPU board power, CPU package (RAPL) and their sum, the figure.")
-                         : gpuPowerStore() ? tr("GPU board power; the CPU package's power is not readable.")
-                                           : tr("CPU package (RAPL); the GPU has no power reading.")));
-        }
-        // A range's summary with what a frame cost: GPU board power and
-        // the CPU package from RAPL, where readable.
-        {
-            const CpuSensors &sensors = m_recorder->cpu().sensors();
-            RangeEnergy energy;
-            energy.frames = m_fpsView;
-            energy.gpu = gpuPowerStore();
-            energy.cpu = cpuPowerStore();
-            if (!sensors.hasPowerZone())
-                energy.cpuHint = tr("No CPU package power: the system has no RAPL power zone.");
-            else if (!sensors.hasPower())
-                energy.cpuHint = tr("No CPU package power: %1.").arg(QString::fromStdString(sensors.powerProblem()));
-            m_framesDetail->setRangeEnergy(energy);
-        }
+        addEnergyPerFrame(m_framesDetail);
 
         m_framesPage = new QWidget(this);
         auto *layout = new QVBoxLayout(m_framesPage);
@@ -1728,6 +1701,9 @@ void GpuView::buildDetails()
         page->addReference(label, source->card(), r.only, source->series().front());
     }
     addCoolingReferences(find(tr("Temperature")));
+    // The Power page: what a frame cost, after its other references.
+    if (DetailView *power = find(tr("Power")))
+        addEnergyPerFrame(power);
 
     // The Fans page: the temperatures the fans answer to, in groups with a
     // chip each: Chips (GPU, CPU package, PECI), Board (the Super I/O's
@@ -3141,6 +3117,40 @@ SensorCard *GpuView::addCard(const QString &title, const QString &source, Catego
 const GpuSensors *GpuView::gpuSensors() const
 {
     return m_channel ? m_channel->sensors() : nullptr;
+}
+
+// What a frame cost, on a page: the reference chart of joules per frame
+// and the table in its ranges' summaries (Frames, Power).
+void GpuView::addEnergyPerFrame(DetailView *page)
+{
+    if (m_energyCard) {
+        // The value: both where both are there, else the one there is.
+        const bool both = gpuPowerStore() && cpuPowerStore();
+        const SeriesStore *value = both ? &m_energyPerFrame.sum()
+                                   : gpuPowerStore() ? &m_energyPerFrame.gpu()
+                                                     : &m_energyPerFrame.cpu();
+        page->addReference(
+            tr("Energy per frame"), m_energyCard, {}, {tr("Energy per frame"), value, tr("J"), 2},
+            tr("Joules per frame over the last 10 s: the energy over the frames, not a mean of momentary "
+               "values. %1")
+                .arg(both ? tr("GPU board power, CPU package (RAPL) and their sum, the figure.")
+                     : gpuPowerStore() ? tr("GPU board power; the CPU package's power is not readable.")
+                                       : tr("CPU package (RAPL); the GPU has no power reading.")));
+    }
+    // A range's summary with what a frame cost: GPU board power and
+    // the CPU package from RAPL, where readable.
+    {
+        const CpuSensors &sensors = m_recorder->cpu().sensors();
+        RangeEnergy energy;
+        energy.frames = m_fpsView;
+        energy.gpu = gpuPowerStore();
+        energy.cpu = cpuPowerStore();
+        if (!sensors.hasPowerZone())
+            energy.cpuHint = tr("No CPU package power: the system has no RAPL power zone.");
+        else if (!sensors.hasPower())
+            energy.cpuHint = tr("No CPU package power: %1.").arg(QString::fromStdString(sensors.powerProblem()));
+        page->setRangeEnergy(energy);
+    }
 }
 
 const SeriesStore *GpuView::gpuPowerStore() const
