@@ -67,6 +67,7 @@ public:
     bool isEmpty() const { return m_visible.empty(); }
     // A vertical line at this age (s), NaN for none.
     void setCrosshair(double age);
+    double crosshair() const { return m_crosshair; }
     // Text for the row at y and the state at age (s), for a tooltip.
     QString describe(double age) const;
     // The strip's own tooltip while the mouse is over it, as rich text:

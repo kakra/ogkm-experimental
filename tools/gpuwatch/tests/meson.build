@@ -75,7 +75,7 @@ test('processtable',
 src = files('test_detailview.cpp')
 test('detailview',
   executable('test_detailview',
-    src, '../src/detailview.cpp', '../src/sensorcard.cpp', '../src/chartwidget.cpp', '../src/statestrip.cpp',
+    src, '../src/detailview.cpp', '../src/crosshair.cpp', '../src/sensorcard.cpp', '../src/chartwidget.cpp', '../src/statestrip.cpp',
     '../src/theme.cpp',
     qt6.compile_moc(sources : src, dependencies : qt6_widgets_test_dep),
     qt6.compile_moc(headers : files('../src/chartwidget.h', '../src/sensorcard.h'), dependencies : qt6_widgets_test_dep),

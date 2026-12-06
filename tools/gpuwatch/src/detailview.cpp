@@ -3,14 +3,13 @@
 
 
 #include <QButtonGroup>
+#include <QEvent>
 #include <QFont>
 #include <QPainter>
 #include <QSettings>
 #include <QStackedWidget>
-#include <QMouseEvent>
 #include <QTimer>
 #include <QToolButton>
-#include <QToolTip>
 #include <QGridLayout>
 #include <QLabel>
 #include <QVBoxLayout>
@@ -20,6 +19,7 @@
 #include <ctime>
 
 #include "chartwidget.h"
+#include "crosshair.h"
 #include "sensorcard.h"
 #include "seriesstore.h"
 #include "theme.h"
@@ -338,66 +338,13 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
     m_layout->addWidget(m_refPanel, 18);
     m_layout->addLayout(tableRow);
 
-    m_crosshairTimer = new QTimer(this);
-    m_crosshairTimer->setSingleShot(true);
-    m_crosshairTimer->setInterval(16);
-    connect(m_crosshairTimer, &QTimer::timeout, this, &DetailView::applyCrosshair);
-    track(mainChart());
-}
-
-void DetailView::track(QWidget *on)
-{
-    on->setMouseTracking(true);
-    on->installEventFilter(this);
-}
-
-bool DetailView::eventFilter(QObject *watched, QEvent *event)
-{
-    auto *widget = qobject_cast<QWidget *>(watched);
-    if (event->type() == QEvent::MouseMove && widget && widget->width() > 0) {
-        auto *move = static_cast<QMouseEvent *>(event);
-        // Charts and strips span the same x range; the plot is the full
-        // width of the widget.
-        const double x = std::clamp(move->position().x() / widget->width(), 0.0, 1.0);
-        m_pendingAge = mainChart()->timeAxis().ageOf(x);
-        m_pendingGlobal = move->globalPosition().toPoint();
-        m_onStrip = m_strip && widget == m_strip;
-        m_crosshairActive = true;
-        if (!m_crosshairTimer->isActive())
-            m_crosshairTimer->start();
-    } else if (event->type() == QEvent::Leave) {
-        m_crosshairTimer->stop();
-        m_crosshairActive = m_onStrip = false;
-        clearCrosshair();
-    } else if (event->type() == QEvent::ToolTip) {
-        return true;    // the crosshair's tooltip, never a second one
-    }
-    return QWidget::eventFilter(watched, event);
-}
-
-void DetailView::applyCrosshair()
-{
-    const double age = m_pendingAge;
-    mainChart()->setCrosshair(age);
-    if (m_ref >= 0)
-        m_refs[size_t(m_ref)].chart->setCrosshair(age);
-    if (m_strip)
-        m_strip->setCrosshair(age);
-    const QString text = m_onStrip ? m_strip->toolTipAt(age) : describe(age);
-    if (text.isEmpty())
-        QToolTip::hideText();
-    else
-        QToolTip::showText(m_pendingGlobal, text, this);
+    m_crosshair = new Crosshair(mainChart(), [this](double age) { return describe(age); }, this);
+    m_crosshair->addChart(mainChart());
 }
 
 void DetailView::clearCrosshair()
 {
-    mainChart()->setCrosshair(std::nan(""));
-    for (const auto &r : m_refs)
-        r.chart->setCrosshair(std::nan(""));
-    if (m_strip)
-        m_strip->setCrosshair(std::nan(""));
-    QToolTip::hideText();
+    m_crosshair->clear();
 }
 
 QString DetailView::describe(double age) const
@@ -445,7 +392,7 @@ void DetailView::addReference(const QString &label, SensorCard *source, std::vec
 {
     auto *chart = new ChartWidget(m_refCharts);
     chart->setMinimumHeight(60);
-    track(chart);
+    m_crosshair->addChart(chart);
     source->chart()->addMirror(chart, only);
     m_refCharts->addWidget(chart);
     const int index = int(m_refs.size());
@@ -529,7 +476,7 @@ void DetailView::addStateStrip(std::vector<StateStrip::Row> rows)
     // In the card under the chart's time axis, as on the Bottleneck page:
     // the card's margins line it up with the plot.
     m_strip = new StateStrip(mainChart(), std::move(rows), m_card);
-    track(m_strip);
+    m_crosshair->addStrip(m_strip);
     static_cast<QVBoxLayout *>(m_card->layout())->addWidget(m_strip);
     m_strip->setVisible(!m_strip->isEmpty());
 }
@@ -590,8 +537,7 @@ void DetailView::refreshLive(int64_t now_ns)
     if (m_strip) {
         m_strip->update();
         // The strip's tooltip follows the data in place.
-        if (m_crosshairActive && m_onStrip && !m_crosshairTimer->isActive())
-            applyCrosshair();
+        m_crosshair->refresh();
     }
     if (m_ref < 0)
         return;

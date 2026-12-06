@@ -14,6 +14,7 @@
 #include "trend.h"
 
 class ChartWidget;
+class Crosshair;
 class QGridLayout;
 class QVBoxLayout;
 class QButtonGroup;
@@ -88,10 +89,10 @@ public:
     void freezeAt(int64_t now_ns);
     // Removes the crosshair and its tooltip, e.g. before a screenshot.
     void clearCrosshair();
+    // The state strip, if one was added.
+    StateStrip *stateStrip() const { return m_strip; }
 
 protected:
-    // Mouse moves over the charts and strips drive the crosshair.
-    bool eventFilter(QObject *watched, QEvent *event) override;
     void changeEvent(QEvent *event) override;
 
 private:
@@ -139,14 +140,9 @@ private:
     // Shows reference index; remember keeps the choice for the next run.
     void showReference(int index, bool remember = true);
 
-    // The crosshair, set at most every 16 ms.
-    void track(QWidget *on);
-    void applyCrosshair();
+    // The crosshair over the main chart, the reference charts and the
+    // strip (see Crosshair); its chart tooltip from describe().
     QString describe(double age) const;
-    QTimer *m_crosshairTimer = nullptr;
-    double m_pendingAge = 0;
-    QPoint m_pendingGlobal;
-    // Over the strip the tooltip is the strip's own, kept up to date.
-    bool m_onStrip = false, m_crosshairActive = false;
+    Crosshair *m_crosshair = nullptr;
     int64_t m_frozen = 0;
 };

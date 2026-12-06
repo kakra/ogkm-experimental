@@ -63,6 +63,7 @@ public:
     void setHighlight(int series);
     // A vertical line at this age (s), NaN for none.
     void setCrosshair(double age);
+    double crosshair() const { return m_crosshair; }
 
     // Another chart that shows the same data, e.g. on a detail page: it
     // gets the series (only those listed in `only`, all if empty), the
