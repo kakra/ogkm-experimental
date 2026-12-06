@@ -43,6 +43,8 @@ written, also covers everything gpuwatch had before.
   with a row of PipeWire's xruns, the drivers' (device) more severe
   than their followers' (late node), the tooltip and a range's summary
   naming the nodes.
+- The Bottleneck page notes PipeWire's xruns of the last 10 s beside
+  the verdict, with their count and nodes, without changing the verdict.
 
 ### Changed
 

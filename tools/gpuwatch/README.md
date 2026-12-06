@@ -704,6 +704,12 @@ ready but waited for a core, from `schedstat`). The rules, in this order:
 | CPU · other load | As for all cores, but the busy core time is mostly other processes' (a build, a browser, a backup); without pressure information: the busiest thread waits for a core for at least 20 % of the time. Next to the verdict, the busiest other processes with the cores they used, grouped by name ("cc1plus ×12 5.2 cores"; kernel threads without their instance, "kworker"); the application and its child processes are left out. For that, gpuwatch reads the `stat` of every process once a second, only while this verdict holds. |
 | Unclear | None of these: sync stalls, shader compilation, I/O, a limiter that does not keep the frames steady, or a driver-bound application. |
 
+Where PipeWire had xruns in the last 10 s, a note beside the verdict
+says how many and of which nodes, orange-red if a driver's (the device
+ran dry), amber if only nodes it drives were late. It is not part of
+the verdict: an audio dropout while a game loads often comes with the
+frames' stall, but which caused which the rules cannot tell.
+
 Without GPU time (no measurement) the GPU rule cannot be checked and the
 verdict gets a "?". Threads of overlays and capture layers (MangoHud, obs-
 vkcapture, the Steam overlay, gpuwatch) are listed but never the busiest

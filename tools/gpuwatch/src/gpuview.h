@@ -256,6 +256,9 @@ private:
     std::vector<StateStrip::Row> commonStripRows();
     void addStrip(DetailView *detail, std::vector<StateStrip::Row> rows);
     void syncXrunParts();
+    // The Bottleneck page's note of the xruns of the last 10 s.
+    QLabel *m_xrunNote = nullptr;
+    void updateXrunNote();
     std::vector<StateStrip::Part> m_xrunParts;
     SeriesStore *m_vramStore = nullptr, *m_vramTotalStore = nullptr;
     std::vector<SensorCard *> m_memoryRefCards;     // hidden sources of the page's references

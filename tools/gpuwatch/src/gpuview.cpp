@@ -2605,6 +2605,52 @@ void GpuView::updateVideoClients()
     m_videoUncounted->setVisible(!note.isEmpty());
 }
 
+void GpuView::updateXrunNote()
+{
+#ifdef GPUWATCH_PIPEWIRE
+    // The nodes with xruns in the last 10 s, drivers first, each with its
+    // count; the colour of the most severe.
+    const AudioChannel &pw = m_recorder->audio();
+    const int64_t now = pw.xruns()->newestNs();
+    QStringList drivers, followers;
+    long total = 0;
+    for (const auto &x : pw.xrunSources()) {
+        const long n = std::lround(x->store.rangeStats(now, kAverageWindow, 0).sum);
+        if (n <= 0)
+            continue;
+        total += n;
+        (x->isDriver ? drivers : followers)
+            << QStringLiteral("%1 %2").arg(QString::fromStdString(x->label)).arg(n);
+    }
+    QString text, tip;
+    if (total > 0) {
+        text = total == 1 ? tr("Audio: 1 xrun in 10 s") : tr("Audio: %1 xruns in 10 s").arg(total);
+        if (!drivers.isEmpty())
+            tip += tr("Device (driver) ran dry: %1").arg(drivers.join(QStringLiteral(", ")));
+        if (!followers.isEmpty())
+            tip += (tip.isEmpty() ? QString() : QStringLiteral("\n"))
+                   + tr("Node late: %1").arg(followers.join(QStringLiteral(", ")));
+        text += QStringLiteral(" · ") + (drivers + followers).join(QStringLiteral(", "));
+        tip += tr("\nXruns of PipeWire's audio graph; a note, not part of the verdict. The Audio page has "
+                  "the details.");
+    }
+    if (text != m_xrunNote->text()) {
+        m_xrunNote->setText(text);
+        m_xrunNote->setToolTip(tip);
+    }
+    if (total > 0) {
+        QPalette p = m_xrunNote->palette();
+        const QColor c = Theme::fromPalette(palette()).color(drivers.isEmpty() ? Category::EventFallback
+                                                                               : Category::EventFailure);
+        if (p.color(QPalette::WindowText) != c) {
+            p.setColor(QPalette::WindowText, c);
+            m_xrunNote->setPalette(p);
+        }
+    }
+    m_xrunNote->setVisible(total > 0);
+#endif
+}
+
 std::vector<StateStrip::Row> GpuView::commonStripRows()
 {
     std::vector<StateStrip::Row> rows;
@@ -4404,6 +4450,12 @@ void GpuView::buildBottleneckPage()
     bar->addWidget(m_verdict);
     bar->addSpacing(8);
     bar->addWidget(m_verdictRule, 1);
+    // Xruns of PipeWire in the last 10 s: a note beside the verdict, not
+    // one of its own, in the bar so it moves nothing when it comes.
+    m_xrunNote = new QLabel(m_bottleneckPage);
+    m_xrunNote->hide();
+    bar->addSpacing(12);
+    bar->addWidget(m_xrunNote);
     layout->addLayout(bar);
 
     m_bottleneckStack = new QStackedWidget(m_bottleneckPage);
@@ -4641,6 +4693,7 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
                                        .arg(otherLoad, QLatin1String(verdict.rule));
     // Elided to the room it has; the whole rule is in the tooltip.
     m_verdictRule->setFullText(rule);
+    updateXrunNote();
     // The dot in the verdict's colour of the bar under the first chart.
     static const Category colors[] = {Category::Clock, Category::Clock, Category::Utilization,
                                       Category::ClockAlt, Category::Pressure, Category::Bus,
