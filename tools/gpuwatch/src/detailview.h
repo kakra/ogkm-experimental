@@ -74,7 +74,8 @@ public:
     // the widget changes.
     void setBesideTable(QWidget *widget);
 
-    // State bands under the main chart (see StateStrip).
+    // State bands in the main chart's card, under its time axis (see
+    // StateStrip).
     void addStateStrip(std::vector<StateStrip::Row> rows);
 
     // Updates the table; cheap when the page is hidden.
@@ -126,7 +127,6 @@ private:
     void showReferenceName();
     std::vector<std::pair<QString, QWidget *>> m_groupTables;
     std::vector<QString> m_hiddenGroups;
-    QWidget *m_stripPanel = nullptr;
     StateStrip *m_strip = nullptr;
     QWidget *m_refPanel = nullptr;
     QLabel *m_refName = nullptr;

@@ -59,6 +59,9 @@ written, also covers everything gpuwatch had before.
 - The Settings page shows what Auto picks for a sensor's Show and
   Group: while Auto is set, the choices it does not pick are dimmed,
   until the mouse is over them.
+- A detail page's state strip lies in the main chart's card, under its
+  time axis, as on the Bottleneck page, instead of in a card of its own
+  under it: the page gains the room of that card's margins.
 
 ### Fixed
 

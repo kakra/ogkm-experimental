@@ -334,13 +334,7 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
     m_layout = new QVBoxLayout(this);
     m_layout->setContentsMargins(20, 16, 20, 20);
     m_layout->setSpacing(14);
-    m_stripPanel = new Panel(this);
-    m_stripPanel->setBackgroundRole(QPalette::Base);
-    m_stripPanel->setAttribute(Qt::WA_OpaquePaintEvent);
-    m_stripPanel->hide();
-
     m_layout->addWidget(m_card, 55);
-    m_layout->addWidget(m_stripPanel);
     m_layout->addWidget(m_refPanel, 18);
     m_layout->addLayout(tableRow);
 
@@ -532,12 +526,12 @@ void DetailView::setBesideTable(QWidget *widget)
 
 void DetailView::addStateStrip(std::vector<StateStrip::Row> rows)
 {
-    m_strip = new StateStrip(mainChart(), std::move(rows), m_stripPanel);
+    // In the card under the chart's time axis, as on the Bottleneck page:
+    // the card's margins line it up with the plot.
+    m_strip = new StateStrip(mainChart(), std::move(rows), m_card);
     track(m_strip);
-    auto *layout = new QVBoxLayout(m_stripPanel);
-    layout->setContentsMargins(14, 8, 14, 8);
-    layout->addWidget(m_strip);
-    m_stripPanel->setVisible(!m_strip->isEmpty());
+    static_cast<QVBoxLayout *>(m_card->layout())->addWidget(m_strip);
+    m_strip->setVisible(!m_strip->isEmpty());
 }
 
 void DetailView::changeEvent(QEvent *event)
