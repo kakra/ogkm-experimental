@@ -168,6 +168,14 @@ void ChartWidget::setCrosshair(double age)
     update();
 }
 
+void ChartWidget::setRangeMarks(std::vector<RangeMark> marks)
+{
+    if (marks.empty() && m_marks.empty())
+        return;
+    m_marks = std::move(marks);
+    update();
+}
+
 void ChartWidget::setHighlight(int series)
 {
     if (m_highlight == series)
@@ -562,6 +570,17 @@ void ChartWidget::paintEvent(QPaintEvent *)
             p.drawPolygon(marker);
         }
         drawAverage(index, s, yOf);
+    }
+
+    if (!m_marks.empty()) {
+        p.save();
+        p.resetTransform();
+        for (const RangeMark &m : m_marks) {
+            const double x0 = xOf(std::min(m.oldest, m_axis.span)), x1 = xOf(std::max(m.newest, 0.0));
+            if (x1 > x0)
+                paintRangeMark(p, theme, QRectF(x0, plot.top() + 1, x1 - x0, plot.height() - 2), m, true);
+        }
+        p.restore();
     }
 
     if (!std::isnan(m_crosshair)) {

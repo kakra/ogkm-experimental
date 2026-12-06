@@ -68,6 +68,8 @@ public:
     // A vertical line at this age (s), NaN for none.
     void setCrosshair(double age);
     double crosshair() const { return m_crosshair; }
+    // Marked time ranges, drawn over the rows (without their numbers).
+    void setRangeMarks(std::vector<RangeMark> marks);
     // Text for the row at y and the state at age (s), for a tooltip.
     QString describe(double age) const;
     // The strip's own tooltip while the mouse is over it, as rich text:
@@ -109,6 +111,7 @@ private:
     std::vector<Row> m_rows;
     std::vector<size_t> m_visible;
     double m_crosshair = std::nan("");
+    std::vector<RangeMark> m_marks;
     std::vector<std::vector<Part>> m_stacks;   // per row
     void paintStack(QPainter &p, const Theme &theme, size_t row, int y);
 };

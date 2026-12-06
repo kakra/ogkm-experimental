@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "theme.h"
 
+#include <QFontMetricsF>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPixmap>
@@ -8,6 +9,7 @@
 #include <QWidget>
 
 #include <algorithm>
+#include <iterator>
 
 QColor Theme::color(Category c) const
 {
@@ -118,5 +120,48 @@ void paintPlate(QPainter &p, const QWidget *widget, const QPainterPath &shape)
     p.setClipPath(shape, Qt::IntersectClip);
     // Weaker than the sharp ornament around it, so the label stands out.
     paintGlass(p, widget, shape.boundingRect(), 0.8);
+    p.restore();
+}
+
+Category rangeMarkColor(int number)
+{
+    static const Category kColors[] = {Category::Clock, Category::Utilization, Category::Power, Category::Frames,
+                                       Category::Fan};
+    return kColors[size_t(std::max(number - 1, 0)) % std::size(kColors)];
+}
+
+void paintRangeMark(QPainter &p, const Theme &theme, const QRectF &area, const RangeMark &mark, bool label)
+{
+    const QColor base = mark.preview ? theme.text : theme.color(rangeMarkColor(mark.number));
+    QColor fill = base;
+    fill.setAlphaF(mark.preview ? 0.10 : 0.16);
+    p.save();
+    p.setRenderHint(QPainter::Antialiasing, false);
+    p.fillRect(area, fill);
+    QColor edge = base;
+    edge.setAlphaF(0.8);
+    QPen pen(edge, 0);
+    if (mark.preview)
+        pen.setStyle(Qt::DashLine);
+    p.setPen(pen);
+    p.drawLine(QPointF(area.left(), area.top()), QPointF(area.left(), area.bottom()));
+    p.drawLine(QPointF(area.right(), area.top()), QPointF(area.right(), area.bottom()));
+    if (label && !mark.preview && mark.number > 0) {
+        QFont f = p.font();
+        f.setBold(true);
+        p.setFont(f);
+        const QString text = QString::number(mark.number);
+        const QFontMetricsF fm(f);
+        const double d = std::max(fm.height(), fm.horizontalAdvance(text) + 6);
+        const QRectF badge(area.left() + 3, area.top() + 3, d, d);
+        if (badge.right() < area.right() + d) {
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(Qt::NoPen);
+            p.setBrush(base);
+            p.drawEllipse(badge);
+            p.setPen(theme.dark ? QColor(Qt::black) : QColor(Qt::white));
+            p.drawText(badge, Qt::AlignCenter, text);
+        }
+    }
     p.restore();
 }

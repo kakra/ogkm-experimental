@@ -54,3 +54,19 @@ void paintGlass(QPainter &p, const QWidget *widget, const QRectF &area, double s
 // header's buttons): the window's background, tinted, with the glass in
 // it, so the control reads clearly over the sharp ornament.
 void paintPlate(QPainter &p, const QWidget *widget, const QPainterPath &shape);
+
+// A time range marked on a page, drawn as a translucent band over its
+// charts and strips: from oldest to newest age (s), with the number of
+// the summary window that belongs to it. A preview (while the mouse
+// drags) has no number yet and dashed edges.
+struct RangeMark
+{
+    double oldest = 0, newest = 0;
+    int number = 0;
+    bool preview = false;
+};
+// The colour of a range's band and window, by its number.
+Category rangeMarkColor(int number);
+// Draws a mark over area (the band, in the painter's coordinates); with
+// label its number in the band's top left corner.
+void paintRangeMark(QPainter &p, const Theme &theme, const QRectF &area, const RangeMark &mark, bool label);

@@ -64,6 +64,8 @@ public:
     // A vertical line at this age (s), NaN for none.
     void setCrosshair(double age);
     double crosshair() const { return m_crosshair; }
+    // Marked time ranges (see RangeMark), drawn over the plot.
+    void setRangeMarks(std::vector<RangeMark> marks);
 
     // Another chart that shows the same data, e.g. on a detail page: it
     // gets the series (only those listed in `only`, all if empty), the
@@ -107,6 +109,7 @@ private:
     bool m_showAverage = true;
     int m_highlight = -1;
     double m_crosshair = std::nan("");
+    std::vector<RangeMark> m_marks;
     struct Mirror
     {
         ChartWidget *chart;

@@ -120,6 +120,14 @@ void StateStrip::setCrosshair(double age)
     update();
 }
 
+void StateStrip::setRangeMarks(std::vector<RangeMark> marks)
+{
+    if (marks.empty() && m_marks.empty())
+        return;
+    m_marks = std::move(marks);
+    update();
+}
+
 QString StateStrip::toolTipAt(double age) const
 {
     const int64_t now = m_chart->now();
@@ -471,6 +479,11 @@ void StateStrip::paintEvent(QPaintEvent *)
             p.fillRect(QRectF(x0, y, std::max(1.0, x1 - x0), kRow), c);
         });
         y += kRow + kGap;
+    }
+    for (const RangeMark &m : m_marks) {
+        const double x0 = axis.xOf(std::min(m.oldest, axis.span)) * w, x1 = axis.xOf(std::max(m.newest, 0.0)) * w;
+        if (x1 > x0)
+            paintRangeMark(p, theme, QRectF(x0, 0, x1 - x0, height()), m, false);
     }
     if (!std::isnan(m_crosshair)) {
         const double x = std::round(axis.xOf(m_crosshair) * w) + 0.5;
