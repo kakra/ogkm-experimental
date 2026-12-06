@@ -76,7 +76,15 @@ and the RAM still show. What changed is listed in the
   as times of day, so several windows can cover the same range. The
   tables are those of the detail pages. The windows are ordinary windows,
   not tool windows, which KWin hides while another application has the
-  focus.
+  focus. On the Frames page the window also says what a frame cost in
+  the range: joules per frame of the GPU (board power), of the CPU
+  package (RAPL) and of both, and its inverse in fps per watt. It is the
+  energy over the time with frames divided by the frames in it, not a
+  mean of momentary values, so a minute at 30 fps weighs as much as its
+  frames; where the frames or a power have a gap, that time counts for
+  neither. Without the CPU's power (no RAPL zone, or its counter not
+  readable) the GPU's row stands alone with a note why; without frames
+  in the range there is no table.
 - **State LEDs.** Under their sidebar entries, small LEDs with written-out
   names (Power limit, HW slowdown, Thermal, Fan stopped …) for the NVML
   clock event reasons (Power, Clocks, Temperature), the CPU's thermal and

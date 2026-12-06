@@ -1558,6 +1558,20 @@ void GpuView::buildDetails()
         m_framesDetail->card()->chart()->setShowAverage(m_showAverage);
         m_framesDetail->addReference(tr("FPS"), m_fpsCard, {0}, m_framesDetail->series()[0]);
         m_framesDetail->addReference(tr("Busiest thread"), m_cpuCard, {0}, m_framesDetail->series()[3]);
+        // A range's summary with what a frame cost: GPU board power and
+        // the CPU package from RAPL, where readable.
+        {
+            const CpuSensors &sensors = m_recorder->cpu().sensors();
+            RangeEnergy energy;
+            energy.frames = m_fpsView;
+            energy.gpu = hasGpu(GpuQuantity::Power) ? m_channel->store(GpuQuantity::Power) : nullptr;
+            energy.cpu = sensors.hasPowerZone() ? m_recorder->cpu().power() : nullptr;
+            if (!sensors.hasPowerZone())
+                energy.cpuHint = tr("No CPU package power: the system has no RAPL power zone.");
+            else if (!sensors.hasPower())
+                energy.cpuHint = tr("No CPU package power: %1.").arg(QString::fromStdString(sensors.powerProblem()));
+            m_framesDetail->setRangeEnergy(energy);
+        }
 
         m_framesPage = new QWidget(this);
         auto *layout = new QVBoxLayout(m_framesPage);

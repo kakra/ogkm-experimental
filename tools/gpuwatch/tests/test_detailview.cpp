@@ -154,6 +154,60 @@ private slots:
         QVERIFY(page.rangeWindows().empty());
     }
 
+    // A page with frames: the summary says what a frame cost, GPU, CPU
+    // package and both, and only where frames came.
+    void summaryWithEnergyPerFrame()
+    {
+        constexpr int64_t kSecond = 1'000'000'000;
+        SeriesStore fps, gpu, cpu;
+        const int64_t t0 = 1000 * kSecond;
+        // Frames for the last 30 s only: 60 fps at 240 W GPU, 60 W CPU.
+        for (int i = 1; i <= 60; ++i) {
+            fps.add(t0 + i * kSecond, i > 30 ? 60.0 : std::nan(""), kSecond);
+            gpu.add(t0 + i * kSecond, 240, kSecond);
+            cpu.add(t0 + i * kSecond, 60, kSecond);
+        }
+        SensorCard overview(QStringLiteral("Frames"), QString(), Category::Frames);
+        overview.chart()->addSeries({&fps, Category::Frames});
+        DetailView page(&overview, {{QStringLiteral("FPS"), &fps, QStringLiteral("fps"), 0}});
+        overview.chart()->setNow(t0 + 60 * kSecond);
+        RangeEnergy energy;
+        energy.frames = &fps;
+        energy.gpu = &gpu;
+        energy.cpu = &cpu;
+        page.setRangeEnergy(energy);
+        auto texts = [](QWidget *w) {
+            QStringList out;
+            for (QLabel *l : w->findChildren<QLabel *>()) {
+                if (l->isVisibleTo(w))
+                    out << l->text();
+            }
+            return out;
+        };
+        RangeWindow *w = page.openRange(20, 10);
+        QStringList shown = texts(w);
+        QVERIFY(shown.contains(QStringLiteral("Energy per frame")));
+        QVERIFY(shown.contains(QStringLiteral("4.00 J")));      // 240 W / 60 fps
+        QVERIFY(shown.contains(QStringLiteral("1.00 J")));      // 60 W / 60 fps
+        QVERIFY(shown.contains(QStringLiteral("5.00 J")));      // both
+        QVERIFY(shown.contains(QStringLiteral("0.200")));       // fps/W of both
+        // Before the frames: no table.
+        QVERIFY(w->setRange(50, 40));
+        QVERIFY(!texts(w).contains(QStringLiteral("Energy per frame")));
+        delete w;
+
+        // Without the CPU's power: the GPU alone, no sum, and why.
+        energy.cpu = nullptr;
+        energy.cpuHint = QStringLiteral("No CPU package power: not readable.");
+        page.setRangeEnergy(energy);
+        w = page.openRange(20, 10);
+        shown = texts(w);
+        QVERIFY(shown.contains(QStringLiteral("4.00 J")));
+        QVERIFY(!shown.contains(QStringLiteral("Sum")));
+        QVERIFY(shown.contains(energy.cpuHint));
+        delete w;
+    }
+
     // A page without a DetailView (the Bottleneck page) gets the same
     // range windows from its Crosshair: two charts and a strip, the
     // summary from the source's series and strip.

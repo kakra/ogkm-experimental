@@ -94,6 +94,22 @@ private slots:
         QVERIFY(std::abs(e.perFrame() - 2.5) < 1e-9);
     }
 
+    void formats()
+    {
+        QCOMPARE(formatJoules(2.4149), std::string("2.41 J"));
+        QCOMPARE(formatJoules(38.46), std::string("38.5 J"));
+        QCOMPARE(formatJoules(412.4), std::string("412 J"));
+        QCOMPARE(formatJoules(9.997), std::string("10.0 J"));
+        QCOMPARE(formatJoules(0.85), std::string("850 mJ"));
+        QCOMPARE(formatJoules(0.042), std::string("42.0 mJ"));
+        QCOMPARE(formatJoules(0.9999), std::string("1.00 J"));
+        QCOMPARE(formatJoules(std::nan("")), std::string("\u2013"));
+        QCOMPARE(formatFramesPerJoule(0.4149), std::string("0.415"));
+        QCOMPARE(formatFramesPerJoule(2.5), std::string("2.50"));
+        QCOMPARE(formatFramesPerJoule(12.34), std::string("12.3"));
+        QCOMPARE(formatFramesPerJoule(std::nan("")), std::string("\u2013"));
+    }
+
     // No frames in the range, or no range: no value.
     void withoutFrames()
     {

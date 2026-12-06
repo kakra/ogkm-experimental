@@ -13,10 +13,22 @@
 class ChartWidget;
 class ProcessTable;
 class QLabel;
+class SeriesStore;
 class QLineEdit;
 class QTimer;
 class QToolButton;
 class StateStrip;
+
+// What a frame cost in a range (see energyPerFrame()): the frame rate and
+// the power of the GPU and of the CPU package, nullptr where there is
+// none; cpuHint says why the CPU's is missing, where it is.
+struct RangeEnergy
+{
+    const SeriesStore *frames = nullptr;
+    const SeriesStore *gpu = nullptr;
+    const SeriesStore *cpu = nullptr;
+    QString cpuHint;
+};
 
 // What a range is summarized from: a page's title, the chart whose "now"
 // and time axis the range refers to, the page's series (as in its tables)
@@ -27,12 +39,15 @@ struct RangeSource
     const ChartWidget *chart = nullptr;
     std::vector<DetailView::Series> series;
     StateStrip *strip = nullptr;
+    RangeEnergy energy = {};
 };
 
 // The summary of a time range marked on a page, in a window of its own:
 // min, max and mean of each of the page's series in the range, the events
 // of counters, and what the page's state strip held, in the tables of the
-// detail pages (ProcessTable). Its band stays on the page while it is
+// detail pages (ProcessTable), and with the source's energy what a frame
+// cost: joules per frame of the GPU, the CPU package and both, and the
+// frames per joule (fps per watt). Its band stays on the page while it is
 // open; several can be open at once, from several pages, each with its own
 // number and colour.
 //
@@ -103,6 +118,8 @@ private:
     // the indices of its series.
     std::vector<std::pair<ProcessTable *, std::vector<size_t>>> m_tables;
     ProcessTable *m_states = nullptr;
+    ProcessTable *m_energy = nullptr;
+    QLabel *m_energyHint = nullptr;
     QTimer *m_timer;
 
     static std::vector<RangeWindow *> s_open;

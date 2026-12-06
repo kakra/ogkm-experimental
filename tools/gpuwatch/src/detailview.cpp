@@ -349,6 +349,11 @@ RangeWindow *DetailView::openRange(double oldest, double newest)
     return m_crosshair->openRange(oldest, newest);
 }
 
+void DetailView::setRangeEnergy(const RangeEnergy &energy)
+{
+    m_crosshair->setRangeEnergy(energy);
+}
+
 const std::vector<RangeWindow *> &DetailView::rangeWindows() const
 {
     return m_crosshair->rangeWindows();

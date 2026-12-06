@@ -16,6 +16,7 @@
 #include <ctime>
 
 #include "chartwidget.h"
+#include "efficiency.h"
 #include "processtable.h"
 #include "seriesstore.h"
 #include "statestrip.h"
@@ -254,6 +255,27 @@ void RangeWindow::build()
         m_tables.emplace_back(table, std::move(members));
     }
 
+    // What a frame cost: rows only for what has frames and power in the
+    // range, the CPU's missing reading said below the table.
+    const RangeEnergy &energy = m_source->energy;
+    if (energy.frames && (energy.gpu || energy.cpu)) {
+        m_energy = new ProcessTable({tr("Energy per frame"), tr("per frame"), tr("fps/W")},
+                                    tr("The energy over the frames of the range: the integral of the "
+                                       "power over the time with frames, divided by the frames in it; "
+                                       "fps/W is its inverse, frames per joule"),
+                                    this);
+        m_energy->setColumnAlignment(0, Qt::AlignRight);
+        layout->addWidget(m_energy);
+        if (!energy.cpu || !energy.cpuHint.isEmpty()) {
+            m_energyHint = new QLabel(energy.cpuHint.isEmpty() ? tr("No CPU package power.") : energy.cpuHint, this);
+            m_energyHint->setWordWrap(true);
+            QPalette p = m_energyHint->palette();
+            p.setColor(QPalette::WindowText, Theme::fromPalette(palette()).muted);
+            m_energyHint->setPalette(p);
+            layout->addWidget(m_energyHint);
+        }
+    }
+
     // What the state strip held.
     if (m_source->strip) {
         m_states = new ProcessTable({tr("States"), tr("In range")},
@@ -351,8 +373,14 @@ void RangeWindow::keyPressEvent(QKeyEvent *event)
 
 void RangeWindow::changeEvent(QEvent *event)
 {
-    if (event->type() == QEvent::PaletteChange)
+    if (event->type() == QEvent::PaletteChange) {
         showRange();
+        if (m_energyHint) {
+            QPalette p = m_energyHint->palette();
+            p.setColor(QPalette::WindowText, Theme::fromPalette(palette()).muted);
+            m_energyHint->setPalette(p);
+        }
+    }
     QWidget::changeEvent(event);
 }
 
@@ -378,6 +406,33 @@ void RangeWindow::refresh()
                                                 : QString::number(std::lround(r.sum))});
         }
         table->setRows(rows);
+    }
+    if (m_energy) {
+        const RangeEnergy &energy = m_source->energy;
+        std::vector<QStringList> rows;
+        auto row = [&](const QString &name, double perFrame, double framesPerJoule) {
+            rows.push_back({name, qs(formatJoules(perFrame)), qs(formatFramesPerJoule(framesPerJoule))});
+        };
+        EnergyPerFrame gpu, cpu;
+        if (energy.gpu)
+            gpu = energyPerFrame(*energy.gpu, *energy.frames, t, from, to);
+        if (energy.cpu)
+            cpu = energyPerFrame(*energy.cpu, *energy.frames, t, from, to);
+        if (gpu.frames > 0)
+            row(tr("GPU"), gpu.perFrame(), gpu.framesPerJoule());
+        if (cpu.frames > 0)
+            row(tr("CPU package"), cpu.perFrame(), cpu.framesPerJoule());
+        // Both: each over its own time with data, which is the same where
+        // neither power has a gap.
+        if (gpu.frames > 0 && cpu.frames > 0) {
+            const double sum = gpu.perFrame() + cpu.perFrame();
+            row(tr("Sum"), sum, sum > 0 ? 1 / sum : std::nan(""));
+        }
+        // Without frames in the range, nothing: no table, no hint.
+        m_energy->setRows(rows);
+        m_energy->setVisible(!rows.empty());
+        if (m_energyHint)
+            m_energyHint->setVisible(gpu.frames > 0 && cpu.frames <= 0);
     }
     if (m_states) {
         // Each state in its colour where it was active, the others in the

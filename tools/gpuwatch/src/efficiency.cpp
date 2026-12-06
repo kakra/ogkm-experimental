@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <charconv>
 
 #include "seriesstore.h"
 
@@ -44,4 +45,39 @@ EnergyPerFrame energyPerFrame(const SeriesStore &power, const SeriesStore &fps,
         e.joules += p.avg * t;
     });
     return e;
+}
+
+namespace {
+
+// Fixed with a point, whatever the locale.
+std::string fixed(double v, int decimals)
+{
+    char buf[32];
+    const auto r = std::to_chars(buf, buf + sizeof buf, v, std::chars_format::fixed, decimals);
+    return std::string(buf, r.ptr);
+}
+
+// Three significant figures, at most two decimals: 2.41, 38.5, 850.
+std::string threeFigures(double v)
+{
+    return fixed(v, v < 9.995 ? 2 : v < 99.95 ? 1 : 0);
+}
+
+} // namespace
+
+std::string formatJoules(double joules)
+{
+    if (std::isnan(joules))
+        return "\u2013";
+    // Below one joule in millijoules; what rounds to 1000 mJ is 1.00 J.
+    if (joules < 0.9995)
+        return threeFigures(joules * 1000) + " mJ";
+    return threeFigures(joules) + " J";
+}
+
+std::string formatFramesPerJoule(double frames)
+{
+    if (std::isnan(frames))
+        return "\u2013";
+    return fixed(frames, frames < 1 ? 3 : frames < 10 ? 2 : 1);
 }

@@ -135,6 +135,12 @@ void Crosshair::setRangeStrip(StateStrip *strip)
         m_source->strip = strip;
 }
 
+void Crosshair::setRangeEnergy(const RangeEnergy &energy)
+{
+    if (m_source)
+        m_source->energy = energy;
+}
+
 RangeWindow *Crosshair::openRange(double oldest, double newest)
 {
     if (!m_source)

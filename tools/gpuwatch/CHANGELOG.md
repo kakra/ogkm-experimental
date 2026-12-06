@@ -19,6 +19,9 @@ written, also covers everything gpuwatch had before.
   window is open, numbered and coloured like it; several windows can be
   open, from several pages. The range follows now by default, a pin
   holds its times of day, and a pencil edits it exactly.
+- The summary of a range on the Frames page says what a frame cost:
+  joules per frame of the GPU, the CPU package (RAPL, where readable)
+  and both, from the energy over the frames, and fps per watt.
 
 ### Fixed
 

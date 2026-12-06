@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 class SeriesStore;
 
@@ -32,3 +33,9 @@ struct EnergyPerFrame
 // does not add energy, and one in power no frames.
 EnergyPerFrame energyPerFrame(const SeriesStore &power, const SeriesStore &fps,
                               int64_t now_ns, int64_t oldest_ns, int64_t newest_ns);
+
+// Joules per frame as shown: "2.41 J", "38.5 J", "850 mJ", "42.0 mJ";
+// "–" for NaN.
+std::string formatJoules(double joules);
+// Frames per joule as fps per watt: "0.415", "12.3", "–" for NaN.
+std::string formatFramesPerJoule(double frames);

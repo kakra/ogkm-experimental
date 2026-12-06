@@ -12,6 +12,7 @@
 
 class ChartWidget;
 class RangeWindow;
+struct RangeEnergy;
 struct RangeSource;
 class QTimer;
 class QWidget;
@@ -40,6 +41,8 @@ public:
     void enableRanges(const RangeSource &source);
     // The strip of the source, e.g. once the page adds it.
     void setRangeStrip(StateStrip *strip);
+    // What a frame cost, for the summaries of a page with frames.
+    void setRangeEnergy(const RangeEnergy &energy);
     RangeWindow *openRange(double oldest, double newest);
     const std::vector<RangeWindow *> &rangeWindows() const { return m_windows; }
 

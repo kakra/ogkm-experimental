@@ -15,6 +15,7 @@
 
 class ChartWidget;
 class Crosshair;
+struct RangeEnergy;
 class RangeWindow;
 class QGridLayout;
 class QVBoxLayout;
@@ -96,6 +97,9 @@ public:
     // window, as dragging over the chart or the strip does (see
     // Crosshair::enableRanges()).
     RangeWindow *openRange(double oldest, double newest);
+    // What a frame cost, in the summaries of a page with frames (see
+    // RangeWindow); for windows opened after.
+    void setRangeEnergy(const RangeEnergy &energy);
     // The summary windows of this page that are open.
     const std::vector<RangeWindow *> &rangeWindows() const;
 
