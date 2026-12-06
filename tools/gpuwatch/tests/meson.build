@@ -51,3 +51,14 @@ test('sidebar',
     qt6.compile_moc(sources : src, dependencies : qt6_widgets_test_dep),
     dependencies : [qt6_widgets_test_dep, core_dep]),
   env : ['QT_QPA_PLATFORM=offscreen'])
+
+# A field's focus across a rebuild of its rows, in a scrolling window on
+# the offscreen platform.
+src = files('test_fieldfocus.cpp')
+test('fieldfocus',
+  executable('test_fieldfocus',
+    src, '../src/fieldfocus.cpp',
+    qt6.compile_moc(sources : src, dependencies : qt6_widgets_test_dep),
+    include_directories : include_directories('../src'),
+    dependencies : [qt6_widgets_test_dep]),
+  env : ['QT_QPA_PLATFORM=offscreen'])

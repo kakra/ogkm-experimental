@@ -27,6 +27,8 @@ written, also covers everything gpuwatch had before.
   channels in hwmon; before, their charts stayed empty there.
 - The crosshair's tooltip lists a reference chart's series once, not a
   second time where the page's table has it too (Memory page).
+- Saving a sensor's name on the Settings page no longer scrolls the
+  page down, and the field keeps its cursor and selection.
 
 ## 2026-12-05
 

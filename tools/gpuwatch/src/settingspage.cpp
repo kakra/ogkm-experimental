@@ -35,6 +35,7 @@
 
 #include "configlines.h"
 #include "cpusensors.h"
+#include "fieldfocus.h"
 #include "frameclients.h"
 #include "gpuwatch_shm.h"
 #include "keepabove.h"
@@ -815,8 +816,7 @@ void GpuView::rebuildSensorSettings()
         return;
     // Anew from the configuration, which may have changed outside; the
     // field being edited keeps the focus.
-    QWidget *focus = QApplication::focusWidget();
-    const QString focusKey = focus ? focus->property("gpuwatchKey").toString() : QString();
+    const FieldFocus focus(m_sensorRows, "gpuwatchKey");
     m_settingsFields.erase(std::remove_if(m_settingsFields.begin(), m_settingsFields.end(),
                                           [](const SettingsField &f) { return startsWith(f.key, kSensors); }),
                            m_settingsFields.end());
@@ -1067,12 +1067,7 @@ void GpuView::rebuildSensorSettings()
     updateSensorSettingValues();
     syncSettingsPage();
     retintSettings();
-    if (!focusKey.isEmpty()) {
-        for (QLineEdit *edit : parent->findChildren<QLineEdit *>()) {
-            if (edit->property("gpuwatchKey").toString() == focusKey)
-                edit->setFocus();
-        }
-    }
+    focus.restore(m_sensorRows);
 }
 
 void GpuView::updateSensorSettingValues()
