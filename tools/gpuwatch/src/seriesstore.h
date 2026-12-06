@@ -46,6 +46,10 @@ std::vector<double> stackShares(const std::vector<const Bucket *> &buckets);
 // visible beside a burst.
 constexpr double kEventFloor = 0.35;
 double eventStrength(double events, double most);
+// The part of a bucket that decides its colour in a grouped strip row:
+// of the parts with a value above 0, the one of the highest rank (the
+// first of equals); -1 if none has any. values and ranks per part.
+int mostSevere(const std::vector<double> &values, const std::vector<int> &ranks);
 
 // A series of samples on a logarithmically compressed time axis.
 //

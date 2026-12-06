@@ -21,6 +21,24 @@ private slots:
         QVERIFY(std::isnan(counterRate(1, 2, 0.0)));
     }
 
+    void reasonGroupsAndRanks()
+    {
+        QCOMPARE(reasonGroup(NvmlReason::SwPowerCap), ReasonGroup::Power);
+        QCOMPARE(reasonGroup(NvmlReason::HwPowerBrake), ReasonGroup::Power);
+        QCOMPARE(reasonGroup(NvmlReason::SwThermal), ReasonGroup::Thermal);
+        QCOMPARE(reasonGroup(NvmlReason::HwThermal), ReasonGroup::Thermal);
+        QCOMPARE(reasonGroup(NvmlReason::HwSlowdown), ReasonGroup::Hardware);
+        for (uint64_t bit : {NvmlReason::GpuIdle, NvmlReason::ApplicationsClocks, NvmlReason::SyncBoost,
+                             NvmlReason::DisplayClocks, NvmlReason::Reliability, NvmlReason::BoardLimit})
+            QCOMPARE(reasonGroup(bit), ReasonGroup::Routine);
+        // Hardware above thermal above power above routine.
+        QVERIFY(reasonRank(NvmlReason::HwSlowdown) > reasonRank(NvmlReason::HwThermal));
+        QVERIFY(reasonRank(NvmlReason::SwThermal) > reasonRank(NvmlReason::HwPowerBrake));
+        QVERIFY(reasonRank(NvmlReason::HwPowerBrake) > reasonRank(NvmlReason::SwPowerCap));
+        QVERIFY(reasonRank(NvmlReason::SwPowerCap) > reasonRank(NvmlReason::BoardLimit));
+        QVERIFY(reasonRank(NvmlReason::Reliability) > reasonRank(NvmlReason::GpuIdle));
+    }
+
     void missingLibraryDisablesTheSource()
     {
         Nvml nvml;

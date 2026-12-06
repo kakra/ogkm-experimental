@@ -41,7 +41,7 @@ and the RAM still show. What changed is listed in the
   the reference options.
 - **State strips.** Under the main chart of a detail page, thin bands show
   the clock event reasons (Power, Clocks; only the thermal ones on
-  Temperature), the performance state (Clocks, Utilization) and the PCIe
+  Temperature) in a row per kind (see below), the performance state (Clocks, Utilization) and the PCIe
   link generation (PCIe). On the Memory page an event strip shows a row
   per counter of `vram_pressure` that counted in view, marked where it
   did, the stronger the more events (on a logarithmic scale up to the
@@ -388,9 +388,16 @@ Without a source, the parts that need it are left out and the rest works:
 
 NVML reports why the GPU does not run at the clocks it could, as a bit
 mask (`nvmlDeviceGetCurrentClocksEventReasons`). gpuwatch shows each bit as
-an LED under the sidebar entries, as strips on the Power, Clocks and Temperature
-pages, and explains it in the LED's tooltip. Several bits can be set at
-once; an LED glows on for 5 s after its bit clears.
+an LED under the sidebar entries, in the strips on the Power, Clocks and
+Temperature pages, and explains it in the LED's tooltip. Several bits can
+be set at once; an LED glows on for 5 s after its bit clears.
+
+The strips have a row per kind of reason, with the reasons the GPU
+reports: Power (SW power cap, HW power brake), Thermal (SW and HW
+thermal), Hardware (HW slowdown) and Routine (idle, applications clocks,
+sync boost, display clocks, reliability, board limit). A row shows the
+largest share of time one of its reasons was active, in the colour of
+the most severe one; the strip's tooltip names them with their shares.
 
 | LED | Bit | Name | Meaning and when it lights |
 |---|---|---|---|

@@ -49,6 +49,16 @@ double eventStrength(double events, double most)
     return std::clamp(kEventFloor + (1 - kEventFloor) * t, kEventFloor, 1.0);
 }
 
+int mostSevere(const std::vector<double> &values, const std::vector<int> &ranks)
+{
+    int best = -1;
+    for (size_t i = 0; i < values.size() && i < ranks.size(); ++i) {
+        if (values[i] > 0 && (best < 0 || ranks[i] > ranks[size_t(best)]))
+            best = int(i);
+    }
+    return best;
+}
+
 SeriesStore::SeriesStore()
     : SeriesStore(Config())
 {

@@ -1744,16 +1744,30 @@ void GpuView::buildDetails()
         }
     }
 
-    // State strips: clock event reasons, thermal ones only for Temperature,
-    // the performance state, the PCIe link.
+    // State strips: clock event reasons, a row per kind (only the thermal
+    // ones for Temperature), the performance state, the PCIe link.
     auto reasons = [&](bool thermalOnly) {
+        const std::pair<ReasonGroup, Category> groups[] = {
+            {ReasonGroup::Power, Category::Power},
+            {ReasonGroup::Thermal, Category::Temperature},
+            {ReasonGroup::Hardware, Category::Clock},
+            {ReasonGroup::Routine, Category::Clock},
+        };
+        const QString names[] = {tr("Routine"), tr("Power"), tr("Thermal"), tr("Hardware")};
         std::vector<StateStrip::Row> rows;
-        for (const auto &r : m_reasonLeds) {
-            if (thermalOnly && r.bit != NvmlReason::SwThermal && r.bit != NvmlReason::HwThermal)
+        for (const auto &[group, color] : groups) {
+            if (thermalOnly && group != ReasonGroup::Thermal)
                 continue;
-            if (!(m_channel->reasonMask() & r.bit))
+            // A row only with a reason the GPU reports.
+            StateStrip::Row row{names[int(group)], nullptr, color, StateStrip::Row::Kind::Share};
+            for (const auto &r : m_reasonLeds) {
+                if (reasonGroup(r.bit) == group && (m_channel->reasonMask() & r.bit))
+                    row.parts.push_back({r.name, r.store, r.color, reasonRank(r.bit)});
+            }
+            if (row.parts.empty())
                 continue;
-            rows.push_back({r.name, r.store, r.color, StateStrip::Row::Kind::Share});
+            row.store = row.parts.front().store;
+            rows.push_back(std::move(row));
         }
         return rows;
     };

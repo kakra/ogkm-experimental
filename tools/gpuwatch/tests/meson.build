@@ -52,6 +52,16 @@ test('sidebar',
     dependencies : [qt6_widgets_test_dep, core_dep]),
   env : ['QT_QPA_PLATFORM=offscreen'])
 
+# What a state strip shows, offscreen.
+src = files('test_statestrip.cpp')
+test('statestrip',
+  executable('test_statestrip',
+    src, '../src/statestrip.cpp', '../src/chartwidget.cpp', '../src/theme.cpp',
+    qt6.compile_moc(sources : src, dependencies : qt6_widgets_test_dep),
+    qt6.compile_moc(headers : files('../src/chartwidget.h'), dependencies : qt6_widgets_test_dep),
+    dependencies : [qt6_widgets_test_dep, core_dep]),
+  env : ['QT_QPA_PLATFORM=offscreen'])
+
 # A field's focus across a rebuild of its rows, in a scrolling window on
 # the offscreen platform.
 src = files('test_fieldfocus.cpp')

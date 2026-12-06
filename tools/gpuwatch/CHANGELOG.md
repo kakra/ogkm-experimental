@@ -20,6 +20,10 @@ written, also covers everything gpuwatch had before.
   memory fills, it shows which kind of event sets in. PCIe RX and
   Utilization take that chart's place; `fix_hits` stay on the Driver
   events page.
+- The state strips of Power, Clocks, Temperature and Frames have a row
+  per kind of clock event reason (Power, Thermal, Hardware, Routine)
+  instead of one per reason, coloured by the most severe reason that
+  was active; the tooltip names the reasons with their shares.
 
 ### Fixed
 

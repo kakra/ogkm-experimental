@@ -17,12 +17,13 @@ class QPainter;
 class SeriesStore;
 
 // Thin bands on the time axis of a chart, one per state: the share of
-// time a clock event reason was active, the performance state or the PCIe
+// time a kind of clock event reason was active, the performance state or the PCIe
 // link; or one per event counter, marking when it counted (an event
 // strip). Only rows with something to show in the visible span are drawn.
 class StateStrip : public QWidget
 {
 public:
+    struct Part;
     struct Row
     {
         enum class Kind {
@@ -36,14 +37,21 @@ public:
         const SeriesStore *store = nullptr;
         Category color = Category::Clock;
         Kind kind = Kind::Share;
+        // A Share row of several states (a group of reasons), store being
+        // the first one's: each a store of 0/1 per sample. A bucket shows
+        // the largest share, in the colour of the most severe state that
+        // was active (mostSevere); the tooltip lists them.
+        std::vector<Part> parts = {};
     };
     // One state of a Stack row: a store of 0/1 per sample, whose bucket
-    // mean is the state's share of that time.
+    // mean is the state's share of that time. Or one state of a grouped
+    // row, with its rank (the higher, the more severe).
     struct Part
     {
         QString name;
         const SeriesStore *store = nullptr;
         Category color = Category::Clock;
+        int rank = 0;
     };
 
     // Draws on the time axis and "now" of chart.

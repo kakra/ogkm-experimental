@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <tuple>
 
 namespace {
@@ -119,6 +120,37 @@ double counterRate(uint32_t previous, uint32_t current, double dt_s)
         return std::nan("");
     // Unsigned subtraction counts across one wrap of the 32-bit counter.
     return double(uint32_t(current - previous)) / dt_s;
+}
+
+ReasonGroup reasonGroup(uint64_t bit)
+{
+    switch (bit) {
+    case NvmlReason::SwPowerCap:
+    case NvmlReason::HwPowerBrake:
+        return ReasonGroup::Power;
+    case NvmlReason::SwThermal:
+    case NvmlReason::HwThermal:
+        return ReasonGroup::Thermal;
+    case NvmlReason::HwSlowdown:
+        return ReasonGroup::Hardware;
+    default:
+        return ReasonGroup::Routine;
+    }
+}
+
+int reasonRank(uint64_t bit)
+{
+    static const uint64_t order[] = {
+        NvmlReason::GpuIdle,     NvmlReason::ApplicationsClocks, NvmlReason::SyncBoost,
+        NvmlReason::DisplayClocks, NvmlReason::Reliability,      NvmlReason::BoardLimit,
+        NvmlReason::SwPowerCap,  NvmlReason::HwPowerBrake,       NvmlReason::SwThermal,
+        NvmlReason::HwThermal,   NvmlReason::HwSlowdown,
+    };
+    for (size_t i = 0; i < std::size(order); ++i) {
+        if (order[i] == bit)
+            return int(i);
+    }
+    return 0;
 }
 
 Nvml::~Nvml()

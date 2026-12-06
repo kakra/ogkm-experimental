@@ -275,6 +275,19 @@ private slots:
         QCOMPARE(eventStrength(500, 100), 1.0);
     }
 
+    void mostSeverePartDecides()
+    {
+        // The highest rank with a value, whatever the values.
+        QCOMPARE(mostSevere({50, 1, 0}, {1, 3, 2}), 1);
+        QCOMPARE(mostSevere({50, 0, 2}, {1, 3, 2}), 2);
+        QCOMPARE(mostSevere({50, 0, 0}, {1, 3, 2}), 0);
+        // Equal ranks: the first; no values, or NaN: none.
+        QCOMPARE(mostSevere({0, 4, 4}, {0, 2, 2}), 1);
+        QCOMPARE(mostSevere({0, 0}, {1, 2}), -1);
+        QCOMPARE(mostSevere({NAN}, {1}), -1);
+        QCOMPARE(mostSevere({}, {}), -1);
+    }
+
     void windowStatsAndBucketAt()
     {
         SeriesStore s;
