@@ -56,6 +56,7 @@
 
 #include "chartwidget.h"
 #include "crosshair.h"
+#include "rangewindow.h"
 #include "detailview.h"
 #include "frameclients.h"
 #include "kpitiles.h"
@@ -4279,6 +4280,15 @@ void GpuView::buildBottleneckPage()
     crosshair->addChart(m_gpuShareCard->chart());
     crosshair->addChart(m_waitCard->chart());
     crosshair->addStrip(m_verdictStrip);
+    // Dragging marks a range, summarized as on the detail pages.
+    crosshair->enableRanges({tr("Bottleneck"),
+                             m_gpuShareCard->chart(),
+                             {{tr("GPU share"), m_gpuShareView, tr("%"), 1, false, 1.0, tr("GPU and CPU")},
+                              {tr("Busiest thread"), m_busiestView, tr("%"), 1, false, 1.0, tr("GPU and CPU")},
+                              {tr("Present wait"), m_waitShareView, tr("%"), 1, false, 1.0, tr("Waiting")},
+                              {tr("Run delay"), m_delayView, tr("%"), 1, false, 1.0, tr("Waiting")},
+                              {tr("I/O / memory stalls"), m_stallView, tr("%"), 1, false, 1.0, tr("Waiting")}},
+                             m_verdictStrip});
 
     // The busiest threads right now, in the style of the detail pages'
     // statistics, on the page under the cards.

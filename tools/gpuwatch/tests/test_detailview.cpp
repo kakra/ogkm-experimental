@@ -6,6 +6,7 @@
 #include <cmath>
 
 #include "chartwidget.h"
+#include "crosshair.h"
 #include "detailview.h"
 #include "rangewindow.h"
 #include "sensorcard.h"
@@ -151,6 +152,63 @@ private slots:
         QCOMPARE(RangeWindow::nextNumber(), 1);
         delete second;
         QVERIFY(page.rangeWindows().empty());
+    }
+
+    // A page without a DetailView (the Bottleneck page) gets the same
+    // range windows from its Crosshair: two charts and a strip, the
+    // summary from the source's series and strip.
+    void crosshairRangesOnAnyPage()
+    {
+        constexpr int64_t kSecond = 1'000'000'000;
+        SeriesStore share, wait, verdict;
+        const int64_t t0 = 1000 * kSecond;
+        for (int i = 1; i <= 60; ++i) {
+            share.add(t0 + i * kSecond, i > 30 ? 90 : 40, kSecond);
+            wait.add(t0 + i * kSecond, 5, kSecond);
+            verdict.add(t0 + i * kSecond, i > 30 ? 1 : 0, kSecond);
+        }
+        QWidget page;
+        auto *top = new ChartWidget(&page), *bottom = new ChartWidget(&page);
+        top->setGeometry(0, 0, 600, 200);
+        bottom->setGeometry(0, 210, 600, 100);
+        top->addSeries({&share, Category::Utilization});
+        auto *strip = new StateStrip(top, {{QStringLiteral("GPU bound"), &verdict, Category::Utilization,
+                                             StateStrip::Row::Kind::Share}}, &page);
+        strip->setGeometry(0, 320, 600, strip->height());
+        top->setNow(t0 + 60 * kSecond);
+        bottom->setNow(t0 + 60 * kSecond);
+        Crosshair crosshair(top, [](double) { return QString(); }, &page);
+        crosshair.addChart(top);
+        crosshair.addChart(bottom);
+        crosshair.addStrip(strip);
+        crosshair.enableRanges({QStringLiteral("Bottleneck"), top,
+                                {{QStringLiteral("GPU share"), &share, QStringLiteral("%"), 1},
+                                 {QStringLiteral("Present wait"), &wait, QStringLiteral("%"), 1}},
+                                strip});
+        page.resize(600, 340);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+
+        // Dragged on the lower chart.
+        QTest::mousePress(bottom, Qt::LeftButton, {}, QPoint(300, 50));
+        QTest::mouseMove(bottom, QPoint(580, 50));
+        QTest::mouseRelease(bottom, Qt::LeftButton, {}, QPoint(580, 50));
+        QCOMPARE(crosshair.rangeWindows().size(), size_t(1));
+        RangeWindow *w = crosshair.rangeWindows().front();
+        QVERIFY(w->setRange(20, 0));
+        auto shows = [](QWidget *window, const QString &text) {
+            for (QLabel *l : window->findChildren<QLabel *>()) {
+                if (l->text() == text)
+                    return true;
+            }
+            return false;
+        };
+        QVERIFY(shows(w, QStringLiteral("90.0")));
+        QVERIFY(shows(w, QStringLiteral("5.0")));
+        QVERIFY(shows(w, QStringLiteral("GPU bound")));
+        QVERIFY(shows(w, QStringLiteral("100 %")));
+        delete w;
+        QVERIFY(crosshair.rangeWindows().empty());
     }
 };
 

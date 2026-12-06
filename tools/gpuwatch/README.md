@@ -62,9 +62,10 @@ and the RAM still show. What changed is listed in the
   states, each with a small LED (a filled circle in its colour where it
   was active at that time, else an empty one) and its share, and follows
   new samples in place while the mouse rests.
-- **Range summary.** Dragging over a detail page's chart or strip marks a
-  time range and opens a window with its summary: min, max and mean of
-  each of the page's series in the range, the events of counters, and
+- **Range summary.** Dragging over a detail page's chart or strip, or
+  over the Bottleneck page's charts and verdict strip, marks a time
+  range and opens a window with its summary: min, max and mean of each
+  of the page's series in the range, the events of counters, and
   what the state strip held (the share of each state, the range of
   P-states, the events of each counter). The range is a band on the
   page, numbered and coloured like its window, for as long as the window
