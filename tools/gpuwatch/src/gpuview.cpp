@@ -2653,7 +2653,10 @@ void GpuView::updateXrunNote()
 
 std::vector<StateStrip::Row> GpuView::commonStripRows()
 {
-    std::vector<StateStrip::Row> rows;
+    // The gaps without frames of the chosen application, as while a game
+    // loads: on every page, so they line up with what else happened.
+    std::vector<StateStrip::Row> rows = {
+        {tr("No frames"), &m_frameRecorder->gaps(), Category::Frames, StateStrip::Row::Kind::Share}};
 #ifdef GPUWATCH_PIPEWIRE
     // The xruns of PipeWire's graph, each node a part: a driver's (the
     // device ran dry) more severe than a follower's (a node was late).
@@ -4681,6 +4684,16 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
     for (ClickBadge *b : m_badgeWidgets)
         b->setValue(text, toolTip.isEmpty() ? QString() : toolTip + tr("\nClick for the Bottleneck page."));
 
+    // In a gap without frames: no verdict, and for how long.
+    if (in.gapNs && m_pages->currentIndex() == bottleneckPage()) {
+        m_verdict->setText(tr("No frames"));
+        m_verdictRule->setFullText(tr("for %1 s: loading, paused or hanging; no verdict")
+                                       .arg(number(double(in.gapNs) / 1e9, 1)));
+        m_verdictDot->hide();
+        updateXrunNote();
+        m_bottleneckCrosshair->refresh();
+        return;
+    }
     if (m_pages->currentIndex() != bottleneckPage() || (!presenting && c && !m_bottleneckStale))
         return;
     m_bottleneckStale = false;

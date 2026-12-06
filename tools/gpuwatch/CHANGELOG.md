@@ -45,6 +45,13 @@ written, also covers everything gpuwatch had before.
   naming the nodes.
 - The Bottleneck page notes PipeWire's xruns of the last 10 s beside
   the verdict, with their count and nodes, without changing the verdict.
+- An application that presents no frame for longer than four times its
+  median frame time, at least 1 s, as while a game loads, is in a gap:
+  its frame series have a hole instead of a frame time that climbs, the
+  frame that ends the gap is left out of the statistics and the
+  bottleneck's window, every page's state strip marks the gap in a "No
+  frames" row, and the Bottleneck page says "No frames" and for how long
+  instead of a verdict.
 
 ### Changed
 

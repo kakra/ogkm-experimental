@@ -50,6 +50,20 @@ public:
     // Whether a frame came within the last 2 s.
     bool presenting(int64_t now_ns) const;
 
+    // A gap: no frame for longer than gapNs(), as while a game loads or
+    // hangs. In a gap the frame series have no values (a hole, not a
+    // frame time that climbs), and the frame that ends it is no frame of
+    // the statistics: its time is the gap's.
+    // The time without a frame that makes a gap: kGapFactor × the median
+    // of the recent frame times, at least kMinGapNs.
+    static constexpr int64_t kMinGapNs = 1'000'000'000LL;
+    static constexpr int kGapFactor = 4;
+    int64_t gapNs() const;
+    // The time of the last frame while in a gap, else 0.
+    int64_t gapSince(int64_t now_ns) const;
+    // Per sample the share of its interval in a gap, 0..1.
+    SeriesStore gaps;
+
     struct Stats
     {
         // 1 % low: the frame rate of the 99th percentile frame time.
@@ -123,6 +137,7 @@ private:
         float busy_ms;
     };
     std::deque<Gpu> m_gpu;          // the last 60 s
+    std::deque<float> m_typical;    // the latest frame times outside gaps, ms
     int64_t m_lastFrameNs = 0;
     int m_presentTid = 0;
 };

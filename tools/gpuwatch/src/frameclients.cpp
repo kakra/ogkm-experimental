@@ -123,14 +123,50 @@ bool FrameClient::presenting(int64_t now_ns) const
     return !ended && m_lastFrameNs && now_ns - m_lastFrameNs < 2 * kSecond;
 }
 
+int64_t FrameClient::gapNs() const
+{
+    if (m_typical.empty())
+        return kMinGapNs;
+    std::vector<float> recent(m_typical.begin(), m_typical.end());
+    std::nth_element(recent.begin(), recent.begin() + recent.size() / 2, recent.end());
+    return std::max(kMinGapNs, int64_t(double(recent[recent.size() / 2]) * 1e6 * kGapFactor));
+}
+
+int64_t FrameClient::gapSince(int64_t now_ns) const
+{
+    return !ended && m_lastFrameNs && now_ns - m_lastFrameNs > gapNs() ? m_lastFrameNs : 0;
+}
+
+namespace {
+
+// How much of [a0, a1] lies in [b0, b1].
+int64_t overlap(int64_t a0, int64_t a1, int64_t b0, int64_t b1)
+{
+    return std::max<int64_t>(0, std::min(a1, b1) - std::max(a0, b0));
+}
+
+// Frame times outside gaps whose median sets the gap's threshold.
+constexpr size_t kTypicalFrames = 32;
+
+} // namespace
+
 void FrameClient::addFrames(int64_t now_ns, int64_t interval_ns, const std::vector<FrameRecord> &frames,
                             int64_t prev_ns, uint32_t prevPresentSpent_ns)
 {
     double ftMin = INFINITY, ftMax = -INFINITY, ftSum = 0;
     int n = 0;
+    int64_t inGap = 0;      // of this interval
+    const int64_t from = now_ns - interval_ns;
     for (const FrameRecord &r : frames) {
-        if (prev_ns && r.present_ns > prev_ns) {
+        const int64_t gap = gapNs();
+        if (prev_ns && r.present_ns > prev_ns && r.present_ns - prev_ns > gap) {
+            // The frame that ends a gap: the time before it is the gap's.
+            inGap += overlap(prev_ns + gap, r.present_ns, from, now_ns);
+        } else if (prev_ns && r.present_ns > prev_ns) {
             const double ft = double(r.present_ns - prev_ns) / 1e6;
+            m_typical.push_back(float(ft));
+            if (m_typical.size() > kTypicalFrames)
+                m_typical.pop_front();
             ftMin = std::min(ftMin, ft);
             ftMax = std::max(ftMax, ft);
             ftSum += ft;
@@ -153,15 +189,21 @@ void FrameClient::addFrames(int64_t now_ns, int64_t interval_ns, const std::vect
     if (n > 0) {
         fps.add(now_ns, 1000.0 * n / ftSum, interval_ns);
         frameTime.addRange(now_ns, ftMin, ftMax, ftSum / n, interval_ns);
-    } else if (m_lastFrameNs && !ended) {
+    } else if (m_lastFrameNs && !ended && !gapSince(now_ns)) {
         // No frame in this interval: the one in flight already took
         // this long, so the rate is at most this.
         const double ongoing = double(now_ns - m_lastFrameNs) / 1e6;
         fps.add(now_ns, 1000.0 / ongoing, interval_ns);
         frameTime.add(now_ns, ongoing, interval_ns);
     } else {
-        addGap(now_ns, interval_ns);
+        // In a gap, or no frames at all: a hole.
+        fps.add(now_ns, NAN, interval_ns);
+        frameTime.add(now_ns, NAN, interval_ns);
     }
+    if (n == 0 && m_lastFrameNs && !ended)
+        inGap += overlap(m_lastFrameNs + gapNs(), now_ns, from, now_ns);
+    gaps.add(now_ns, m_lastFrameNs && !ended ? std::min(1.0, double(inGap) / double(interval_ns)) : NAN,
+             interval_ns);
 }
 
 void FrameClient::addGpu(int64_t now_ns, int64_t interval_ns, const std::vector<GpuRecord> &records)
@@ -187,6 +229,7 @@ void FrameClient::addGap(int64_t now_ns, int64_t interval_ns)
     fps.add(now_ns, NAN, interval_ns);
     frameTime.add(now_ns, NAN, interval_ns);
     gpuTime.add(now_ns, NAN, interval_ns);
+    gaps.add(now_ns, NAN, interval_ns);
 }
 
 FrameClient::Stats FrameClient::stats(int64_t now_ns) const

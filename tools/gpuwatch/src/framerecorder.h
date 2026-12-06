@@ -64,6 +64,9 @@ public:
     const SeriesStore &fps() const { return m_fps; }
     const SeriesStore &frameTime() const { return m_frameTime; }
     const SeriesStore &gpuTime() const { return m_gpuTime; }
+    // The share of each sample the chosen application was in a gap
+    // without frames (see FrameClient::gapNs()).
+    const SeriesStore &gaps() const { return m_gaps; }
     const SeriesStore &busiest() const { return m_busiest; }
     const SeriesStore &processCpu() const { return m_processCpu; }
     // In % of the frame time: the GPU busy, the waits of the presenting
@@ -93,6 +96,9 @@ public:
         double stall = NAN;         // the larger of I/O and memory, %
         double gpuUtilization = NAN;    // of the GPU that renders, 0..1
         bool presenting = false;
+        // In a gap: the time since the last frame, ns; 0 if not. The
+        // verdict is then None: no frames, nothing to judge.
+        int64_t gapNs = 0;
     };
     const Inputs &inputs() const { return m_inputs; }
     // The verdict shown: the most frequent of the last 2 s.
@@ -114,7 +120,7 @@ private:
     bool m_picked = false;
     uint64_t m_selection = 0;
     int64_t m_endedAt = 0;
-    SeriesStore m_fps, m_frameTime, m_gpuTime, m_busiest, m_processCpu;
+    SeriesStore m_fps, m_frameTime, m_gpuTime, m_gaps, m_busiest, m_processCpu;
     SeriesStore m_gpuShare, m_waitShare, m_delay, m_stall, m_verdicts[kVerdicts];
     ThreadCpu m_threadCpu;
     ThreadCpu::Result m_cpu;

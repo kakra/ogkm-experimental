@@ -126,6 +126,36 @@ private slots:
         frames.select(nullptr);
         QCOMPARE(frames.selected()->pid, self);
     }
+
+    // While the chosen application loads without frames: the gap is in
+    // the inputs and the views, and there is no verdict.
+    void aGapHasNoVerdict()
+    {
+        QTemporaryDir dir;
+        const int self = int(getpid());
+        Writer game(dir.path(), self, processStartTime(self), 0, "Game.exe");
+        QVERIFY(game.h);
+        FrameRecorder frames(dir.path().toStdString());
+        frames.scan(kSecond);
+        int64_t t = game.frames(kSecond, 100, 10'000'000);
+        frames.sample(t, kStep, CpuSensors::Sample());
+        QCOMPARE(frames.inputs().gapNs, int64_t(0));
+        QCOMPARE(frames.gaps().tier(0).back().last, 0.0);
+
+        // 1.5 s without a frame: still presenting (2 s), but in a gap.
+        const int64_t last = t - 10'000'000;
+        int64_t now = t;
+        while (now + kStep <= last + 3 * kSecond / 2) {
+            now += kStep;
+            frames.sample(now, kStep, CpuSensors::Sample());
+        }
+        QVERIFY(frames.inputs().presenting);
+        QCOMPARE(frames.inputs().gapNs, now - last);
+        QCOMPARE(frames.shownVerdict().verdict, bottleneck::Verdict::None);
+        QCOMPARE(frames.gaps().tier(0).back().last, 1.0);
+        QVERIFY(frames.frameTime().tier(0).back().empty());
+        QVERIFY(frames.verdict(0).tier(0).back().empty());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestFrameRecorder)

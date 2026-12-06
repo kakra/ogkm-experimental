@@ -114,10 +114,12 @@ void FrameRecorder::sample(int64_t now, int64_t interval, const CpuSensors::Samp
         m_fps = c->fps;
         m_frameTime = c->frameTime;
         m_gpuTime = c->gpuTime;
+        m_gaps = c->gaps;
     } else {
         m_fps.add(now, NAN, interval);
         m_frameTime.add(now, NAN, interval);
         m_gpuTime.add(now, NAN, interval);
+        m_gaps.add(now, NAN, interval);
     }
     if (m_endedAt)
         return;
@@ -148,8 +150,9 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
         in.majorFaults += u.majorFaults;
     in.cgroupSeen = !m_ioCgroup.path().empty();
     in.presenting = c && c->presenting(now);
+    in.gapNs = c && c->gapSince(now) ? now - c->gapSince(now) : 0;
     in.gpuUtilization = gpu.utilization;
-    if (in.presenting) {
+    if (in.presenting && !in.gapNs) {
         in.window = c->window(now, 1'000'000'000LL);
         const FrameClient::Window &w = in.window;
         Input i;
@@ -210,8 +213,11 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
 
     // Shown: the most frequent verdict of the last 2 s, so one odd sample
     // doesn't flip it. Without frames (the client paused, or ending) it
-    // keeps the last one.
-    if (in.presenting || !c)
+    // keeps the last one; in a gap it goes to none.
+    // A gap ends what came before it: the frames after it start anew.
+    if (in.gapNs)
+        m_recent.clear();
+    if (in.presenting || !c || in.gapNs)
         m_recent.push_back(result);
     while (m_recent.size() > 8)
         m_recent.pop_front();

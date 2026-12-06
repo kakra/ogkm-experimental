@@ -150,6 +150,84 @@ private slots:
         QVERIFY(!std::isnan(s.low1_10s));
     }
 
+    // A game that stops presenting while it loads: after gapNs() without
+    // a frame its series have holes, not a frame time that climbs, the
+    // gap's share of each sample is recorded, and the frame that ends it
+    // is no frame of the statistics.
+    void aGapWithoutFramesIsAHole()
+    {
+        FrameClient c;
+        QCOMPARE(c.gapNs(), FrameClient::kMinGapNs);
+        // 60 fps for a second.
+        std::vector<FrameRecord> frames;
+        int64_t t = kSecond;
+        for (int i = 0; i < 60; ++i) {
+            t += 16'666'667;
+            FrameRecord r;
+            r.present_ns = t;
+            frames.push_back(r);
+        }
+        const int64_t last = t;
+        c.addFrames(2 * kSecond, kStep, frames, kSecond);
+        QCOMPARE(c.gaps.tier(0).back().last, 0.0);
+        // Four times the median is less than the least gap.
+        QCOMPARE(c.gapNs(), FrameClient::kMinGapNs);
+
+        // Up to the threshold the frame in flight counts as one.
+        c.addFrames(last + kSecond / 2, kStep, {}, last);
+        QCOMPARE(c.gapSince(last + kSecond / 2), int64_t(0));
+        QVERIFY(qAbs(c.frameTime.tier(0).back().last - 500.0) < 1e-6);
+        QCOMPARE(c.gaps.tier(0).back().last, 0.0);
+        // Past it, a gap: holes, the share of the sample in it.
+        c.addFrames(last + kSecond + kStep / 2, kStep, {}, last);
+        QCOMPARE(c.gapSince(last + kSecond + kStep / 2), last);
+        QVERIFY(c.frameTime.tier(0).back().empty());
+        QVERIFY(c.fps.tier(0).back().empty());
+        QVERIFY(qAbs(c.gaps.tier(0).back().last - 0.5) < 1e-9);
+        c.addFrames(last + 3 * kSecond, kStep, {}, last);
+        QCOMPARE(c.gaps.tier(0).back().last, 1.0);
+        QVERIFY(!c.presenting(last + 3 * kSecond));
+
+        // Frames again: the first ends the gap and is none of the frame
+        // times; the sample is in the gap up to it.
+        std::vector<FrameRecord> again;
+        int64_t u = last + 3 * kSecond + kStep / 2;
+        for (int i = 0; i < 10; ++i) {
+            FrameRecord r;
+            r.present_ns = u;
+            again.push_back(r);
+            u += 16'666'667;
+        }
+        c.addFrames(last + 3 * kSecond + kStep, kStep, again, last);
+        QCOMPARE(c.gapSince(last + 3 * kSecond + kStep), int64_t(0));
+        QVERIFY(qAbs(c.gaps.tier(0).back().last - 0.5) < 1e-9);
+        QVERIFY(c.frameTime.tier(0).back().max < 17.0);
+        const FrameClient::Stats st = c.stats(last + 3 * kSecond + kStep);
+        QCOMPARE(st.frames10s, size_t(60 + 9));
+        QVERIFY(st.min10s > 59.0);
+        QVERIFY(c.window(last + 3 * kSecond + kStep, kSecond).spike < 1.01);
+    }
+
+    // At a low frame rate the threshold follows the frames: at 4 fps a
+    // gap takes 1 s, at 2 fps 2 s.
+    void theGapFollowsSlowFrames()
+    {
+        FrameClient c;
+        std::vector<FrameRecord> frames;
+        int64_t t = kSecond;
+        for (int i = 0; i < 10; ++i) {
+            t += 500'000'000;
+            FrameRecord r;
+            r.present_ns = t;
+            frames.push_back(r);
+        }
+        c.addFrames(t, 5 * kSecond, frames, kSecond);
+        QCOMPARE(c.gapNs(), 2 * kSecond);
+        c.addFrames(t + 3 * kSecond / 2, kStep, {}, t);
+        QCOMPARE(c.gapSince(t + 3 * kSecond / 2), int64_t(0));
+        QVERIFY(!c.frameTime.tier(0).back().empty());
+    }
+
     void takesGpuTimesFromTheirOwnRing()
     {
         QTemporaryDir dir;

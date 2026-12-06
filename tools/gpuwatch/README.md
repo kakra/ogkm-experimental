@@ -579,6 +579,20 @@ whole application in cores. A thread near 100 % may be what limits the
 frame rate; a game whose threads stay low waits for something else, the
 GPU, vsync or its own limiter.
 
+**Gaps.** While a game loads or hangs it may present nothing for
+seconds. Up to a threshold the frame in flight counts as one (its time so
+far is the frame time, the rate at most its inverse); beyond it the
+application is in a gap: frame rate, frame time and GPU time have no
+values (a hole in the charts, not a frame time that climbs), and the
+frame that ends the gap is no frame of the medians, percentiles, lows
+and the bottleneck's window, its time belongs to the gap. The threshold
+is four times the median of the last 32 frame times, at least 1 s
+(`FrameClient::kMinGapNs`), so a hitch shorter than that stays a slow
+frame. The state strip of every page has a "No frames" row with the
+share of each sample in a gap, in the same time base as the xruns of
+PipeWire below it, and the Bottleneck page says "No frames" and since
+when instead of a verdict.
+
 **GPU time.** While gpuwatch reads a file (it writes a heartbeat into it),
 the layer also measures how long the GPU works on each frame. It adds two
 prerecorded command buffers to every submission with command buffers on a
