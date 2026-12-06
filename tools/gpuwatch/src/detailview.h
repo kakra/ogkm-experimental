@@ -58,8 +58,16 @@ public:
     // first option added is shown first; chips switch between them, and
     // the choice stays for the session. value describes the series whose
     // current value the reference line shows.
+    // An experimental one has a small amber "*" after its name; tip is
+    // the name's tooltip.
     void addReference(const QString &label, SensorCard *source, std::vector<int> only,
-                      const Series &value);
+                      const Series &value, const QString &tip = QString(), bool experimental = false);
+    // Shows or hides the reference option of this label; a hidden one
+    // shown is replaced by the first shown, the panel goes without any.
+    void setReferenceShown(const QString &label, bool shown);
+    // Shows or hides the table of a group of series, and its series in
+    // the crosshair's tooltip.
+    void setGroupShown(const QString &group, bool shown);
 
     // A widget left of the table, at its top, e.g. a list that belongs
     // to the page; the table's height then holds the page's layout while
@@ -109,7 +117,15 @@ private:
         Series value;
         Category color;
         ChartWidget *chart;
+        QString tip;
+        bool experimental = false;
+        bool shown = true;
     };
+    // The chips while more than one option shows; the name of the shown one.
+    void updateChips();
+    void showReferenceName();
+    std::vector<std::pair<QString, QWidget *>> m_groupTables;
+    std::vector<QString> m_hiddenGroups;
     QWidget *m_stripPanel = nullptr;
     StateStrip *m_strip = nullptr;
     QWidget *m_refPanel = nullptr;

@@ -19,6 +19,7 @@
 
 #include "activity.h"
 #include "bottleneck.h"
+#include "detailview.h"
 #include "mainwindow.h"
 #include "recorder.h"
 #include "ema.h"
@@ -36,7 +37,6 @@
 #include "theme.h"
 #include "threadcpu.h"
 
-class DetailView;
 class FrameClient;
 class FrameClients;
 class GpuChannel;
@@ -458,6 +458,16 @@ private:
     std::vector<Category> m_systemFanColors;    // of their lines, once shown
     bool m_systemFanThird = false;              // the third large value is a system fan's
     SensorCard *m_tempsRefCard = nullptr;
+    // The cooling figures (coolingview.cpp, experimental): the shown GPU's
+    // index in the Recorder (-1 if none), the Temperature page's rows of
+    // them, its reference charts from hidden cards, and whether they show
+    // (with an intake sensor chosen).
+    int coolingGpu() const;
+    std::vector<DetailView::Series> coolingSeries() const;
+    QString coolingGroup() const;
+    void addCoolingReferences(DetailView *temperature);
+    void updateCoolingShown();
+    std::vector<SensorCard *> m_coolingCards;
     // Every line of a chart has a figure: warns about cards that don't.
     void checkHeadValues() const;
     // The settings files, edited outside gpuwatch, apply live: watched

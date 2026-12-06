@@ -268,6 +268,14 @@ void ChartWidget::updateStaticLayer(const Range &left, const Range &right,
         int x = int(std::round(xOf(age)));
         p.drawLine(x, int(plot.top()) + 1, x, int(plot.bottom()) - 2);
     }
+    // A range that reaches below zero (only where a value does): a line
+    // marks zero.
+    if (left.lo < 0 && left.hi > 0) {
+        const double f = -left.lo / (left.hi - left.lo);
+        const int y = int(std::round(plot.bottom() - 2 - f * (plot.height() - 4)));
+        p.setPen(QPen(theme.gridMajor, 0));
+        p.drawLine(int(plot.left()) + 1, y, int(plot.right()) - 2, y);
+    }
     p.setRenderHint(QPainter::Antialiasing);
 
     QFont small = font();

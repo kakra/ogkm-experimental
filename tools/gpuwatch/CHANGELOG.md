@@ -26,6 +26,13 @@ written, also covers everything gpuwatch had before.
   the reference for the cooling figures; its choices list the board's
   plausible sensors first, with their current readings. None is chosen
   by default.
+- With an intake air sensor chosen, the Temperature page charts the
+  temperature rise of GPU and CPU package over the intake air (ΔT, K)
+  and their thermal resistance (mean ΔT over mean power of the last
+  60 s, K/W, only where that mean power is at least a quarter of the
+  power limit), with a Cooling table of their statistics. An amber "*"
+  after a chart's title marks it as experimental.
+- A chart whose range reaches below zero draws a line at zero.
 
 ### Changed
 

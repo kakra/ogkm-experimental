@@ -395,6 +395,24 @@ the same file, and without it the figures are off.
 cooling.intake = nct6798.temp4
 ```
 
+With it the Temperature page has two more reference charts, ΔT and
+Thermal resistance, each with a line for the GPU and the CPU package, and
+a Cooling table of their statistics; an amber "*" after a chart's title
+marks it as experimental, its tooltip explains it:
+
+- **ΔT** is the temperature over the intake air, T − T_intake, in K. It
+  needs no load. Its axis starts at 0 K and reaches below only where a
+  value does, with a line at zero: a negative ΔT points to a wrong
+  intake sensor.
+- **Thermal resistance** is R = mean(ΔT) / mean(P) over the last 60 s,
+  in K/W, from the CPU's RAPL package power and the GPU's board power.
+  It is only given where the minute's mean power is at least 25 % of
+  its limit (the CPU's PL1, the GPU's power cap), else the line has a
+  gap; a short drop below, as a game's CPU power has now and then, does
+  not interrupt it. Without a known limit there is none. Fan curves and
+  the heat capacity of cooler and loop shift it, so it compares a setup
+  with itself under similar load, not one cooler with another.
+
 Detail pages remember their chosen reference in `gpuwatch.conf`.
 
 A board sensor that reads wrong is corrected in its chip, not in

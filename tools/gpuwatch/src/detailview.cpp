@@ -80,14 +80,27 @@ protected:
     void resizeEvent(QResizeEvent *event) override
     {
         QWidget::resizeEvent(event);
-        int needed = 0;
-        for (QWidget *t : m_tables)
-            needed += t->sizeHint().width();
-        needed += int(m_tables.size() - 1) * m_grid->horizontalSpacing();
-        const bool beside = m_tables.size() > 1 && needed <= width();
+        refit();
+    }
+
+public:
+    // Beside each other or below, for the width and the tables shown.
+    void refit()
+    {
+        int needed = 0, shown = 0;
+        for (QWidget *t : m_tables) {
+            if (!t->isHidden()) {
+                needed += t->sizeHint().width();
+                ++shown;
+            }
+        }
+        needed += (shown - 1) * m_grid->horizontalSpacing();
+        const bool beside = shown > 1 && needed <= width();
         if (beside != m_beside)
             place(beside);
     }
+
+private:
 
 private:
     void place(bool beside)
@@ -278,6 +291,7 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
             ++row;
         }
         tables->add(table);
+        m_groupTables.emplace_back(group, table);
     }
     // A compact block: the names right next to the numbers, spare width
     // outside the tables.
@@ -292,6 +306,7 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
     m_refPanel->setBackgroundRole(QPalette::Base);
     m_refPanel->setAttribute(Qt::WA_OpaquePaintEvent);
     m_refName = new QLabel(m_refPanel);
+    m_refName->setTextFormat(Qt::RichText);
     m_refValue = new QLabel(m_refPanel);
     QFont bold = m_refValue->font();
     bold.setWeight(QFont::DemiBold);
@@ -407,6 +422,8 @@ QString DetailView::describe(double age) const
         return QStringLiteral("%1: %2 %3").arg(s.name, format(b->avg() * s.scale, s.decimals), s.unit);
     };
     for (const Series &s : m_series) {
+        if (std::find(m_hiddenGroups.begin(), m_hiddenGroups.end(), s.group) != m_hiddenGroups.end())
+            continue;
         lines << value(s);
         // Which parts the events were, indented under it.
         for (const auto &[name, store] : s.parts) {
@@ -430,7 +447,7 @@ QString DetailView::describe(double age) const
 }
 
 void DetailView::addReference(const QString &label, SensorCard *source, std::vector<int> only,
-                              const Series &value)
+                              const Series &value, const QString &tip, bool experimental)
 {
     auto *chart = new ChartWidget(m_refCharts);
     chart->setMinimumHeight(60);
@@ -442,7 +459,7 @@ void DetailView::addReference(const QString &label, SensorCard *source, std::vec
     const Category color = source->chart()->series().size() > size_t(first)
                                ? source->chart()->series()[size_t(first)].category
                                : source->category();
-    m_refs.push_back({label, value, color, chart});
+    m_refs.push_back({label, value, color, chart, tip, experimental});
 
     auto *chip = new QToolButton(m_refPanel);
     chip->setText(label);
@@ -452,15 +469,59 @@ void DetailView::addReference(const QString &label, SensorCard *source, std::vec
     m_chipGroup->addButton(chip, index);
     m_chips->addWidget(chip);
     connect(chip, &QToolButton::clicked, this, [this, index]() { showReference(index); });
-    // A single option needs no chip.
-    for (auto *b : m_chipGroup->buttons())
-        b->setVisible(m_refs.size() > 1);
+    updateChips();
 
     m_refPanel->show();
     // The choice of the last run, else the first.
     const QString chosen = QSettings().value(QStringLiteral("reference/") + m_card->title()).toString();
     if (m_ref < 0 || label == chosen)
         showReference(index, false);
+}
+
+void DetailView::setReferenceShown(const QString &label, bool shown)
+{
+    for (Reference &r : m_refs) {
+        if (r.label == label)
+            r.shown = shown;
+    }
+    updateChips();
+    const auto first = std::find_if(m_refs.begin(), m_refs.end(), [](const Reference &r) { return r.shown; });
+    m_refPanel->setVisible(first != m_refs.end());
+    if (first == m_refs.end() || (m_ref >= 0 && m_refs[size_t(m_ref)].shown))
+        return;
+    // The choice of the last run again where it is back, else the first.
+    const QString chosen = QSettings().value(QStringLiteral("reference/") + m_card->title()).toString();
+    int index = int(first - m_refs.begin());
+    for (size_t i = 0; i < m_refs.size(); ++i) {
+        if (m_refs[i].shown && m_refs[i].label == chosen)
+            index = int(i);
+    }
+    showReference(index, false);
+}
+
+void DetailView::updateChips()
+{
+    // A single option needs no chip.
+    const auto shown = std::count_if(m_refs.begin(), m_refs.end(), [](const Reference &r) { return r.shown; });
+    for (size_t i = 0; i < m_refs.size(); ++i) {
+        if (QAbstractButton *b = m_chipGroup->button(int(i)))
+            b->setVisible(shown > 1 && m_refs[i].shown);
+    }
+}
+
+void DetailView::setGroupShown(const QString &group, bool shown)
+{
+    for (const auto &[name, table] : m_groupTables) {
+        if (name == group) {
+            table->setVisible(shown);
+            static_cast<Tables *>(table->parentWidget())->refit();
+        }
+    }
+    const auto it = std::find(m_hiddenGroups.begin(), m_hiddenGroups.end(), group);
+    if (!shown && it == m_hiddenGroups.end())
+        m_hiddenGroups.push_back(group);
+    else if (shown && it != m_hiddenGroups.end())
+        m_hiddenGroups.erase(it);
 }
 
 void DetailView::setBesideTable(QWidget *widget)
@@ -494,6 +555,7 @@ void DetailView::changeEvent(QEvent *event)
             QPalette p = m_refValue->palette();
             p.setColor(QPalette::WindowText, theme.color(m_refs[size_t(m_ref)].color));
             m_refValue->setPalette(p);
+            showReferenceName();
         }
     }
     QWidget::changeEvent(event);
@@ -507,12 +569,21 @@ void DetailView::showReference(int index, bool remember)
     const Reference &r = m_refs[size_t(index)];
     m_refCharts->setCurrentIndex(index);
     m_chipGroup->button(index)->setChecked(true);
-    m_refName->setText(r.label);
+    showReferenceName();
     QPalette p = m_refValue->palette();
     p.setColor(QPalette::WindowText, Theme::fromPalette(palette()).color(r.color));
     m_refValue->setPalette(p);
     m_refValue->clear();
     refreshLive(r.chart->now());
+}
+
+void DetailView::showReferenceName()
+{
+    const Reference &r = m_refs[size_t(m_ref)];
+    const QString star = QStringLiteral(" <span style=\"color:%1\">*</span>")
+                             .arg(Theme::fromPalette(palette()).color(Category::Power).name());
+    m_refName->setText(r.experimental ? r.label.toHtmlEscaped() + star : r.label.toHtmlEscaped());
+    m_refName->setToolTip(r.tip);
 }
 
 void DetailView::refreshLive(int64_t now_ns)

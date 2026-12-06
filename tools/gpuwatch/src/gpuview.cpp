@@ -1529,6 +1529,10 @@ void GpuView::buildDetails()
             else
                 series.insert(series.begin(), {tr("GPU memory"), m_vramStore, tr("GiB"), 2, false, 1.0, usage});
         }
+        if (title == tr("Temperature")) {
+            const std::vector<DetailView::Series> cooling = coolingSeries();
+            series.insert(series.end(), cooling.begin(), cooling.end());
+        }
         // Which way is better, for the rows' trend colours; the
         // temperatures are lower-is-better by their unit.
         {
@@ -1709,6 +1713,7 @@ void GpuView::buildDetails()
             label = tr("GPU memory");
         page->addReference(label, source->card(), r.only, source->series().front());
     }
+    addCoolingReferences(find(tr("Temperature")));
 
     // The Fans page: the temperatures the fans answer to, in groups with a
     // chip each: Chips (GPU, CPU package, PECI), Board (the Super I/O's
@@ -2277,6 +2282,7 @@ void GpuView::reloadConfig()
     if (text != m_sensorsConfig) {
         m_sensorsConfig = text;
         m_recorder->applyConfig(text.toStdString());
+        updateCoolingShown();
         m_systemFanThird = false;
         for (size_t i = 0; i < m_recorder->fans().fans().fans().size(); ++i) {
             if (m_recorder->fans().fans().fans()[i].visible())
@@ -3637,6 +3643,8 @@ void GpuView::redraw()
         card->chart()->setNow(now);
     if (m_tempsRefCard)
         m_tempsRefCard->chart()->setNow(now);
+    for (SensorCard *card : m_coolingCards)
+        card->chart()->setNow(now);
     for (SensorCard *card : {m_gpuShareCard, m_waitCard}) {
         if (card)
             card->chart()->setNow(now);
