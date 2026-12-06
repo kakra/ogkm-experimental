@@ -32,7 +32,7 @@ public:
     // Called at every sample of gpuwatch, interval_ns apart; reads every
     // fourth time, the Super I/O drivers refresh about once a second.
     // cpuTemp is the CPU package's, for a fan that stands. True when it
-    // read; nothing is read without fans.
+    // read; nothing is read without fans and temperatures.
     bool sample(int64_t now_ns, int64_t interval_ns, double cpuTemp);
 
     // The latest readings, NaN where unreadable, in the order of fans()

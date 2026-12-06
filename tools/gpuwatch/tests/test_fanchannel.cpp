@@ -56,12 +56,28 @@ private slots:
         QCOMPARE(fans.fanStore(0)->tier(0).back().last, 0.0);
     }
 
-    void withoutFansNothingIsRead()
+    void withoutSensorsNothingIsRead()
     {
         QTemporaryDir dir;
         FanChannel fans(dir.path().toStdString());
         QVERIFY(!fans.sample(kInterval, kInterval, 90));
         QVERIFY(fans.rpm().empty());
+    }
+
+    // A board with temperatures but no fan channels.
+    void readsTemperaturesWithoutFans()
+    {
+        QTemporaryDir dir;
+        const std::string root = dir.path().toStdString();
+        mkdir((root + "/hwmon3").c_str(), 0755);
+        write(root + "/hwmon3/name", "nct6798\n");
+        write(root + "/hwmon3/temp1_input", "35000\n");
+        FanChannel fans(root);
+        QVERIFY(fans.fans().fans().empty());
+        write(root + "/hwmon3/temp1_input", "36000\n");
+        QVERIFY(fans.sample(kInterval, kInterval, 40));
+        QCOMPARE(fans.celsius(), std::vector<double>{36});
+        QCOMPARE(fans.tempStore(0)->tier(0).back().last, 36.0);
     }
 };
 

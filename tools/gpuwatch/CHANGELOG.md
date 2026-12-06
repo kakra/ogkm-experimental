@@ -21,6 +21,11 @@ written, also covers everything gpuwatch had before.
   Utilization take that chart's place; `fix_hits` stay on the Driver
   events page.
 
+### Fixed
+
+- The board's temperatures are read also on a system without fan
+  channels in hwmon; before, their charts stayed empty there.
+
 ## 2026-12-05
 
 ### Added

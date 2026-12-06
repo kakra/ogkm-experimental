@@ -19,7 +19,7 @@ FanChannel::~FanChannel() = default;
 
 bool FanChannel::sample(int64_t now, int64_t interval, double cpuTemp)
 {
-    if (m_fanStores.empty() || m_tick++ % 4 != 0)
+    if ((m_fanStores.empty() && m_tempStores.empty()) || m_tick++ % 4 != 0)
         return false;
     interval *= 4;
     m_readNs = now;
