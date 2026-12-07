@@ -73,6 +73,10 @@ written, also covers everything gpuwatch had before.
 - The state strips count the board limit to the Power row, as its LED,
   its colour and its place under Power in the sidebar do, instead of to
   Routine.
+- The Frames page's tiles (1 % low, slowest frame, GPU time, busiest
+  thread and the others) show their values again; since the pages were
+  put in groups they stayed at "–", as they were updated only while the
+  page at the Frames page's former place was shown.
 
 ## 2026-12-06
 

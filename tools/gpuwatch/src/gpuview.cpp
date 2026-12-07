@@ -4271,7 +4271,7 @@ void GpuView::sampleFrames(int64_t now)
         m_framesCard->setSecondValue(QStringLiteral("–"), tr("ms"));
         m_framesPageCard->setValue(QStringLiteral("–"), tr("ms"));
         m_framesPageCard->setSecondValue(QStringLiteral("–"), tr("ms"));
-        if (m_framesDetail && m_pages->currentIndex() == int(m_details.size()))
+        if (m_framesDetail && detailOn(m_pages->currentIndex()) == m_framesDetail)
             updateKpis(c, frozen);
         return;
     }
@@ -4297,7 +4297,7 @@ void GpuView::sampleFrames(int64_t now)
     m_framesPageCard->setAverage(average(m_frameTimeView, now, 1, tr("ms")));
     m_framesPageCard->setSecondAverage(average(m_gpuView, now, 2, tr("ms")));
 
-    if (m_framesDetail && m_pages->currentIndex() == int(m_details.size()))
+    if (m_framesDetail && detailOn(m_pages->currentIndex()) == m_framesDetail)
         updateKpis(c, now);
 }
 
