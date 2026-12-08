@@ -10,6 +10,15 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+## 2026-12-08
+
+### Changed
+
+- The thermal resistance shows once the minute's mean power reaches
+  20 % of the limit and stays until it falls below 15 %, instead of on
+  and off at 25 %: a CPU or GPU working near the threshold no longer cuts
+  its line into pieces.
+
 ## 2026-12-07
 
 ### Added

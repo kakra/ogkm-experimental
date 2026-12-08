@@ -32,13 +32,13 @@ private slots:
         QCOMPARE(last.resistance, 45.0 / 150);
     }
 
-    // A mean below a quarter of the limit: ΔT, but no R.
-    void needsAQuarterOfTheLimit()
+    // A mean below a fifth of the limit: ΔT, but no R.
+    void needsAFifthOfTheLimit()
     {
         ThermalResistance r;
         ThermalResistance::Result last;
         for (int64_t t = 0; t <= 2 * ThermalResistance::kWindow; t += kStep)
-            last = r.add(t, 40, 25, 49, 200);
+            last = r.add(t, 40, 25, 39, 200);
         QCOMPARE(last.rise, 15.0);
         QVERIFY(std::isnan(last.resistance));
     }
@@ -55,7 +55,7 @@ private slots:
             last = r.add(t, 70, 25, dip ? 10 : 150, 200);
         }
         QVERIFY(!std::isnan(last.resistance));
-        for (int64_t end = t + 50 * kSecond; t < end; t += kStep)
+        for (int64_t end = t + 55 * kSecond; t < end; t += kStep)
             last = r.add(t, 40, 25, 10, 200);
         QVERIFY(std::isnan(last.resistance));
 
@@ -81,6 +81,36 @@ private slots:
         QVERIFY(std::isnan(r.add(t, 70, NAN, 150, 200).resistance));
         t += kStep;
         QVERIFY(std::isnan(r.add(t, 70, 25, 150, 200).resistance));
+    }
+
+    // Shown from 20 % of the limit, kept down to 15 %: a load between
+    // them keeps what it had.
+    void holdsWithHysteresis()
+    {
+        ThermalResistance r;
+        int64_t t = 0;
+        // Two windows at the power given, the result of the last sample.
+        auto run = [&](double watts) {
+            ThermalResistance::Result last;
+            for (int64_t end = t + 2 * ThermalResistance::kWindow; t < end; t += kStep)
+                last = r.add(t, 60, 25, watts, 200);
+            return !std::isnan(last.resistance);
+        };
+        QVERIFY(!run(38));      // 19 %: not yet
+        QVERIFY(run(40));       // 20 %
+        QVERIFY(run(32));       // 16 %: kept
+        QVERIFY(!run(29));      // 14.5 %: gone
+        QVERIFY(!run(38));      // 19 %: not again
+        QVERIFY(run(40));
+        QVERIFY(run(32));
+
+        // A pause in the samples forgets it: 16 % alone is not enough.
+        t += ThermalResistance::kMaxGap + kStep;
+        QVERIFY(!run(32));
+        QVERIFY(run(40));
+        r.add(t, 60, NAN, 32, 200);     // a missing reading
+        t += kStep;
+        QVERIFY(!run(32));
     }
 
     void needsAKnownLimit()

@@ -453,10 +453,11 @@ marks it as experimental, its tooltip explains it:
   intake sensor.
 - **Thermal resistance** is R = mean(ΔT) / mean(P) over the last 60 s,
   in K/W, from the CPU's RAPL package power and the GPU's board power.
-  It is only given where the minute's mean power is at least 25 % of
-  its limit (the CPU's PL1, the GPU's power cap), else the line has a
-  gap; a short drop below, as a game's CPU power has now and then, does
-  not interrupt it. Without a known limit there is none. Fan curves and
+  It shows once the minute's mean power reaches 20 % of its limit (the
+  CPU's PL1, the GPU's power cap) and stays until that mean falls below
+  15 %, else the line has a gap; a short drop, as a game's CPU power has
+  now and then, does not interrupt it, nor does a load that hovers near
+  the threshold. Without a known limit there is none. Fan curves and
   the heat capacity of cooler and loop shift it, so it compares a setup
   with itself under similar load, not one cooler with another.
 

@@ -16,14 +16,18 @@ ThermalResistance::Result ThermalResistance::add(int64_t t, double temp, double 
     m_window.push_back({t, r.rise, power});
     while (m_window.front().t <= t - kWindow)
         m_window.pop_front();
-    if (!(limit > 0) || t - m_since < kWindow)
+    if (!(limit > 0) || t - m_since < kWindow) {
+        m_shown = false;
         return r;
+    }
     double rise = 0, watts = 0;
     for (const Sample &s : m_window) {
         rise += s.rise;
         watts += s.power;
     }
-    if (watts / double(m_window.size()) >= kMinLoad * limit)
+    const double share = watts / double(m_window.size()) / limit;
+    m_shown = share >= (m_shown ? kHideShare : kShowShare);
+    if (m_shown)
         r.resistance = rise / watts;
     return r;
 }
@@ -32,4 +36,5 @@ void ThermalResistance::reset()
 {
     m_window.clear();
     m_since = -1;
+    m_shown = false;
 }

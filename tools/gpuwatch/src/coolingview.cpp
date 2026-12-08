@@ -65,9 +65,9 @@ void GpuView::addCoolingReferences(DetailView *temperature)
         tr("The temperature over the intake air, T − T_intake, of the GPU and the CPU package. It needs no "
            "load; without one it shows the idle floor. A value below zero points to a wrong intake sensor."));
     ref(tr("Thermal resistance"), parts, tr("K/W"),
-        tr("R = mean(ΔT) / mean(P) over the last 60 s, in K/W; lower cools better. Only where the mean power "
-           "of that minute is 25 % of its limit or more (CPU: PL1, GPU: power cap), else a gap; none "
-           "without a known limit. Fan curves and the heat capacity of cooler and loop shift it: it compares "
+        tr("R = mean(ΔT) / mean(P) over the last 60 s, in K/W; lower cools better. Shown once the mean power "
+           "of that minute reaches 20 % of its limit (CPU: PL1, GPU: power cap) and kept until it falls "
+           "below 15 %, else a gap; none without a known limit. Fan curves and the heat capacity of cooler and loop shift it: it compares "
            "a setup with itself under similar load, not one cooler with another."));
     updateCoolingShown();
 }
