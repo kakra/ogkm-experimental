@@ -7,6 +7,14 @@ numbers refer to `patches/<release>/README.md`.
 
 Fork branch `ogkm/620.85.02`, 175 patches on the upstream tag `620.85.02`.
 
+### 2026-12-08: CVE-2026-65152 checked against the series (175)
+
+Head `44d310d9`, no patch changed. The read-only memory hardening that
+620.73.04 added without a comment is CVE-2026-65152 (NVIDIA security
+bulletin 5950). [analysis/2026-12-08-cve-2026-65152.md](analysis/2026-12-08-cve-2026-65152.md)
+describes the checks and the patches near them; no patch of the series
+weakens, bypasses or reroutes them.
+
 ### 2026-12-05: hwmon reads served from a snapshot until the next GSP poll (175)
 
 Head `44d310d9`. Patches 1 to 169 are unchanged; the new own patch 170

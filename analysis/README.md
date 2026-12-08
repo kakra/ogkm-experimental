@@ -15,6 +15,7 @@ open questions. Raw data is in `evidence/`.
 | [2026-11-18-620.73.04-upstream-changes](2026-11-18-620.73.04-upstream-changes.md) | Upstream changes in 620.73.04 and their effect on the series | upstream review, series rebased, not tested |
 | [2026-11-19-series-review](2026-11-19-series-review.md) | Code review of the 620.73.04 series, its fixes and later changes | built, installed and booted; fixes not tested against their failures |
 | [2026-11-20-external-review-check](2026-11-20-external-review-check.md) | Check of an external diff-only review of the 620.73.04 series against the source | verified at cee76fcb; one known limitation, one hardening (patch 107 at f1ec5d55) |
+| [2026-12-08-cve-2026-65152](2026-12-08-cve-2026-65152.md) | CVE-2026-65152, the read-only hardening of 620.73.04, checked against the 620.85.02 series | source review at 44d310d9, no patch weakens the checks |
 
 ## Open findings without an analysis yet
 
