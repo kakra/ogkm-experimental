@@ -640,7 +640,9 @@ other versions are left alone, also those of crashed applications.
 When an application ends, the Frames and Bottleneck pages stop at its
 last frame and keep showing that snapshot (marked "(ended)" in the
 application choice) instead of scrolling it out of the charts; the other
-pages go on as before.
+pages go on as before. Choosing an application that has already ended
+shows its charts, but no verdict and an empty thread table: gpuwatch
+samples threads only of the application it follows, while it runs.
 
 **Trying it from the build directory**, without installing: the build
 writes a manifest pointing at the built library into `build/layer/devel/`.

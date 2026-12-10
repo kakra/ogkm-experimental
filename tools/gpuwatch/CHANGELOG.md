@@ -10,6 +10,15 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+### Fixed
+
+- The Bottleneck page follows the choice of application also to one that
+  has already ended: it showed the verdict, the cards and the thread
+  table of the application chosen before (e.g. the threads of Euro Truck
+  Simulator 2 under the name of an ended Elite Dangerous) until another
+  application presented frames. It now shows no verdict and an empty
+  thread table for it.
+
 ## 2026-12-08
 
 ### Changed

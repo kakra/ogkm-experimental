@@ -6,8 +6,12 @@
 #include <cstring>
 #include <string>
 
+#include <csignal>
+#include <ctime>
+
 #include <fcntl.h>
 #include <sys/mman.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "framerecorder.h"
@@ -66,7 +70,75 @@ struct Writer
         return t_ns;
     }
     bool exists() const { return access(path.c_str(), F_OK) == 0; }
+    // The layer removes the file with its swapchain.
+    void remove()
+    {
+        munmap(h, GPUWATCH_SHM_FILE_SIZE);
+        h = nullptr;
+        unlink(path.c_str());
+    }
 };
+
+int64_t clockNs()
+{
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return int64_t(ts.tv_sec) * kSecond + ts.tv_nsec;
+}
+
+// A process with one busy thread named name, for the thread ranking;
+// killed at the latest when the test leaves, also on a failed check.
+struct Spinner
+{
+    int pid = 0;
+
+    explicit Spinner(const char *name)
+    {
+        pid = fork();
+        if (pid == 0) {
+            if (FILE *f = fopen("/proc/self/comm", "w")) {
+                fputs(name, f);
+                fclose(f);
+            }
+            for (;;) {
+            }
+        }
+        usleep(50'000);
+    }
+    ~Spinner() { stop(); }
+    void stop()
+    {
+        if (pid > 0) {
+            kill(pid, SIGKILL);
+            waitpid(pid, nullptr, 0);
+        }
+        pid = 0;
+    }
+};
+
+// Samples as gpuwatch does, on the real clock: the thread ranking needs
+// time between two reads of a thread.
+int64_t present(FrameRecorder &frames, Writer &w, int samples)
+{
+    int64_t now = 0;
+    for (int i = 0; i < samples; ++i) {
+        usleep(200'000);
+        now = clockNs();
+        w.frames(now - kStep, 25, 10'000'000);
+        frames.scan(now);
+        frames.sample(now, kStep, CpuSensors::Sample());
+    }
+    return now;
+}
+
+bool ranks(const FrameRecorder &frames, int tid)
+{
+    for (const auto &row : frames.ranking().rows()) {
+        if (row.tid == tid)
+            return true;
+    }
+    return false;
+}
 
 } // namespace
 
@@ -125,6 +197,46 @@ private slots:
         // Back to the newest.
         frames.select(nullptr);
         QCOMPARE(frames.selected()->pid, self);
+    }
+
+    // One application ended, a second ran and ended: the threads shown
+    // are the second's, its last picture, never the first's.
+    void theThreadsFollowTheChoiceThroughAnEnd()
+    {
+        QTemporaryDir dir;
+        FrameRecorder frames(dir.path().toStdString());
+        Spinner firstProcess("first-main");
+        const int first = firstProcess.pid;
+        Writer a(dir.path(), first, processStartTime(first), 0, "eurotrucks2.exe");
+        QVERIFY(a.h);
+        int64_t now = present(frames, a, 3);
+        QCOMPARE(frames.selected()->pid, first);
+        QVERIFY(ranks(frames, first));
+        a.remove();
+        firstProcess.stop();
+        frames.scan(now);
+        frames.sample(now, kStep, CpuSensors::Sample());
+        QVERIFY(frames.selected()->ended);
+
+        Spinner secondProcess("second-main");
+        const int second = secondProcess.pid;
+        Writer b(dir.path(), second, processStartTime(second), 0, "EliteDangerous64.exe");
+        QVERIFY(b.h);
+        now = present(frames, b, 3);
+        QCOMPARE(frames.selected()->pid, second);
+        QVERIFY(ranks(frames, second));
+        QVERIFY(!ranks(frames, first));
+        b.remove();
+        secondProcess.stop();
+        for (int i = 0; i < 8; ++i) {
+            now += kStep;
+            frames.scan(now);
+            frames.sample(now, kStep, CpuSensors::Sample());
+        }
+        QCOMPARE(frames.selected()->pid, second);
+        QVERIFY(frames.selected()->ended);
+        QVERIFY(ranks(frames, second));
+        QVERIFY(!ranks(frames, first));
     }
 
     // While the chosen application loads without frames: the gap is in

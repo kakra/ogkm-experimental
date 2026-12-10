@@ -30,6 +30,7 @@
 #include "hwmon.h"
 #include "memstats.h"
 #include "nvml.h"
+#include "pagerefresh.h"
 #include "pcilink.h"
 #include "proccounters.h"
 #include "pressure.h"
@@ -392,9 +393,9 @@ private:
     int m_bottleneckPageIndex = -1;
     QWidget *m_bottleneckPage = nullptr;
     QWidget *m_bottleneckScroll = nullptr;
-    // The page still shows the previous client: drawn once, also without
-    // frames.
-    bool m_bottleneckStale = false;
+    // When the page draws; once after the choice changed, also for a
+    // client without frames.
+    PageRefresh m_bottleneckRefresh;
     QStackedWidget *m_bottleneckStack = nullptr;
     QLabel *m_verdict = nullptr;
     class ElidedLabel *m_verdictRule = nullptr;

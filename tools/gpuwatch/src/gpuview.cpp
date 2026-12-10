@@ -4174,7 +4174,7 @@ void GpuView::clientChanged()
                             || key.rfind("bn-", 0) == 0;
         it = client ? m_ema.erase(it) : std::next(it);
     }
-    m_bottleneckStale = true;
+    m_bottleneckRefresh.invalidate();
 }
 
 void GpuView::freezeFrames(int64_t at)
@@ -4265,6 +4265,10 @@ void GpuView::sampleFrames(int64_t now)
     const int64_t frozen = m_frameRecorder->endedAt();
     freezeFrames(frozen);
     if (frozen) {
+        // Chosen after it ended: the Bottleneck page draws it once, or it
+        // keeps the previous client's verdict and threads.
+        if (m_bottleneckRefresh.pending())
+            updateBottleneck(c, frozen);
         for (ClickBadge *badge : m_badgeWidgets)
             badge->setValue(QString(), QString());
         m_framesCard->setValue(QStringLiteral("–"), tr("fps"));
@@ -4712,9 +4716,8 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
         m_bottleneckCrosshair->refresh();
         return;
     }
-    if (m_pages->currentIndex() != bottleneckPage() || (!presenting && c && !m_bottleneckStale))
+    if (!m_bottleneckRefresh.due(m_pages->currentIndex() == bottleneckPage(), presenting, c))
         return;
-    m_bottleneckStale = false;
     m_verdict->setText(text.isEmpty() ? tr("No frames") : text);
     const QString rule = verdict.verdict == Verdict::None
                              ? QString()
