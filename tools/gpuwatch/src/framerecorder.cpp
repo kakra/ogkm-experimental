@@ -39,10 +39,13 @@ void FrameRecorder::scan(int64_t now)
 
 void FrameRecorder::follow(int pid, uint64_t start)
 {
-    // The run before keeps its series while it is in the list; the one
-    // followed now gets its own back.
-    if (selected()) {
+    // The run before keeps its series while it is in the list, and if it
+    // ended the threads it had at its end; the one followed now gets its
+    // own back.
+    if (const FrameClient *c = selected()) {
         Run &run = m_runs[{m_pid, m_start}];
+        if (c->ended)
+            run.ranking = std::move(m_ranking);
         run.busiest = std::move(m_busiest);
         run.processCpu = std::move(m_processCpu);
         run.gpuShare = std::move(m_gpuShare);
@@ -65,6 +68,7 @@ void FrameRecorder::follow(int pid, uint64_t start)
         m_stall = std::move(run.stall);
         for (int v = 0; v < kVerdicts; ++v)
             m_verdicts[v] = std::move(run.verdicts[v]);
+        m_ranking = std::move(run.ranking);
         m_runs.erase(it);
     }
 }

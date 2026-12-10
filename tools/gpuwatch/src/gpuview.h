@@ -396,6 +396,7 @@ private:
     // When the page draws; once after the choice changed, also for a
     // client without frames.
     PageRefresh m_bottleneckRefresh;
+    bool m_framesFrozen = false;       // the chosen run has ended
     QStackedWidget *m_bottleneckStack = nullptr;
     QLabel *m_verdict = nullptr;
     class ElidedLabel *m_verdictRule = nullptr;

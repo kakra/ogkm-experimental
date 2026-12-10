@@ -4264,6 +4264,10 @@ void GpuView::sampleFrames(int64_t now)
     // of its last frame; the other pages go on.
     const int64_t frozen = m_frameRecorder->endedAt();
     freezeFrames(frozen);
+    // The run ended: the thread table turns to its last state once.
+    if (frozen && !m_framesFrozen)
+        m_bottleneckRefresh.invalidate();
+    m_framesFrozen = frozen != 0;
     if (frozen) {
         // Chosen after it ended: the Bottleneck page draws it once, or it
         // keeps the previous client's verdict and threads.
@@ -4706,8 +4710,9 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
     for (ClickBadge *b : m_badgeWidgets)
         b->setValue(text, toolTip.isEmpty() ? QString() : toolTip + tr("\nClick for the Bottleneck page."));
 
-    // In a gap without frames: no verdict, and for how long.
-    if (in.gapNs && m_pages->currentIndex() == bottleneckPage()) {
+    // In a gap without frames: no verdict, and for how long; an ended run
+    // is in none.
+    if (in.gapNs && !(c && c->ended) && m_pages->currentIndex() == bottleneckPage()) {
         m_verdict->setText(tr("No frames"));
         m_verdictRule->setFullText(tr("for %1 s: loading, paused or hanging; no verdict")
                                        .arg(number(double(in.gapNs) / 1e9, 1)));
@@ -4763,6 +4768,8 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
     // of at least 4.5:1 on it (WCAG AA) in both schemes.
     QColor tint = theme.color(Category::Clock);
     tint.setAlphaF(theme.dark ? 0.2f : 0.12f);
+    // An ended run: the threads it had at its end, muted.
+    const bool ended = c && c->ended;
     for (size_t r = 0; r < kTableRows; ++r) {
         const bool have = r < rows.size();
         if (!have) {
@@ -4781,7 +4788,7 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
                     : type == CpuSensors::CoreType::Efficient ? tr("E %1")
                                                               : QStringLiteral("%1"))
                        .arg(u->processor);
-            coreThrottled = size_t(u->processor) < m_recorder->cpu().last().cpuThrottled.size()
+            coreThrottled = !ended && size_t(u->processor) < m_recorder->cpu().last().cpuThrottled.size()
                             && m_recorder->cpu().last().cpuThrottled[size_t(u->processor)];
         }
         // The thread that presents the frames, tinted.
@@ -4793,10 +4800,17 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
             notes << tr("presents the frames");
         if (coreThrottled)
             notes << tr("core throttled");
+        if (ended && r == 0)
+            notes << tr("as the run ended");
         cells[r] = {QString::fromStdString(u->name), QString::number(u->tid), core, number(u->cpu, 1),
                     number(u->delay, 1), number(u->majorFaults, 0), number(u->ioWait, 1),
                     notes.join(QStringLiteral(" · "))};
         m_threadTable->setRowTint(r, presents ? tint : QColor());
+        if (ended) {
+            m_threadGlow.erase(u->tid);
+            m_threadTable->setRowColor(r, theme.muted);
+            continue;
+        }
         // A thread of the application that holds a core or waits for one
         // shows red, and fades back after.
         const bool hot = !u->foreign && (u->cpu >= bottleneck::kThreadBusy

@@ -641,8 +641,9 @@ When an application ends, the Frames and Bottleneck pages stop at its
 last frame and keep showing that snapshot (marked "(ended)" in the
 application choice) instead of scrolling it out of the charts; the other
 pages go on as before. Choosing an application that has already ended
-shows its charts, but no verdict and an empty thread table: gpuwatch
-samples threads only of the application it follows, while it runs.
+shows its charts and, muted, the threads it had when it ended, but no
+verdict; gpuwatch samples threads only of the application it follows,
+so the table stays empty for a run it did not follow to its end.
 Each run in the application choice keeps its Bottleneck charts while it
 is listed: chosen away and back, a run shows what came before, with a
 gap for the time it was not followed. An application chosen by hand

@@ -332,6 +332,53 @@ private slots:
         QCOMPARE(frames.gpuShare().tier(0).size(), gpuShare + 1);
     }
 
+    // An ended run keeps the threads it had at its end: chosen again, also
+    // while another application runs, it shows them; the running one
+    // shows its own, live.
+    void anEndedRunKeepsItsLastThreads()
+    {
+        QTemporaryDir dir;
+        FrameRecorder frames(dir.path().toStdString());
+        Spinner firstProcess("first-main");
+        const int first = firstProcess.pid;
+        Writer a(dir.path(), first, processStartTime(first), 0, "eurotrucks2.exe");
+        QVERIFY(a.h);
+        int64_t now = present(frames, a, 3);
+        QVERIFY(ranks(frames, first));
+        a.remove();
+        firstProcess.stop();
+        frames.scan(now);
+        frames.sample(now, kStep, CpuSensors::Sample());
+        const FrameClient *ended = frames.selected();
+        QVERIFY(ended && ended->ended);
+
+        Spinner secondProcess("second-main");
+        const int second = secondProcess.pid;
+        Writer b(dir.path(), second, processStartTime(second), 0, "EliteDangerous64.exe");
+        QVERIFY(b.h);
+        now = present(frames, b, 3);
+        QCOMPARE(frames.selected()->pid, second);
+        QVERIFY(!ranks(frames, first));
+
+        // Back to the ended run while the other runs: its last threads.
+        frames.select(ended);
+        QCOMPARE(frames.selected()->pid, first);
+        QVERIFY(ranks(frames, first));
+        QVERIFY(!ranks(frames, second));
+        now = present(frames, b, 1);
+        QCOMPARE(frames.selected()->pid, first);
+        QVERIFY(ranks(frames, first));
+
+        // And to the running one: its own threads again.
+        for (const auto &c : frames.clients().clients()) {
+            if (c->pid == second)
+                frames.select(c.get());
+        }
+        now = present(frames, b, 2);
+        QVERIFY(ranks(frames, second));
+        QVERIFY(!ranks(frames, first));
+    }
+
     // While the chosen application loads without frames: the gap is in
     // the inputs and the views, and there is no verdict.
     void aGapHasNoVerdict()

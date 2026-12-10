@@ -107,14 +107,15 @@ public:
     const bottleneck::Result &shownVerdict() const { return m_shown; }
     // While the verdict is other load: the busiest other processes.
     const std::vector<::ProcessCpu::Group> &otherLoad() const { return m_otherLoad; }
-    // The busiest threads in a calm order.
+    // The busiest threads in a calm order; of an ended run the ones it had
+    // at its end, if gpuwatch followed it then.
     const ThreadRanking &ranking() const { return m_ranking; }
 
 private:
     void choose();
     void restart();
-    // Follows another client: the one before keeps its Bottleneck series,
-    // the new one gets its own back.
+    // Follows another client: the one before keeps its Bottleneck series
+    // (and its last threads if it ended), the new one gets its own back.
     void follow(int pid, uint64_t start);
     void judge(const FrameClient *c, int64_t now, int64_t interval, const CpuSensors::Sample &cpu, const GpuClock &gpu);
 
@@ -139,10 +140,11 @@ private:
     std::vector<::ProcessCpu::Group> m_otherLoad;
     ThreadRanking m_ranking;
     // The series of the runs not followed now, by pid and start time,
-    // while they are in the list.
+    // while they are in the list; of an ended run also its last threads.
     struct Run
     {
         SeriesStore busiest, processCpu, gpuShare, waitShare, delay, stall, verdicts[kVerdicts];
+        ThreadRanking ranking;
     };
     std::map<std::pair<int, uint64_t>, Run> m_runs;
     std::deque<bottleneck::Result> m_recent;

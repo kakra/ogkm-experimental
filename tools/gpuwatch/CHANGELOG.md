@@ -10,14 +10,22 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+### Added
+
+- An ended run keeps the threads it had at its end: chosen again in the
+  application choice, also while another application runs, the
+  Bottleneck page's thread table shows them muted, marked "as the run
+  ended". The table turns muted as well when the followed application
+  ends. Runs gpuwatch did not follow to their end have no threads to
+  show.
+
 ### Fixed
 
 - The Bottleneck page follows the choice of application also to one that
   has already ended: it showed the verdict, the cards and the thread
   table of the application chosen before (e.g. the threads of Euro Truck
   Simulator 2 under the name of an ended Elite Dangerous) until another
-  application presented frames. It now shows no verdict and an empty
-  thread table for it.
+  application presented frames.
 - An application chosen by hand no longer keeps the choice after it
   ended: gpuwatch followed no application started later until it was
   restarted, and after a look back at an ended run the Frames and
