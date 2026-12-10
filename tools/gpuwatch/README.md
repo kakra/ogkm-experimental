@@ -643,9 +643,11 @@ application choice) instead of scrolling it out of the charts; the other
 pages go on as before. Choosing an application that has already ended
 shows its charts, but no verdict and an empty thread table: gpuwatch
 samples threads only of the application it follows, while it runs.
-An application chosen by hand stays chosen while it runs; once it has
-ended, or when an ended one was chosen to look back, the next application
-that starts is followed again.
+Each run in the application choice keeps its Bottleneck charts while it
+is listed: chosen away and back, a run shows what came before, with a
+gap for the time it was not followed. An application chosen by hand
+stays chosen while it runs; once it has ended, or when an ended one was
+chosen to look back, the next application that starts is followed again.
 
 **Trying it from the build directory**, without installing: the build
 writes a manifest pointing at the built library into `build/layer/devel/`.

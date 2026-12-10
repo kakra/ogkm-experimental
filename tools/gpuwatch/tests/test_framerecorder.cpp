@@ -297,6 +297,41 @@ private slots:
         QCOMPARE(frames.selected()->pid, nextProcess.pid);
     }
 
+    // A run keeps its Bottleneck series while it is in the list: chosen
+    // away and back, they hold what came before, with a gap between.
+    void aRunKeepsItsBottleneckSeries()
+    {
+        QTemporaryDir dir;
+        FrameRecorder frames(dir.path().toStdString());
+        Spinner firstProcess("first-main");
+        Writer a(dir.path(), firstProcess.pid, processStartTime(firstProcess.pid), 0, "eurotrucks2.exe");
+        QVERIFY(a.h);
+        int64_t now = present(frames, a, 2);
+        const FrameClient *first = frames.selected();
+        Spinner secondProcess("second-main");
+        Writer b(dir.path(), secondProcess.pid, processStartTime(secondProcess.pid), 0, "EliteDangerous64.exe");
+        QVERIFY(b.h);
+        now = present(frames, b, 3);
+        QCOMPARE(frames.selected()->pid, secondProcess.pid);
+        const FrameClient *second = frames.selected();
+        const size_t gpuShare = frames.gpuShare().tier(0).size(), verdicts = frames.verdict(0).tier(0).size();
+        const size_t busiest = frames.busiest().tier(0).size();
+        QVERIFY(gpuShare >= 3 && busiest >= 3);
+
+        frames.select(first);
+        QVERIFY(frames.gpuShare().tier(0).size() >= 1);    // the first's own
+        QVERIFY(frames.gpuShare().tier(0).size() < gpuShare);
+        a.frames(now, 25, 10'000'000);
+        now = present(frames, b, 1);
+
+        frames.select(second);
+        QCOMPARE(frames.gpuShare().tier(0).size(), gpuShare);
+        QCOMPARE(frames.verdict(0).tier(0).size(), verdicts);
+        QCOMPARE(frames.busiest().tier(0).size(), busiest);
+        now = present(frames, b, 1);
+        QCOMPARE(frames.gpuShare().tier(0).size(), gpuShare + 1);
+    }
+
     // While the chosen application loads without frames: the gap is in
     // the inputs and the views, and there is no verdict.
     void aGapHasNoVerdict()

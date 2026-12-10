@@ -26,7 +26,47 @@ const FrameClient *FrameRecorder::selected() const
 void FrameRecorder::scan(int64_t now)
 {
     m_clients.scan(now);
+    // The kept series of runs that left the list.
+    const auto &clients = m_clients.clients();
+    for (auto it = m_runs.begin(); it != m_runs.end();) {
+        const bool listed = std::any_of(clients.begin(), clients.end(), [&](const auto &c) {
+            return c->pid == it->first.first && c->startTime == it->first.second;
+        });
+        it = listed ? std::next(it) : m_runs.erase(it);
+    }
     choose();
+}
+
+void FrameRecorder::follow(int pid, uint64_t start)
+{
+    // The run before keeps its series while it is in the list; the one
+    // followed now gets its own back.
+    if (selected()) {
+        Run &run = m_runs[{m_pid, m_start}];
+        run.busiest = std::move(m_busiest);
+        run.processCpu = std::move(m_processCpu);
+        run.gpuShare = std::move(m_gpuShare);
+        run.waitShare = std::move(m_waitShare);
+        run.delay = std::move(m_delay);
+        run.stall = std::move(m_stall);
+        for (int v = 0; v < kVerdicts; ++v)
+            run.verdicts[v] = std::move(m_verdicts[v]);
+    }
+    m_pid = pid;
+    m_start = start;
+    restart();
+    if (const auto it = m_runs.find({pid, start}); it != m_runs.end()) {
+        Run &run = it->second;
+        m_busiest = std::move(run.busiest);
+        m_processCpu = std::move(run.processCpu);
+        m_gpuShare = std::move(run.gpuShare);
+        m_waitShare = std::move(run.waitShare);
+        m_delay = std::move(run.delay);
+        m_stall = std::move(run.stall);
+        for (int v = 0; v < kVerdicts; ++v)
+            m_verdicts[v] = std::move(run.verdicts[v]);
+        m_runs.erase(it);
+    }
 }
 
 void FrameRecorder::choose()
@@ -56,11 +96,8 @@ void FrameRecorder::choose()
             m_picked = false;
         chosen = newest ? newest : (clients.empty() ? nullptr : clients.back().get());
     }
-    if (chosen && (chosen->pid != m_pid || chosen->startTime != m_start)) {
-        m_pid = chosen->pid;
-        m_start = chosen->startTime;
-        restart();
-    }
+    if (chosen && (chosen->pid != m_pid || chosen->startTime != m_start))
+        follow(chosen->pid, chosen->startTime);
 }
 
 void FrameRecorder::select(const FrameClient *client)
@@ -72,11 +109,8 @@ void FrameRecorder::select(const FrameClient *client)
         m_pickedNewest = std::max(m_pickedNewest, c->startTime);
     const int pid = client ? client->pid : 0;
     const uint64_t start = client ? client->startTime : 0;
-    if (pid != m_pid || start != m_start) {
-        m_pid = pid;
-        m_start = start;
-        restart();
-    }
+    if (pid != m_pid || start != m_start)
+        follow(pid, start);
     if (!client)
         choose();
     // Its series at once, before the next sample.

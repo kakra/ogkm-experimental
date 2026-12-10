@@ -10,6 +10,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -112,6 +113,9 @@ public:
 private:
     void choose();
     void restart();
+    // Follows another client: the one before keeps its Bottleneck series,
+    // the new one gets its own back.
+    void follow(int pid, uint64_t start);
     void judge(const FrameClient *c, int64_t now, int64_t interval, const CpuSensors::Sample &cpu, const GpuClock &gpu);
 
     std::string m_proc;
@@ -134,6 +138,13 @@ private:
     ::ProcessCpu m_processScan;
     std::vector<::ProcessCpu::Group> m_otherLoad;
     ThreadRanking m_ranking;
+    // The series of the runs not followed now, by pid and start time,
+    // while they are in the list.
+    struct Run
+    {
+        SeriesStore busiest, processCpu, gpuShare, waitShare, delay, stall, verdicts[kVerdicts];
+    };
+    std::map<std::pair<int, uint64_t>, Run> m_runs;
     std::deque<bottleneck::Result> m_recent;
     bottleneck::Result m_shown;
     Inputs m_inputs;

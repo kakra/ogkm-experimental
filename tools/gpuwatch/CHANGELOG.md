@@ -24,6 +24,11 @@ written, also covers everything gpuwatch had before.
   Bottleneck pages stayed on it. A choice now holds while the chosen
   application runs; an ended one chosen to look back holds until the
   next application starts.
+- A change of the application choice no longer wipes the Bottleneck
+  page's charts: each run keeps its series (GPU share, busiest thread,
+  waits, stalls, verdicts) while it is in the choice, also the running
+  game when another run is looked at; back on it, the charts show what
+  came before, with a gap for the time it was not followed.
 
 ## 2026-12-08
 
