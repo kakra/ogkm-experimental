@@ -1,0 +1,49 @@
+#!/usr/bin/env bpftrace
+// Counts the sysmem allocations of nv_alloc_pages() by process, contiguity,
+// page size and result. Shows whether client sysmem is allocated with 4 KB
+// pages from the start, or only after failed 2 MB / 64 KB attempts that
+// sysmemConstruct() retried with smaller pages.
+//
+// The page size becomes the allocation order (4 KB = order 0, 64 KB = 4,
+// 2 MB = 9; see docs/driver-internals.md). nv_alloc_pages() is in the
+// kernel-open OS layer and can be probed; the RM core cannot.
+//
+//   NV_STATUS nv_alloc_pages(nv, page_count, page_size, contiguous, ...)
+//
+// Calls with page size 0 that are not contiguous are not counted.
+//
+// Run as root, stop with Ctrl+C to print the maps:
+//   bpftrace -o <log> tools/trace/nv-sysmem-pagesize.bt
+
+kprobe:nvidia:nv_alloc_pages
+{
+	@psz[tid] = arg2;
+	@cnt[tid] = arg1;
+	@contig[tid] = arg3;
+}
+
+kretprobe:nvidia:nv_alloc_pages
+/@psz[tid] != 0 || @contig[tid] != 0/
+{
+	$ok = retval == 0 ? "ok" : "fail";
+	$ct = @contig[tid] ? "contig" : "noncontig";
+	@calls[comm, $ct, @psz[tid], $ok] = count();
+	@pages[comm, $ct, @psz[tid], $ok] = sum(@cnt[tid]);
+	$d = delete(@psz[tid]);
+	$d = delete(@cnt[tid]);
+	$d = delete(@contig[tid]);
+}
+
+kretprobe:nvidia:nv_alloc_pages
+/@psz[tid] == 0 && @contig[tid] == 0/
+{
+	$d = delete(@psz[tid]);
+	$d = delete(@cnt[tid]);
+	$d = delete(@contig[tid]);
+}
+
+END
+{
+	printf("\n@calls[comm, contiguity, page size, result]\n");
+	printf("@pages[...] = sum of the page counts passed in (CPU pages)\n");
+}
