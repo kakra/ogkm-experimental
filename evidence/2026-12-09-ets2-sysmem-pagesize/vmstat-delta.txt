@@ -1,0 +1,64 @@
+# vmstat delta ETS2 run 2026-12-09: before (22:55:21 CET, min 1266 since boot)
+#   -> after (23:31:33 CET, min 1302); window 36 min 12 s (2172 s).
+# Kernel 7.3.8-gentoo #3 (zswap writeback-movable patch), vm.workingset_protection=0.
+# MangoHud log of the game covers 22:58:18-23:31:01 inside this window.
+counter                                    before         after          delta    MiB(4K)
+zswpout                                  12551907       12733740        +181833      710.3
+zswpin                                    3390793        3405976         +15183       59.3
+zswpwb                                    9150679        9173863         +23184       90.6
+pswpout                                   9150679        9173863         +23184       90.6
+pswpin                                   14736692       14764018         +27326      106.7
+workingset_refault_anon                  27289961       27356653         +66692      260.5
+workingset_refault_file                  22413044       24521022       +2107978     8234.3
+workingset_activate_anon                  2214241        2220115          +5874       22.9
+workingset_activate_file                   178944         190190         +11246       43.9
+workingset_restore_anon                   4396891        4411053         +14162       55.3
+workingset_restore_file                    880464         984180        +103716      405.1
+workingset_nodereclaim                     555244         606280         +51036      199.4
+pgsteal_kswapd                           49672082       50996348       +1324266     5172.9
+pgsteal_direct                           48108473       51624418       +3515945    13734.2
+pgscan_kswapd                            50530695       51906391       +1375696     5373.8
+pgscan_direct                            61987077       65653907       +3666830    14323.6
+pgsteal_anon                             28375808       28675913        +300105     1172.3
+pgsteal_file                             69404747       73944853       +4540106    17734.8
+pgscan_anon                              38707588       39166394        +458806     1792.2
+pgscan_file                              73810184       78393904       +4583720    17905.2
+pgrefill                                 83299048       86035070       +2736022    10687.6
+pgmajfault                                5677195        5699373         +22178       86.6
+allocstall_normal                          129897         143023         +13126          -
+allocstall_movable                         138246         185042         +46796          -
+allocstall_dma32                                0              0             +0          -
+compact_stall                                1184           1186             +2          -
+compact_fail                                   26             26             +0          -
+compact_success                              1158           1160             +2          -
+compact_daemon_wake                        190834         207560         +16726          -
+compact_migrate_scanned                1414542445     1460592855      +46050410   179884.4
+compact_free_scanned                    576113782      584408247       +8294465    32400.3
+compact_isolated                         17249159       17625871        +376712     1471.5
+pgmigrate_success                         8300871        8480515        +179644      701.7
+pgmigrate_fail                             161496         164831          +3335       13.0
+direct_map_level2_splits                    13926          14292           +366          -
+direct_map_level3_splits                       28             28             +0          -
+thp_fault_alloc                               514            514             +0          -
+thp_fault_fallback                              0              0             +0          -
+thp_collapse_alloc                              0              0             +0          -
+thp_split_page                                  0              0             +0          -
+thp_swpout                                      0              0             +0          -
+swap_ra                                  12655987       12681750         +25763      100.6
+swap_ra_hit                              12562471       12585376         +22905       89.5
+pgalloc_normal                          693639856      760268882      +66629026   260269.6
+pgalloc_dma32                            48081131       50155829       +2074698     8104.3
+nr_free_pages                             2143478        1758295        -385183    -1504.6
+nr_free_pages_blocks                         3584           8192          +4608       18.0
+nr_anon_pages                             2034733        1962895         -71838     -280.6
+nr_file_pages                             3016503        3205375        +188872      737.8
+nr_active_file                             214852         746287        +531435     2075.9
+nr_inactive_file                          2481200        2189938        -291262    -1137.7
+nr_active_anon                            1340049        1181051        -158998     -621.1
+nr_inactive_anon                           640445         680714         +40269      157.3
+nr_slab_reclaimable                        243186         296823         +53637      209.5
+nr_slab_unreclaimable                      173159         174789          +1630        6.4
+nr_shmem                                   136601         143266          +6665       26.0
+
+# All thp_* counters: delta 0. zswpwb == pswpout (also cumulatively since boot): every swap-out went through zswap writeback.
+# allocstall_* are global direct reclaim only; pgsteal/pgscan_direct also include memcg reclaim.

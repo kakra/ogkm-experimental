@@ -1,0 +1,40 @@
+tools/trace/nv-sysmem-pagesize.bt:24:2-20: WARNING: Return value discarded.
+    delete(@psz[tid]); delete(@cnt[tid]); delete(@contig[tid]);
+    ~~~~~~~~~~~~~~~~~~
+tools/trace/nv-sysmem-pagesize.bt:24:21-39: WARNING: Return value discarded.
+    delete(@psz[tid]); delete(@cnt[tid]); delete(@contig[tid]);
+                       ~~~~~~~~~~~~~~~~~~
+tools/trace/nv-sysmem-pagesize.bt:24:40-60: WARNING: Return value discarded.
+    delete(@psz[tid]); delete(@cnt[tid]); delete(@contig[tid]);
+                                          ~~~~~~~~~~~~~~~~~~~~
+tools/trace/nv-sysmem-pagesize.bt:30:2-20: WARNING: Return value discarded.
+    delete(@psz[tid]); delete(@cnt[tid]); delete(@contig[tid]);
+    ~~~~~~~~~~~~~~~~~~
+tools/trace/nv-sysmem-pagesize.bt:30:21-39: WARNING: Return value discarded.
+    delete(@psz[tid]); delete(@cnt[tid]); delete(@contig[tid]);
+                       ~~~~~~~~~~~~~~~~~~
+tools/trace/nv-sysmem-pagesize.bt:30:40-60: WARNING: Return value discarded.
+    delete(@psz[tid]); delete(@cnt[tid]); delete(@contig[tid]);
+                                          ~~~~~~~~~~~~~~~~~~~~
+
+@calls[comm, contiguity, page_size, result] / @pages = sum of 4K pages
+
+
+@calls[plasmashell, noncontig, 4096, ok]: 1
+@calls[dxvk-shader-n, noncontig, 4096, ok]: 2
+@calls[xalia.exe, noncontig, 4096, ok]: 3
+@calls[explorer.exe, contig, 4096, ok]: 8
+@calls[dxvk-submit, noncontig, 4096, ok]: 14
+@calls[explorer.exe, noncontig, 4096, ok]: 20
+@calls[dxvk-cs, noncontig, 4096, ok]: 30
+@calls[eurotrucks2.exe, contig, 4096, ok]: 66
+@calls[eurotrucks2.exe, noncontig, 4096, ok]: 237
+@pages[xalia.exe, noncontig, 4096, ok]: 3
+@pages[explorer.exe, contig, 4096, ok]: 40
+@pages[eurotrucks2.exe, contig, 4096, ok]: 330
+@pages[explorer.exe, noncontig, 4096, ok]: 838
+@pages[plasmashell, noncontig, 4096, ok]: 1024
+@pages[dxvk-shader-n, noncontig, 4096, ok]: 2048
+@pages[dxvk-submit, noncontig, 4096, ok]: 14656
+@pages[dxvk-cs, noncontig, 4096, ok]: 346240
+@pages[eurotrucks2.exe, noncontig, 4096, ok]: 849899
