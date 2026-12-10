@@ -7,6 +7,18 @@ numbers refer to `patches/<release>/README.md`.
 
 Fork branch `ogkm/620.85.02`, 175 patches on the upstream tag `620.85.02`.
 
+### 2026-12-08: NVIDIA sysmem pages in Movable pageblocks measured (175)
+
+Head `44d310d9`, no patch changed.
+[analysis/2026-12-08-sysmem-pageblock-mixing.md](analysis/2026-12-08-sysmem-pageblock-mixing.md)
+measures with `page_owner` where the unmovable pages in Movable pageblocks
+come from: after 45 minutes of ETS2, 846 MiB of NVIDIA sysmem in 12,251
+blocks, all order 0. Every sysmem allocation of a second session used
+4 KB pages although `RmEnableLargePageSizeSysmemDefault=1` was set. The
+analysis lists options for bundling these pages; none is implemented.
+New tools: `tools/trace/page-owner-mixed.py`,
+`tools/trace/nv-sysmem-pagesize.bt`, `tools/trace/nv-sysmem-pageattr.bt`.
+
 ### 2026-12-08: CVE-2026-65152 checked against the series (175)
 
 Head `44d310d9`, no patch changed. The read-only memory hardening that

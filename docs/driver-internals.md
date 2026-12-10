@@ -47,7 +47,13 @@ series, 85 of 140 patches touch `src/`.
   `NVOS32_ATTR_PAGE_SIZE_DEFAULT` in stock drivers. Explicit BIG/HUGE requests
   fail as soon as no block of that order is free (patch 0074 of the 620.70.06
   series changes this). On GA102, `bSysmemPageSizeDefaultAllowLargePages` is
-  false, so only explicit requests use large pages.
+  false, so only explicit requests use large pages. The registry key
+  `RmEnableLargePageSizeSysmemDefault=1` sets it, but in an ETS2 session
+  with the key set every client sysmem allocation still used 4 KB pages
+  (`analysis/2026-12-08-sysmem-pageblock-mixing.md`).
+- Client sysmem in 4 KB pages is order 0 and unmovable. When VRAM
+  overflows, the page allocator spreads hundreds of MB of it over the
+  Movable pageblocks, which compaction then cannot empty.
 - `nv_compute_gfp_mask()` sets `__GFP_RETRY_MAYFAIL` for every order. For
   order > 3 this does not avoid the OOM killer (it is never invoked there), it
   makes the page allocator retry reclaim and compaction before failing.
