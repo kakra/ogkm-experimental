@@ -239,6 +239,64 @@ private slots:
         QVERIFY(!ranks(frames, first));
     }
 
+    // A run chosen by hand holds while it runs. An ended run chosen by
+    // hand is a look back, also while another application runs; the next
+    // application that starts is followed again.
+    void anEndedChoiceLetsTheNextApplicationIn()
+    {
+        QTemporaryDir dir;
+        FrameRecorder frames(dir.path().toStdString());
+        Spinner oldProcess("old-main");
+        Writer old(dir.path(), oldProcess.pid, processStartTime(oldProcess.pid), 0, "eurotrucks2.exe");
+        QVERIFY(old.h);
+        int64_t now = present(frames, old, 1);
+        old.remove();
+        oldProcess.stop();
+        frames.scan(now);
+        const FrameClient *ended = frames.selected();
+        QVERIFY(ended && ended->ended);
+
+        Spinner runningProcess("running-main");
+        Writer running(dir.path(), runningProcess.pid, processStartTime(runningProcess.pid), 0,
+                       "EliteDangerous64.exe");
+        QVERIFY(running.h);
+        now = present(frames, running, 1);
+        QCOMPARE(frames.selected()->pid, runningProcess.pid);
+
+        // The look back holds while the other application presents.
+        frames.select(ended);
+        now = present(frames, running, 2);
+        QCOMPARE(frames.selected()->pid, ended->pid);
+
+        // A run chosen by hand holds while it runs, against a newer one.
+        for (const auto &c : frames.clients().clients()) {
+            if (c->pid == runningProcess.pid)
+                frames.select(c.get());
+        }
+        Spinner newerProcess("newer-main");
+        Writer newer(dir.path(), newerProcess.pid, processStartTime(newerProcess.pid), 0, "Newer.exe");
+        QVERIFY(newer.h);
+        newer.frames(now, 25, 10'000'000);
+        now = present(frames, running, 1);
+        QCOMPARE(frames.selected()->pid, runningProcess.pid);
+
+        // It ended: the newer application is followed.
+        running.remove();
+        runningProcess.stop();
+        now = present(frames, newer, 1);
+        QCOMPARE(frames.selected()->pid, newerProcess.pid);
+
+        // Back to an ended run, then a new application starts: followed.
+        frames.select(ended);
+        now = present(frames, newer, 1);
+        QCOMPARE(frames.selected()->pid, ended->pid);
+        Spinner nextProcess("next-main");
+        Writer next(dir.path(), nextProcess.pid, processStartTime(nextProcess.pid), 0, "Next.exe");
+        QVERIFY(next.h);
+        now = present(frames, next, 1);
+        QCOMPARE(frames.selected()->pid, nextProcess.pid);
+    }
+
     // While the chosen application loads without frames: the gap is in
     // the inputs and the views, and there is no verdict.
     void aGapHasNoVerdict()

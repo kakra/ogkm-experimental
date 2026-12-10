@@ -18,6 +18,12 @@ written, also covers everything gpuwatch had before.
   Simulator 2 under the name of an ended Elite Dangerous) until another
   application presented frames. It now shows no verdict and an empty
   thread table for it.
+- An application chosen by hand no longer keeps the choice after it
+  ended: gpuwatch followed no application started later until it was
+  restarted, and after a look back at an ended run the Frames and
+  Bottleneck pages stayed on it. A choice now holds while the chosen
+  application runs; an ended one chosen to look back holds until the
+  next application starts.
 
 ## 2026-12-08
 

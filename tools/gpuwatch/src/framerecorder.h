@@ -28,7 +28,8 @@ public:
     const FrameClients &clients() const { return m_clients; }
 
     // Looks for new and ended applications, about once a second, and
-    // chooses the newest unless the user chose one that is still there.
+    // chooses the newest unless the user chose one that still runs, or
+    // chose an ended one and no application started since.
     void scan(int64_t now_ns);
     // The application the user chose; null goes back to the newest.
     void select(const FrameClient *client);
@@ -118,6 +119,10 @@ private:
     int m_pid = 0;
     uint64_t m_start = 0;
     bool m_picked = false;
+    // Picked when it had already ended, and the latest start of a client
+    // then: a client started later ends the look back.
+    bool m_pickedEnded = false;
+    uint64_t m_pickedNewest = 0;
     uint64_t m_selection = 0;
     int64_t m_endedAt = 0;
     SeriesStore m_fps, m_frameTime, m_gpuTime, m_gaps, m_busiest, m_processCpu;

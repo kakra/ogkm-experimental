@@ -31,12 +31,20 @@ void FrameRecorder::scan(int64_t now)
 
 void FrameRecorder::choose()
 {
-    // The newest presenting client, unless the user picked one that is
-    // still there.
+    // The newest presenting client, unless the user picked one: a running
+    // one holds while it runs; an ended one, a look back, until a client
+    // starts that wasn't there when it was picked.
     const auto &clients = m_clients.clients();
     const FrameClient *chosen = selected();
-    if (chosen && m_picked)
-        return;
+    if (chosen && m_picked) {
+        if (!chosen->ended)
+            return;
+        if (m_pickedEnded && std::none_of(clients.begin(), clients.end(), [&](const auto &c) {
+                return !c->ended && c->startTime > m_pickedNewest;
+            }))
+            return;
+        m_picked = false;
+    }
     const FrameClient *newest = nullptr;
     for (const auto &c : clients) {
         // The most recently started process, not the one found last.
@@ -58,6 +66,10 @@ void FrameRecorder::choose()
 void FrameRecorder::select(const FrameClient *client)
 {
     m_picked = client != nullptr;
+    m_pickedEnded = client && client->ended;
+    m_pickedNewest = 0;
+    for (const auto &c : m_clients.clients())
+        m_pickedNewest = std::max(m_pickedNewest, c->startTime);
     const int pid = client ? client->pid : 0;
     const uint64_t start = client ? client->startTime : 0;
     if (pid != m_pid || start != m_start) {
