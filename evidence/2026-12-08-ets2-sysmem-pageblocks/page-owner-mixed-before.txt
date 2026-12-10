@@ -1,0 +1,38 @@
+mixed pages: 93184 (364 MiB)
+
+origin                       pages     MiB  blocks  top comms
+slab                         40290   157.4    2503  systemd-tmpfile 34647, Thread (pooled) 1173, akonadi_maildir 668
+btrfs                        21182    82.7     360  syncthing 12087, Thread (pooled) 2624, akonadi_maildir 1840
+other:xfs_buf_alloc_folio     14254    55.7    1949  systemd-tmpfile 14088, ThreadPoolForeg 78, kwin_wayland 64
+other:do_read_cache_folio     11477    44.8     460  ldconfig 5847, granian asginl  1673, python3 956
+nvidia sysmem                 1804     7.0      23  gpu_encoder_hel 1328, ksplashqml 143, Chrome_InProcGp 137
+page cache                    1519     5.9     150  (udev-worker) 417, ldconfig 195, claude-desktop 123
+page tables                    648     2.5      55  claude-desktop 216, ThreadPoolForeg 102, chrome 95
+kernel stack                   632     2.5      35  ThreadPoolForeg 275, claude-desktop 116, kthreadd 32
+nvidia other                   474     1.9      47  kwin_wayland 173, gpu_encoder_hel 106, claude-desktop 65
+bcache                         399     1.6       9  kworker/u82:140 132, kworker/u81:10 132, bch_btrchk[2] 128
+other:register_early_stack       256     1.0       4  swapper 256
+other:shmem_alloc_and_add_folio        98     0.4       4  kwin_wayland 66, (udev-worker) 32
+other:i915_gem_object_get_pages_internal        90     0.4       7  Chrome_InProcGp 32, chrome 32, kwin_wayland 20
+other:pcpu_populate_chunk        27     0.1       8  kworker/12:1 16, kworker/9:1 5, kworker/4:1 4
+other:io_create_region          16     0.1       4  DelayedTaskSche 8, claude-desktop 8
+other:skb_page_frag_refill         8     0.0       1  IPC:CSteamEngin 8
+other:__vmalloc_node_range_noprof         3     0.0       2  (systemd-machi) 2, scx_lavd 1
+other:anon_pipe_prefill_and_lock         3     0.0       2  AdmHelper 2, claude-desktop 1
+other:pgd_alloc                  2     0.0       2  ThreadPoolSingl 2
+other:register_dummy_stack         2     0.0       2  gpu_encoder_hel 1, vulkandriverque 1
+
+mixed pages by allocation minute since boot (top origins):
+    0 min  btrfs 16429, other:do_read_cache_folio 7842, slab 2537, page cache 1059
+    1 min  btrfs 3096, slab 1637, other:do_read_cache_folio 964, page cache 80
+    2 min  other:do_read_cache_folio 1510, nvidia sysmem 1336, slab 588, kernel stack 263
+    3 min  other:do_read_cache_folio 788, slab 448, btrfs 428, page cache 289
+    4 min  btrfs 910, slab 274, page tables 269, kernel stack 181
+    5 min  slab 34806, other:xfs_buf_alloc_folio 14092, btrfs 56, nvidia other 18
+    6 min  btrfs 20
+   13 min  other:do_read_cache_folio 2
+   15 min  page cache 1
+   16 min  other:do_read_cache_folio 263
+   17 min  other:do_read_cache_folio 1
+   19 min  other:do_read_cache_folio 1
+   20 min  other:do_read_cache_folio 2

@@ -1,0 +1,113 @@
+mixed pages: 368920 (1441 MiB)
+
+origin                       pages     MiB  blocks  top comms
+nvidia sysmem               221403   864.9   12522  dxvk-cs 146805, eurotrucks2.exe 42749, fossilize_repla 16952
+btrfs                        40946   159.9     975  syncthing 18726, pool-0 3056, Thread (pooled) 2640
+other:swap_cache_alloc_folio     30112   117.6    8717  kswapd0 8041, mangohud-nvidia 3018, audio_client_ma 2572
+page cache                   21402    83.6     719  eurotrucks2.exe 13797, hash_writeback 2244, baloo_file_extr 1152
+slab                         20339    79.4    2218  ksmd 5170, systemd-tmpfile 4003, kswapd0 3039
+bcache                        9732    38.0     149  kworker/u81:6 402, kworker/u82:26 390, kworker/u81:14 388
+other:do_anonymous_page       9184    35.9     212  eurotrucks2.exe 4997, ThreadPoolForeg 961, CacheCleaner-Th 685
+nvidia other                  7030    27.5    2036  ThreadPoolSingl 3033, eurotrucks2.exe 1538, dxvk-cs 1076
+page tables                   2010     7.9     380  eurotrucks2.exe 317, chrome 283, claude-desktop 263
+kernel stack                  1282     5.0     133  ThreadPoolForeg 391, claude-desktop 133, kthreadd 118
+other:xfs_buf_alloc_folio      1071     4.2     190  ThreadPoolForeg 1000, kworker/6:1 8, akonadi_ical_re 8
+other:do_wp_page               856     3.3     118  eurotrucks2.exe 602, chrome 56, QtWebEngineProc 50
+other:do_read_cache_folio       667     2.6     185  plasmashell 165, kwin_wayland 158, quasselcore 118
+other:swap_cluster_alloc_table.part.0       646     2.5     431  kswapd0 413, mangohud-nvidia 35, eurotrucks2.exe 28
+other:shmem_alloc_and_add_folio       572     2.2      88  kwin_wayland 343, wine64 98, Compositor 40
+other:zs_malloc                472     1.8      61  kswapd0 470, ref_f5b36884000 2
+other:__vmalloc_node_range_noprof       309     1.2      24  opentrack 256, chrome 8, kworker/5:1 5
+other:skb_page_frag_refill       264     1.0      33  QNetworkAccessM 208, QThread 24, eurotrucks2.exe 16
+other:register_early_stack       128     0.5       2  swapper 128
+other:i915_gem_object_get_pages_internal       111     0.4      10  Chrome_InProcGp 32, chrome 32, kwin_wayland 20
+other:do_fault                  92     0.4      32  steamwebhelper 19, QtWebEngineProc 13, kwin_wayland 10
+other:pcpu_populate_chunk        87     0.3      42  kworker/11:1 26, kworker/10:0 25, kworker/9:0 14
+other:register_dummy_stack        50     0.2      14  systemd-journal 4, nv-probe-0000:0 4, Thread-13 4
+other:dma_direct_alloc          50     0.2      17  kswapd0 33, kworker/6:2H 7, kworker/8:1H 4
+other:___kmalloc_large_node        44     0.2       3  kworker/13:1 32, (udev-worker) 4, modprobe 4
+
+mixed pages by allocation minute since boot (top origins):
+    0 min  btrfs 23586, slab 2162, bcache 1136, page cache 1115
+    1 min  btrfs 4300, slab 1679, page cache 289, other:do_anonymous_page 112
+    2 min  nvidia sysmem 1699, slab 1121, kernel stack 369, page tables 365
+    3 min  btrfs 1994, slab 1175, page cache 477, kernel stack 220
+    4 min  btrfs 1852, other:do_anonymous_page 817, slab 596, page tables 363
+    5 min  slab 4399, btrfs 86, nvidia other 24, page tables 23
+    6 min  other:do_anonymous_page 442, slab 341, btrfs 282, page cache 13
+    7 min  slab 489, btrfs 459, other:do_anonymous_page 286, page cache 48
+    8 min  slab 289, btrfs 34, other:do_anonymous_page 34, other:register_dummy_stack 4
+    9 min  btrfs 71, slab 57, other:do_anonymous_page 54, page cache 24
+   10 min  btrfs 359, slab 328, page cache 17, other:do_anonymous_page 15
+   11 min  slab 337, btrfs 42, other:do_anonymous_page 27, page cache 12
+   12 min  slab 200, btrfs 13, other:do_anonymous_page 10, page cache 6
+   13 min  slab 238, other:do_anonymous_page 28, btrfs 17, nvidia other 5
+   14 min  slab 358, btrfs 17, other:pcpu_populate_chunk 10, page cache 8
+   15 min  slab 435, page cache 74, other:do_anonymous_page 56, btrfs 28
+   16 min  nvidia other 47, other:do_anonymous_page 36, slab 24, nvidia sysmem 20
+   17 min  nvidia sysmem 1205, slab 12, other:skb_page_frag_refill 8, nvidia other 8
+   18 min  other:do_anonymous_page 79, kernel stack 4, slab 3, page cache 2
+   19 min  btrfs 6, other:__vmalloc_node_range_noprof 5, other:do_anonymous_page 5, kernel stack 4
+   20 min  slab 210, page tables 78, other:do_anonymous_page 59, page cache 37
+   21 min  page tables 112, btrfs 66, other:do_anonymous_page 53, slab 34
+   22 min  nvidia sysmem 19281, slab 588, nvidia other 345, btrfs 129
+   23 min  other:swap_cache_alloc_folio 1002, slab 504, bcache 128, other:do_read_cache_folio 52
+   24 min  nvidia sysmem 320, slab 78, page cache 62, btrfs 21
+   25 min  btrfs 121, page tables 14, page cache 6, slab 6
+   26 min  btrfs 329, page cache 26, nvidia other 22, other:do_anonymous_page 10
+   27 min  other:swap_cache_alloc_folio 1075, btrfs 210, slab 180, bcache 129
+   28 min  nvidia sysmem 87, nvidia other 60, other:xfs_buf_alloc_folio 20, other:swap_cluster_alloc_table.part.0 11
+   29 min  bcache 256, slab 112, page cache 103, other:swap_cache_alloc_folio 55
+   30 min  slab 53, other:swap_cache_alloc_folio 51, btrfs 21, other:do_anonymous_page 13
+   31 min  btrfs 214, page cache 114, slab 66, other:do_anonymous_page 12
+   32 min  page cache 459, nvidia other 16, other:do_anonymous_page 7, btrfs 5
+   33 min  bcache 128, slab 48, page cache 7, other:do_anonymous_page 4
+   34 min  slab 192, btrfs 60, kernel stack 28, other:xfs_buf_alloc_folio 20
+   35 min  btrfs 16, other:do_anonymous_page 12, page tables 7, other:do_wp_page 2
+   36 min  bcache 128, other:do_anonymous_page 20, page tables 6, slab 4
+   37 min  other:do_anonymous_page 20, nvidia other 16, page cache 9, btrfs 1
+   38 min  other:do_anonymous_page 12, other:do_wp_page 1, page tables 1, other:swap_cache_alloc_folio 1
+   39 min  other:do_anonymous_page 19, other:shmem_alloc_and_add_folio 2, page tables 1, page cache 1
+   40 min  bcache 128, other:swap_cache_alloc_folio 108, other:do_anonymous_page 28, slab 8
+   41 min  bcache 416, other:do_anonymous_page 10, btrfs 2
+   42 min  nvidia sysmem 44268, bcache 798, other:swap_cache_alloc_folio 530, page cache 106
+   43 min  page cache 60, other:do_anonymous_page 22, nvidia other 12, other:do_read_cache_folio 12
+   44 min  other:do_anonymous_page 13, btrfs 2, page tables 1, other:do_wp_page 1
+   45 min  bcache 256, other:shmem_alloc_and_add_folio 10, other:do_anonymous_page 6, page cache 5
+   46 min  nvidia other 989, other:do_anonymous_page 648, other:__vmalloc_node_range_noprof 256, other:do_wp_page 189
+   47 min  other:swap_cache_alloc_folio 1855, other:do_anonymous_page 1439, nvidia other 612, other:do_wp_page 420
+   48 min  nvidia sysmem 74410, other:do_anonymous_page 2007, nvidia other 1100, other:swap_cache_alloc_folio 236
+   49 min  nvidia sysmem 1285, other:do_anonymous_page 198, nvidia other 56, page tables 14
+   50 min  other:do_anonymous_page 154, bcache 129, page cache 60, btrfs 41
+   51 min  other:do_anonymous_page 409, slab 32, other:xfs_buf_alloc_folio 27, page tables 11
+   52 min  other:do_anonymous_page 167, bcache 128, nvidia other 102, nvidia sysmem 52
+   53 min  other:do_anonymous_page 153, page cache 1, page tables 1
+   54 min  bcache 262, slab 50, other:do_anonymous_page 19, page cache 14
+   55 min  bcache 262, slab 185, other:do_anonymous_page 74, page cache 33
+   56 min  slab 296, bcache 132, other:do_anonymous_page 60, page cache 18
+   57 min  slab 269, other:do_anonymous_page 66, bcache 31, page cache 19
+   58 min  slab 492, other:swap_cache_alloc_folio 368, bcache 290, other:zs_malloc 146
+   59 min  slab 147, other:do_anonymous_page 43, btrfs 12, other:zs_malloc 10
+   60 min  nvidia sysmem 6619, other:swap_cache_alloc_folio 4245, bcache 1054, other:do_anonymous_page 241
+   61 min  bcache 782, other:xfs_buf_alloc_folio 67, slab 44, btrfs 17
+   62 min  nvidia other 2717, page cache 277, bcache 274, nvidia sysmem 120
+   63 min  nvidia sysmem 71536, slab 2212, other:swap_cache_alloc_folio 539, other:zs_malloc 190
+   64 min  other:swap_cache_alloc_folio 1733, bcache 176, btrfs 171, page cache 143
+   65 min  bcache 1040, other:xfs_buf_alloc_folio 83, btrfs 77, page cache 69
+   66 min  other:xfs_buf_alloc_folio 85, other:swap_cluster_alloc_table.part.0 18, nvidia other 13, other:do_anonymous_page 9
+   67 min  other:xfs_buf_alloc_folio 53, other:do_read_cache_folio 19, other:do_anonymous_page 16, nvidia other 10
+   68 min  page cache 159, other:swap_cache_alloc_folio 57, other:xfs_buf_alloc_folio 39, other:do_anonymous_page 6
+   69 min  bcache 525, btrfs 147, page cache 78, other:xfs_buf_alloc_folio 48
+   70 min  btrfs 367, bcache 128, kernel stack 36, other:xfs_buf_alloc_folio 25
+   71 min  nvidia sysmem 64, nvidia other 51, other:xfs_buf_alloc_folio 40, btrfs 11
+   72 min  btrfs 59, nvidia other 24, other:do_anonymous_page 15, other:xfs_buf_alloc_folio 13
+   73 min  other:swap_cache_alloc_folio 17883, other:swap_cluster_alloc_table.part.0 196, page cache 37, nvidia other 21
+   74 min  bcache 137, other:xfs_buf_alloc_folio 60, nvidia other 16, kernel stack 4
+   75 min  bcache 133, other:xfs_buf_alloc_folio 30, kernel stack 12, nvidia other 9
+   76 min  page cache 10227, btrfs 64, other:xfs_buf_alloc_folio 28, nvidia other 25
+   77 min  page cache 3862, bcache 14, other:swap_cache_alloc_folio 11, kernel stack 8
+   78 min  page cache 1937, bcache 271, slab 55, nvidia other 32
+   79 min  btrfs 4860, page cache 738, other:swap_cache_alloc_folio 219, bcache 128
+   80 min  page cache 5, other:swap_cache_alloc_folio 4, other:do_anonymous_page 2, btrfs 2
+   81 min  btrfs 16
+   82 min  btrfs 112, page cache 64, other:do_anonymous_page 1

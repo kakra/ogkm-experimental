@@ -1,0 +1,49 @@
+mixed pages: 115501 (451 MiB)
+
+origin                       pages     MiB  blocks  top comms
+slab                         46739   182.6    2981  systemd-tmpfile 40629, Thread (pooled) 1191, akonadi_maildir 708
+btrfs                        26076   101.9     487  syncthing 12267, Thread (pooled) 2688, libuv-worker 2086
+other:xfs_buf_alloc_folio     14831    57.9    2018  systemd-tmpfile 14648, ThreadPoolForeg 91, kwin_wayland 64
+other:do_read_cache_folio     11504    44.9     466  ldconfig 5866, granian asginl  1673, python3 957
+page cache                    6966    27.2     266  CacheCleaner-Th 1203, journalctl 743, syncthing 456
+other:do_anonymous_page       4130    16.1     101  ThreadPoolForeg 1031, chrome 624, CacheCleaner-Th 595
+nvidia sysmem                 1914     7.5      25  gpu_encoder_hel 1368, ksplashqml 143, Chrome_InProcGp 137
+page tables                    763     3.0      60  claude-desktop 248, ThreadPoolForeg 132, chrome 102
+kernel stack                   707     2.8      40  ThreadPoolForeg 291, claude-desktop 128, chrome 44
+nvidia other                   512     2.0      52  kwin_wayland 173, gpu_encoder_hel 109, claude-desktop 65
+bcache                         399     1.6       9  kworker/u82:140 132, kworker/u81:10 132, bch_btrchk[2] 128
+other:register_early_stack       256     1.0       4  swapper 256
+other:shmem_alloc_and_add_folio       253     1.0      41  kwin_wayland 66, Compositor 59, ThreadPoolForeg 45
+other:do_wp_page               127     0.5      35  chrome 56, claude-desktop 21, ThreadPoolForeg 21
+other:do_fault                 110     0.4      31  Discord 33, claude-desktop 29, exe 22
+other:i915_gem_object_get_pages_internal       106     0.4       8  Chrome_InProcGp 32, chrome 32, kwin_wayland 20
+other:___kmalloc_large_node        32     0.1       1  kworker/13:1 32
+other:pcpu_populate_chunk        28     0.1       9  kworker/12:1 16, kworker/9:1 5, kworker/4:1 4
+other:io_create_region          20     0.1       5  claude-desktop 12, DelayedTaskSche 8
+other:skb_page_frag_refill        16     0.1       2  IOCP Thread 0 p 8, IPC:CSteamEngin 8
+other:__vmalloc_node_range_noprof         5     0.0       3  (systemd-machi) 2, claude-desktop 2, scx_lavd 1
+other:anon_pipe_prefill_and_lock         3     0.0       2  AdmHelper 2, claude-desktop 1
+other:pgd_alloc                  2     0.0       2  ThreadPoolSingl 2
+other:register_dummy_stack         2     0.0       2  gpu_encoder_hel 1, vulkandriverque 1
+
+mixed pages by allocation minute since boot (top origins):
+    0 min  btrfs 16709, other:do_read_cache_folio 7842, slab 2553, page cache 1655
+    1 min  btrfs 3243, slab 1717, other:do_read_cache_folio 964, other:do_anonymous_page 523
+    2 min  other:do_read_cache_folio 1512, nvidia sysmem 1446, other:do_anonymous_page 1416, slab 813
+    3 min  other:do_read_cache_folio 809, btrfs 518, slab 499, page cache 470
+    4 min  btrfs 3951, page cache 985, other:do_anonymous_page 922, page tables 306
+    5 min  slab 40812, other:xfs_buf_alloc_folio 14652, btrfs 266, page cache 42
+    6 min  page cache 1664, other:do_anonymous_page 587, btrfs 576, other:shmem_alloc_and_add_folio 3
+    7 min  page cache 831, btrfs 58, other:do_anonymous_page 23
+    8 min  btrfs 33, page cache 12, other:do_anonymous_page 1, slab 1
+    9 min  btrfs 87, page cache 4, other:do_anonymous_page 2, other:do_wp_page 1
+   10 min  btrfs 149, page cache 74, slab 17, nvidia other 1
+   11 min  btrfs 9, other:do_anonymous_page 2, page cache 1
+   12 min  page cache 118, btrfs 29, other:do_anonymous_page 9
+   13 min  other:do_anonymous_page 24, btrfs 23, slab 20, other:do_read_cache_folio 2
+   14 min  other:do_anonymous_page 16, btrfs 7, page cache 1
+   15 min  page cache 5
+   16 min  other:do_read_cache_folio 263
+   17 min  other:do_read_cache_folio 1
+   19 min  other:do_read_cache_folio 1
+   20 min  other:do_read_cache_folio 2

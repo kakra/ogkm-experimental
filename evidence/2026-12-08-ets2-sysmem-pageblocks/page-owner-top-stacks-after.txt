@@ -1,0 +1,133 @@
+Records in the dump: 6849077
+
+######## nvidia sysmem (filter: non-movable pages in Movable blocks only) – 216438 records, 12 distinct stacks
+
+--- #1: 196308 records, 196308 pages. Example:
+Page allocated via order 0, mask 0x406dc0(GFP_KERNEL_ACCOUNT|__GFP_ZERO|__GFP_NOWARN|__GFP_RETRY_MAYFAIL), pid 25721, tgid 4952 (ThreadPoolSingl), ts 1027701757756 ns
+PFN 0x12c0 type Unmovable Block 9 type Movable Flags 0x4600000000200204(referenced|workingset|arch_2|zone=1)
+ get_page_from_freelist+0x120c/0x15d0
+ __alloc_frozen_pages_noprof+0x181/0x350
+ get_free_pages_noprof+0x18/0x50
+ nv_alloc_system_pages+0x1f0/0x610 [nvidia]
+ nv_alloc_pages+0x109/0x220 [nvidia]
+ osAllocPagesInternal+0x331/0x680 [nvidia]
+ memdescMapIommu+0x43d/0xc10 [nvidia]
+ memdescAlloc+0xac/0x3a0 [nvidia]
+ sysmemConstruct_IMPL+0x61f/0x1480 [nvidia]
+ __nvoc_objCreate_SystemMemory+0x10e/0x2a0 [nvidia]
+ __nvoc_objCreateDynamic+0x48/0x90 [nvidia]
+ resservResourceFactory+0x1bf/0x350 [nvidia]
+ rsAccessMaskFromArray+0x52b/0x970 [nvidia]
+ serverAllocResourceUnderLock+0x369/0x9f0 [nvidia]
+ serverAllocResource+0x3dc/0x620 [nvidia]
+ rmapiAllocWithSecInfo+0x1e7/0x420 [nvidia]
+Charged (via objcg) to memcg app-google\x2dchrome@<instance>.service
+
+--- #2: 8976 records, 8976 pages. Example:
+Page allocated via order 0, mask 0x40dc0(GFP_KERNEL|__GFP_ZERO|__GFP_COMP), pid 25721, tgid 4952 (ThreadPoolSingl), ts 1027703475689 ns
+PFN 0x1280 type Unmovable Block 9 type Movable Flags 0x4000000000000004(referenced|zone=1)
+ get_page_from_freelist+0x120c/0x15d0
+ __alloc_frozen_pages_noprof+0x181/0x350
+ alloc_pages_node_noprof+0x40/0x60
+ __change_page_attr_set_clr+0x1ba/0x1110
+ change_page_attr_set_clr+0x15a/0x650
+ _set_pages_array+0xe6/0x130
+ nv_alloc_system_pages+0x40a/0x610 [nvidia]
+ nv_alloc_pages+0x109/0x220 [nvidia]
+ osAllocPagesInternal+0x331/0x680 [nvidia]
+ memdescMapIommu+0x43d/0xc10 [nvidia]
+ memdescAlloc+0xac/0x3a0 [nvidia]
+ sysmemConstruct_IMPL+0x61f/0x1480 [nvidia]
+ __nvoc_objCreate_SystemMemory+0x10e/0x2a0 [nvidia]
+ __nvoc_objCreateDynamic+0x48/0x90 [nvidia]
+ resservResourceFactory+0x1bf/0x350 [nvidia]
+ rsAccessMaskFromArray+0x52b/0x970 [nvidia]
+
+--- #3: 8055 records, 8055 pages. Example:
+Page allocated via order 0, mask 0x406dc0(GFP_KERNEL_ACCOUNT|__GFP_ZERO|__GFP_NOWARN|__GFP_RETRY_MAYFAIL), pid 29810, tgid 29810 (fossilize_repla), ts 1331764588862 ns
+PFN 0x12b8 type Unmovable Block 9 type Movable Flags 0x4600000000000214(referenced|dirty|workingset|zone=1)
+ get_page_from_freelist+0x120c/0x15d0
+ __alloc_pages_slowpath.constprop.0+0x1da/0x1bf0
+ __alloc_frozen_pages_noprof+0x2d8/0x350
+ get_free_pages_noprof+0x18/0x50
+ nv_alloc_system_pages+0x1f0/0x610 [nvidia]
+ nv_alloc_pages+0x109/0x220 [nvidia]
+ osAllocPagesInternal+0x331/0x680 [nvidia]
+ memdescMapIommu+0x43d/0xc10 [nvidia]
+ memdescAlloc+0xac/0x3a0 [nvidia]
+ sysmemConstruct_IMPL+0x61f/0x1480 [nvidia]
+ __nvoc_objCreate_SystemMemory+0x10e/0x2a0 [nvidia]
+ __nvoc_objCreateDynamic+0x48/0x90 [nvidia]
+ resservResourceFactory+0x1bf/0x350 [nvidia]
+ rsAccessMaskFromArray+0x52b/0x970 [nvidia]
+ serverAllocResourceUnderLock+0x369/0x9f0 [nvidia]
+ serverAllocResource+0x3dc/0x620 [nvidia]
+Charged (via objcg) to memcg app-steam\x2dsilent@<instance>.service
+
+######## other (filter: non-movable pages in Movable blocks only) – 31668 records, 129 distinct stacks
+
+--- #1: 21282 records, 21282 pages. Example:
+Page allocated via order 0, mask 0x40cc0(GFP_KERNEL|__GFP_COMP), pid 2396, tgid 2396 (pipewire-pulse), ts 4385310561234 ns
+PFN 0xf6d4 type Unmovable Block 123 type Movable Flags 0x5000000000020628(uptodate|lru|workingset|owner_priv_1|swapbacked|zone=1)
+ get_page_from_freelist+0x120c/0x15d0
+ __alloc_pages_slowpath.constprop.0+0x1da/0x1bf0
+ __alloc_frozen_pages_noprof+0x2d8/0x350
+ __folio_alloc_noprof+0x17/0x40
+ swap_cache_alloc_folio+0x124/0x3f0
+ shrink_memcg_cb+0xa6/0x2a0
+ __list_lru_walk_one+0xe5/0x210
+ list_lru_walk_one+0x10/0x20
+ zswap_shrinker_scan+0x55/0x90
+ do_shrink_slab+0x12b/0x360
+ shrink_slab+0x2e2/0x4b0
+ shrink_one+0x106/0x240
+ shrink_node+0xbd7/0xed0
+ do_try_to_free_pages+0xbe/0x450
+ try_to_free_pages+0x11c/0x220
+ __alloc_pages_slowpath.constprop.0+0x8df/0x1bf0
+Page has been migrated, last migrate reason: compaction
+Charged to memcg app-steam-app227300-40835.scope
+
+--- #2: 5525 records, 5525 pages. Example:
+Page allocated via order 0, mask 0x40cc0(GFP_KERNEL|__GFP_COMP), pid 173, tgid 173 (kswapd0), ts 2865808976711 ns
+PFN 0x1a46c type Unmovable Block 210 type Movable Flags 0x5000000000020628(uptodate|lru|workingset|owner_priv_1|swapbacked|zone=1)
+ get_page_from_freelist+0x120c/0x15d0
+ __alloc_frozen_pages_noprof+0x181/0x350
+ __folio_alloc_noprof+0x17/0x40
+ swap_cache_alloc_folio+0x124/0x3f0
+ shrink_memcg_cb+0xa6/0x2a0
+ __list_lru_walk_one+0xe5/0x210
+ list_lru_walk_one+0x10/0x20
+ zswap_shrinker_scan+0x55/0x90
+ do_shrink_slab+0x12b/0x360
+ shrink_slab+0x2e2/0x4b0
+ shrink_one+0x106/0x240
+ shrink_node+0xbd7/0xed0
+ balance_pgdat+0x4c3/0xac0
+ kswapd+0x1c5/0x330
+ kthread+0xe3/0x120
+ ret_from_fork+0x176/0x260
+Page has been migrated, last migrate reason: compaction
+Charged to memcg app-org.kde.discover.notifier@<instance>.service
+
+--- #3: 2440 records, 2440 pages. Example:
+Page allocated via order 0, mask 0x40cc0(GFP_KERNEL|__GFP_COMP), pid 173, tgid 173 (kswapd0), ts 3883028799557 ns
+PFN 0x1b82c type Unmovable Block 220 type Movable Flags 0x5000000000020a38(uptodate|dirty|lru|workingset|owner_2|swapbacked|zone=1)
+ get_page_from_freelist+0x120c/0x15d0
+ __alloc_pages_slowpath.constprop.0+0x1da/0x1bf0
+ __alloc_frozen_pages_noprof+0x2d8/0x350
+ __folio_alloc_noprof+0x17/0x40
+ swap_cache_alloc_folio+0x124/0x3f0
+ shrink_memcg_cb+0xa6/0x2a0
+ __list_lru_walk_one+0xe5/0x210
+ list_lru_walk_one+0x10/0x20
+ zswap_shrinker_scan+0x55/0x90
+ do_shrink_slab+0x12b/0x360
+ shrink_slab+0x2e2/0x4b0
+ shrink_one+0x106/0x240
+ shrink_node+0xbd7/0xed0
+ balance_pgdat+0x4c3/0xac0
+ kswapd+0x1c5/0x330
+ kthread+0xe3/0x120
+Page has been migrated, last migrate reason: compaction
+Charged to memcg syncthing@<instance>.service
