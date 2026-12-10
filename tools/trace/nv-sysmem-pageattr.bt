@@ -1,0 +1,85 @@
+#!/usr/bin/env bpftrace
+// Which page size attribute does the user space driver request for system
+// memory (class NV01_MEMORY_SYSTEM 0x3e) and video memory
+// (NV01_MEMORY_LOCAL_USER 0x40), and what does RM return for sysmem
+// allocations through NV_ESC_RM_VID_HEAP_CONTROL? Complements
+// nv-sysmem-pagesize.bt: an explicit 4KB request bypasses the large-page
+// default that RmEnableLargePageSizeSysmemDefault=1 enables.
+//
+// RM itself cannot be probed, so this reads the arguments of the ioctl
+// syscall tracepoints (NV_ESC_RM_ALLOC 0x2b, NV_ESC_RM_VID_HEAP_CONTROL 0x4a).
+// It does not follow NV_ESC_IOCTL_XFER_CMD.
+//
+// NVOS21/NVOS64_PARAMETERS: hClass @12, pAllocParms @16
+// NV_MEMORY_ALLOCATION_PARAMS: attr @24, attr2 @28, size @64
+// NVOS32_ATTR_PAGE_SIZE 24:23 (0 default, 1 4KB, 2 big, 3 huge)
+// NVOS32_ATTR_LOCATION  26:25 (0 vidmem, 1 pci = sysmem, 3 any)
+// Offsets from the 620.85.02 headers (nvos.h).
+//
+// The "Addrspace mismatch" warnings of bpftrace 0.26 are harmless.
+// Run as root, stop with Ctrl+C to print the maps:
+//   bpftrace -o <log> tools/trace/nv-sysmem-pageattr.bt
+
+tracepoint:syscalls:sys_enter_ioctl
+/((args.cmd >> 8) & 0xff) == 0x46 && (args.cmd & 0xff) == 0x2b/
+{
+	$cls = *(uint32 *)uptr(args.arg + 12);
+	if ($cls == 0x3e || $cls == 0x40) {
+		$p = *(uint64 *)uptr(args.arg + 16);
+		$attr = *(uint32 *)uptr($p + 24);
+		$size = *(uint64 *)uptr($p + 64);
+		$ps = ($attr >> 23) & 3;
+		$loc = ($attr >> 25) & 3;
+		$req = $ps == 0 ? "default" : ($ps == 1 ? "4KB" : ($ps == 2 ? "big" : "huge"));
+		$where = $loc == 0 ? "vidmem" : ($loc == 1 ? "sysmem" : "any");
+		$c = $cls == 0x3e ? "MEMORY_SYSTEM" : "MEMORY_LOCAL_USER";
+		@calls[comm, $c, $where, $req] = count();
+		@mib[comm, $c, $where, $req] = sum($size >> 20);
+	}
+}
+
+tracepoint:syscalls:sys_enter_ioctl
+/((args.cmd >> 8) & 0xff) == 0x46 && (args.cmd & 0xff) == 0x4a/
+{
+	// NVOS32_PARAMETERS (VidHeapControl): function @8, union @40.
+	// ALLOC_SIZE (2) / ALLOC_SIZE_RANGE (14): type @48, attr @56, size @88
+	// ALLOC_TILED_PITCH_HEIGHT (6):          type @48, attr @64, size @88
+	$fn = *(uint32 *)uptr(args.arg + 8);
+	if ($fn == 2 || $fn == 14 || $fn == 6) {
+		$attr = *(uint32 *)uptr(args.arg + ($fn == 6 ? 64 : 56));
+		$size = *(uint64 *)uptr(args.arg + 88);
+		$ps = ($attr >> 23) & 3;
+		$loc = ($attr >> 25) & 3;
+		$req = $ps == 0 ? "default" : ($ps == 1 ? "4KB" : ($ps == 2 ? "big" : "huge"));
+		$where = $loc == 0 ? "vidmem" : ($loc == 1 ? "sysmem" : "any");
+		@calls[comm, "VIDHEAP", $where, $req] = count();
+		@mib[comm, "VIDHEAP", $where, $req] = sum($size >> 20);
+		if ($loc == 1) {
+			@vh_arg[tid] = args.arg;
+			@vh_attr_off[tid] = $fn == 6 ? 64 : 56;
+			@vh_req[tid] = $ps;
+		}
+	} else {
+		@vidheap_other[comm, $fn] = count();
+	}
+}
+
+// Result of sysmem VidHeapControl allocations: NVOS32 status @20, attr (OUT).
+tracepoint:syscalls:sys_exit_ioctl
+/@vh_arg[tid]/
+{
+	$a = @vh_arg[tid];
+	$st = *(uint32 *)uptr($a + 20);
+	$out = (*(uint32 *)uptr($a + @vh_attr_off[tid]) >> 23) & 3;
+	$req = @vh_req[tid] == 0 ? "default" : (@vh_req[tid] == 1 ? "4KB" : (@vh_req[tid] == 2 ? "big" : "huge"));
+	$got = $out == 0 ? "default" : ($out == 1 ? "4KB" : ($out == 2 ? "big" : "huge"));
+	@sysmem_result[comm, $req, $got, $st] = count();
+	$d = delete(@vh_arg[tid]);
+	$d = delete(@vh_attr_off[tid]);
+	$d = delete(@vh_req[tid]);
+}
+
+END
+{
+	printf("\n@calls/@mib[comm, class, location attr, requested page size]\n@sysmem_result[comm, requested, returned attr, NVOS32 status (0 = ok)]\n");
+}
