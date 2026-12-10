@@ -66,3 +66,6 @@ If a tool protects the foreground game with dmem cgroups, it has to use
 - `tools/trace/nv-pat-latency.bt` for PAT and sysmem latency,
   `tools/trace/nv-sysmem-fail-trace.sh` for failing allocations with their
   order.
+- `tools/trace/page-owner-mixed.py` on a saved `page_owner` dump (kernel
+  parameter `page_owner=on`): which allocations put non-movable pages into
+  Movable pageblocks, by origin and minute since boot.
