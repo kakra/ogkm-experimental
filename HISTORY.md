@@ -47,7 +47,12 @@ by one.
   reads; the cache is never older than one interval and not used for
   VRAM usage.
 
-All five modules build against Linux 7.3.7. Built, not tested yet.
+All five modules build against Linux 7.3.7. Installed on the RTX 3080 Ti
+since 2026-12-11 (Linux 7.3.8): `hwmon_read_retry` counted 25 hits in
+13.6 h of uptime with gpuwatch running at 4 Hz, against 114 in 39 h
+before (2.9/h down to 1.8/h). Not checked: gpuwatch samples about as often
+as GSP polls (250 ms), so most of its reads may still copy the page, which
+would leave the remaining hits.
 
 ### 2026-12-03: sync file NULL check, vblank tracking for cursor moves (174)
 
