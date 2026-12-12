@@ -21,6 +21,9 @@ written, also covers everything gpuwatch had before.
 
 ### Changed
 
+- A system fan and a board or drive temperature keep their colour by
+  their index: the colours went by the order the fans showed in, so a
+  fan that started spinning could take another's colour.
 - Each quantity has one colour on every page, in its value, its line, the
   state strips and the sidebar, from one table of colours by quantity:
   the CPU's temperature, power, clock and busy share had a different

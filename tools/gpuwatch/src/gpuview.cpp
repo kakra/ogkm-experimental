@@ -1764,11 +1764,12 @@ void GpuView::buildDetails()
             add(0, temp->series().front().store, Category::GpuTemp, tr("GPU"));
         if (m_recorder->cpu().sensors().hasTemperature())
             add(0, m_recorder->cpu().packageTemp(), Category::CpuTemp, tr("CPU package"));
-        size_t n = 0;
+        // By the sensor's index, as the fans: hiding one in the sensor
+        // settings leaves the others' colours.
         for (size_t i = 0; i < m_recorder->fans().temps().sensors().size(); ++i) {
             const auto &sensor = m_recorder->fans().temps().sensors()[i];
             if (sensor.visible)
-                add(int(sensor.group), m_recorder->fans().tempStore(i), sensorColor(n++), QString::fromStdString(sensor.name));
+                add(int(sensor.group), m_recorder->fans().tempStore(i), sensorColor(i), QString::fromStdString(sensor.name));
         }
         const QString labels[] = {tr("Chips"), tr("Board"), tr("Drives")};
         for (int g = 0; g < 3; ++g) {
@@ -2173,8 +2174,9 @@ void GpuView::showSystemFan(size_t fan)
     if (!m_fanCard || m_systemFanShown[fan])
         return;
     m_systemFanShown[fan] = true;
-    const size_t n = size_t(std::count(m_systemFanShown.begin(), m_systemFanShown.end(), true)) - 1;
-    const Category color = systemFanColor(n);
+    // By the fan's index, not the order they show in: a fan keeps its
+    // colour when another one starts or stops showing.
+    const Category color = systemFanColor(fan);
     m_systemFanColors[fan] = color;
     m_fanCard->chart()->addSeries({m_recorder->fans().fanStore(fan), color, ChartSeries::Kind::Gauge, m_channel->gpuFans() > 0});
 }
