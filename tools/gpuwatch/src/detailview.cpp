@@ -332,6 +332,7 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
     m_refName = new QLabel(m_refPanel);
     m_refName->setTextFormat(Qt::RichText);
     m_refValue = new QLabel(m_refPanel);
+    m_refValue->setObjectName(QStringLiteral("referenceValue"));
     QFont bold = m_refValue->font();
     bold.setWeight(QFont::DemiBold);
     bold.setFeature(QFont::Tag("tnum"), 1);
@@ -436,10 +437,14 @@ void DetailView::addReference(const QString &label, SensorCard *source, std::vec
     source->chart()->addMirror(chart, only);
     m_refCharts->addWidget(chart);
     const int index = int(m_refs.size());
+    // The colour of the series whose value it shows, else of the first.
     const int first = only.empty() ? 0 : only.front();
-    const Category color = source->chart()->series().size() > size_t(first)
-                               ? source->chart()->series()[size_t(first)].category
-                               : source->category();
+    const auto &series = source->chart()->series();
+    Category color = series.size() > size_t(first) ? series[size_t(first)].category : source->category();
+    for (const ChartSeries &s : series) {
+        if (s.store == value.store)
+            color = s.category;
+    }
     m_refs.push_back({label, value, color, chart, tip, experimental});
 
     auto *chip = new QToolButton(m_refPanel);

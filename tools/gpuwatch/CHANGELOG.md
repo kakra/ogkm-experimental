@@ -36,6 +36,10 @@ written, also covers everything gpuwatch had before.
 
 ### Fixed
 
+- The value beside a reference chart takes the colour of the series it
+  shows: the Fans page's Chips reference showed the CPU package's
+  temperature in the GPU temperature's colour, that of the chart's first
+  line.
 - The Bottleneck page follows the choice of application also to one that
   has already ended: it showed the verdict, the cards and the thread
   table of the application chosen before (e.g. the threads of Euro Truck

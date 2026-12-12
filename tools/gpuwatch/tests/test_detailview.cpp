@@ -87,6 +87,27 @@ private slots:
         QVERIFY(std::isnan(strip->crosshair()));
     }
 
+    // The reference's value takes the colour of the series it shows,
+    // also where that is not the first of the chart (the CPU package of
+    // the Chips reference on the Fans page).
+    void referenceValueInItsSeriesColour()
+    {
+        SeriesStore clock, gpu, cpu;
+        SensorCard overview(QStringLiteral("Clocks"), QString(), Category::GpuClock);
+        SensorCard temps(QStringLiteral("Temperatures"), QString(), Category::GpuTemp);
+        temps.chart()->addSeries({&gpu, Category::GpuTemp});
+        temps.chart()->addSeries({&cpu, Category::CpuTemp});
+        DetailView page(&overview, {{QStringLiteral("Graphics"), &clock, QStringLiteral("MHz"), 0}});
+        page.addReference(QStringLiteral("Chips"), &temps, {0, 1}, {QStringLiteral("CPU package"), &cpu, QStringLiteral("°C"), 1});
+        page.resize(900, 700);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+        auto *value = page.findChild<QLabel *>(QStringLiteral("referenceValue"));
+        QVERIFY(value);
+        QCOMPARE(value->palette().color(QPalette::WindowText),
+                 Theme::fromPalette(page.palette()).color(Category::CpuTemp));
+    }
+
     // Dragging over the chart marks a range and opens its summary; each
     // open window has its own number, and closing it frees the number and
     // removes its band.
