@@ -52,4 +52,10 @@ struct ScriptTarget
 };
 std::string kwinScript(int64_t pid, const std::optional<Rect> &moveTo, const ScriptTarget &target);
 
+// The script for KWin that keeps the first normal window of the process
+// above the others (or no longer): at once where it is there already,
+// else as soon as it shows up, which at a start under load can take
+// seconds.
+std::string keepAboveScript(int64_t pid, bool on);
+
 } // namespace WindowPlacement

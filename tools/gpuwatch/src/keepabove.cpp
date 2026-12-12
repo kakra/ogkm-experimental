@@ -3,10 +3,10 @@
 
 #include <QCoreApplication>
 #include <QGuiApplication>
-#include <QTimer>
 #include <QWidget>
 
 #include "kwinscript.h"
+#include "windowplacement.h"
 
 KeepAbove::KeepAbove(QWidget *window)
     : QObject(window)
@@ -39,18 +39,21 @@ void KeepAbove::set(bool on)
     }
 }
 
+KeepAbove::~KeepAbove()
+{
+    if (!m_scriptName.isEmpty())
+        KWinScript::unload(m_scriptName);
+}
+
 void KeepAbove::setKWin(bool on)
 {
-    // A one-off script that sets keepAbove on our window, matched by pid,
-    // unloaded again once KWin has run it.
+    // A script that sets keepAbove on our window, matched by pid: at once,
+    // or once KWin has the window, which at a start under load comes
+    // seconds after the window was shown. It stays loaded until the next
+    // change or our end, like WindowGeometry's; load() replaces the one
+    // before.
     const qint64 pid = QCoreApplication::applicationPid();
-    const QString name = QStringLiteral("gpuwatch-keepabove-%1").arg(pid);
-    KWinScript::load(name,
-                     QStringLiteral("for (const w of workspace.windowList())\n"
-                                    "    if (w.pid == %1)\n"
-                                    "        w.keepAbove = %2;\n")
-                         .arg(pid)
-                         .arg(on ? QStringLiteral("true") : QStringLiteral("false")),
-                     this);
-    QTimer::singleShot(2000, this, [name]() { KWinScript::unload(name); });
+    m_scriptName = QStringLiteral("gpuwatch-keepabove-%1").arg(pid);
+    if (!KWinScript::load(m_scriptName, QString::fromStdString(WindowPlacement::keepAboveScript(pid, on)), this))
+        m_scriptName.clear();
 }

@@ -79,6 +79,36 @@ console.log(JSON.stringify({calls: calls, placed: placed, listeners: workspace.w
         return QJsonDocument::fromJson(p.readAllStandardOutput()).object();
     }
 
+    // Runs the keep-above script for pid 4242 like runScript(); reports
+    // each window's keepAbove (null where the script left it alone).
+    QJsonObject runKeepAbove(bool on, bool alreadyThere)
+    {
+        const QByteArray node = qgetenv("NODE");
+        if (node.isEmpty())
+            return {};
+        QByteArray js = kHarness;
+        if (alreadyThere)
+            js += "list.push(mine);\n";
+        js += QByteArray::fromStdString(WindowPlacement::keepAboveScript(4242, on));
+        js += R"(
+workspace.windowAdded.emit(other);
+workspace.windowAdded.emit(tooltip);
+workspace.windowAdded.emit(mine);
+const above = w => w.keepAbove === undefined ? null : w.keepAbove;
+console.log(JSON.stringify({mine: above(mine), other: above(other), tooltip: above(tooltip),
+                            listeners: workspace.windowAdded.count()}));
+)";
+        QProcess p;
+        p.start(QString::fromLocal8Bit(node), {QStringLiteral("-")});
+        p.write(js);
+        p.closeWriteChannel();
+        if (!p.waitForFinished(10000) || p.exitCode() != 0) {
+            qWarning().noquote() << p.readAllStandardError();
+            return {{QStringLiteral("failed"), true}};
+        }
+        return QJsonDocument::fromJson(p.readAllStandardOutput()).object();
+    }
+
     void checkScript(const QJsonObject &r, const QString &firstReport, const Rect &placed)
     {
         QVERIFY(!r.contains(QStringLiteral("failed")));
@@ -177,6 +207,33 @@ private slots:
         if (r.isEmpty())
             QSKIP("node not found");
         checkScript(r, QStringLiteral("5 6"), {5, 6, 800, 600});
+    }
+
+    void keepAboveWaitsForTheWindow()
+    {
+        // At a start under load the window shows up only after the script
+        // ran: it must still be kept above.
+        const QJsonObject r = runKeepAbove(true, false);
+        if (r.isEmpty())
+            QSKIP("node not found");
+        QVERIFY(!r.contains(QStringLiteral("failed")));
+        QCOMPARE(r.value(QStringLiteral("mine")), QJsonValue(true));
+        QCOMPARE(r.value(QStringLiteral("other")), QJsonValue(QJsonValue::Null));
+        QCOMPARE(r.value(QStringLiteral("tooltip")), QJsonValue(QJsonValue::Null));
+        QCOMPARE(r.value(QStringLiteral("listeners")).toInt(), 0);
+    }
+
+    void keepAboveSetsAWindowThereAlready()
+    {
+        for (const bool on : {true, false}) {
+            const QJsonObject r = runKeepAbove(on, true);
+            if (r.isEmpty())
+                QSKIP("node not found");
+            QVERIFY(!r.contains(QStringLiteral("failed")));
+            QCOMPARE(r.value(QStringLiteral("mine")), QJsonValue(on));
+            QCOMPARE(r.value(QStringLiteral("other")), QJsonValue(QJsonValue::Null));
+            QCOMPARE(r.value(QStringLiteral("listeners")).toInt(), 0);
+        }
     }
 
     void scriptQuotesItsStrings()

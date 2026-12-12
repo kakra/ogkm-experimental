@@ -196,7 +196,8 @@ and the RAM still show. What changed is listed in the
   Intel only for now (see [Data sources](#data-sources)).
 - **Keep above.** A pin button keeps the window above others: on X11 and
   XWayland through the window manager hint, on Wayland under KWin through a
-  short KWin script over D-Bus; elsewhere the button is hidden.
+  KWin script over D-Bus, which also waits for a window KWin does not have
+  yet (at a start under load); elsewhere the button is hidden.
 - **Window geometry.** The window comes back with the size, position and
   maximised state it had at the last end. On X11 and XWayland Qt keeps
   them; on Wayland under KWin a KWin script that stays loaded while

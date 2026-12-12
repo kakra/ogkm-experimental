@@ -124,4 +124,24 @@ std::string kwinScript(int64_t pid, const std::optional<Rect> &moveTo, const Scr
     return js.str();
 }
 
+std::string keepAboveScript(int64_t pid, bool on)
+{
+    std::ostringstream js;
+    js << "(function () {\n"
+          "    const pid = " << pid << ";\n"
+          "    let done = false;\n"
+          "    function apply(w) {\n"
+          "        if (done || w.pid != pid || !w.normalWindow)\n"
+          "            return;\n"
+          "        done = true;\n"
+          "        workspace.windowAdded.disconnect(apply);\n"
+          "        w.keepAbove = " << (on ? "true" : "false") << ";\n"
+          "    }\n"
+          "    workspace.windowAdded.connect(apply);\n"
+          "    for (const w of workspace.windowList())\n"
+          "        apply(w);\n"
+          "})();\n";
+    return js.str();
+}
+
 } // namespace WindowPlacement

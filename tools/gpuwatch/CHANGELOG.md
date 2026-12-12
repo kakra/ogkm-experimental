@@ -39,6 +39,11 @@ written, also covers everything gpuwatch had before.
 
 ### Fixed
 
+- The pin keeps the window above others again after a start under load,
+  as at the login: on Wayland under KWin gpuwatch set it half a second
+  after the start with a one-off KWin script, which found no window when
+  KWin had none yet (on jupiter the window came 4.6 s after the start);
+  it took toggling the pin. The script now waits for the window.
 - The value beside a reference chart takes the colour of the series it
   shows: the Fans page's Chips reference showed the CPU package's
   temperature in the GPU temperature's colour, that of the chart's first

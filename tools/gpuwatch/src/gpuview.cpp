@@ -758,8 +758,8 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
         setOrnament(settings.value(QStringLiteral("ornament"), true).toBool());
     }
     if (m_keepAbove->isAvailable() && settings.value(QStringLiteral("keepAbove"), false).toBool()) {
-        // KWin needs the window to exist; set it once it is shown.
-        QTimer::singleShot(500, this, [this]() { m_pin->setChecked(true); });
+        // Before the window is shown: KeepAbove's KWin script waits for it.
+        m_pin->setChecked(true);
     }
     const QString scheme = settings.value(QStringLiteral("colorScheme")).toString();
     if (scheme == QLatin1String("light"))
