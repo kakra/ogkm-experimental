@@ -38,7 +38,7 @@ void AccentStyle::drawPrimitive(PrimitiveElement element, const QStyleOption *op
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing);
     if (option->state & State_On) {
-        const QColor accent = theme.color(Category::Clock);
+        const QColor accent = theme.color(Category::Accent);
         QColor fill = accent;
         fill.setAlphaF(0.25);
         painter->setPen(QPen(accent, 1));
@@ -70,7 +70,7 @@ void AccentStyle::drawComplexControl(ComplexControl control, const QStyleOptionC
         // accent's fill and outline tell on from off.
         const QColor off = button->property("gpuwatchPlate").toBool() ? opt.palette.color(QPalette::ButtonText)
                                                                       : theme.muted;
-        const QColor text = (opt.state & State_On) ? theme.color(Category::Clock) : off;
+        const QColor text = (opt.state & State_On) ? theme.color(Category::Accent) : off;
         opt.palette.setColor(QPalette::ButtonText, text);
         opt.palette.setColor(QPalette::WindowText, text);
     }

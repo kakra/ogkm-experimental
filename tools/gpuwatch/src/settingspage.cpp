@@ -394,8 +394,8 @@ void GpuView::retintSettings()
         if (!tone)
             continue;
         const QColor color = tone == int(Tone::Muted) + 1   ? theme.muted
-                             : tone == int(Tone::Later) + 1 ? theme.color(Category::Power)
-                                                            : theme.color(Category::Pressure);
+                             : tone == int(Tone::Later) + 1 ? theme.color(Category::Warn)
+                                                            : theme.color(Category::Critical);
         QPalette p = label->palette();
         if (p.color(QPalette::WindowText) != color) {
             p.setColor(QPalette::WindowText, color);
@@ -1180,7 +1180,7 @@ void GpuView::updateLayerStatus()
                         .arg(GPUWATCH_SHM_VERSION)
                         .arg(running.join(QStringLiteral(", "))));
     if (!other.isEmpty()) {
-        const QColor warn = Theme::fromPalette(palette()).color(Category::Pressure);
+        const QColor warn = Theme::fromPalette(palette()).color(Category::Critical);
         lines << QStringLiteral("<span style=\"color:%1\">%2</span>")
                      .arg(warn.name(), tr("Running with a layer of another protocol version, not read: %1. "
                                           "Rebuild the layer and gpuwatch together.")

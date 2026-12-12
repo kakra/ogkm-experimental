@@ -641,12 +641,12 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
     m_alarms->setObjectName(QStringLiteral("alarms"));
     {
         const std::tuple<QString, QString, Category> alarms[] = {
-            {tr("GPU or CPU hot"), tr("HOT"), Category::Pressure},
-            {tr("Fan stopped"), tr("FAN"), Category::Pressure},
+            {tr("GPU or CPU hot"), tr("HOT"), Category::Critical},
+            {tr("Fan stopped"), tr("FAN"), Category::Critical},
             {tr("Power delivery"), tr("POWER"), Category::Power},
             {tr("PCIe link downgraded under load"), tr("PCIe"), Category::Bus},
-            {tr("Video memory allocation failed"), tr("VRAM"), Category::Pressure},
-            {tr("Xid error"), tr("XID"), Category::Pressure},
+            {tr("Video memory allocation failed"), tr("VRAM"), Category::Critical},
+            {tr("Xid error"), tr("XID"), Category::Critical},
         };
         for (const auto &[name, shortName, color] : alarms)
             m_alarms->setLedVisible(m_alarms->addLed(name, shortName, color), false);
@@ -894,7 +894,7 @@ QIcon GpuView::tinted(const QIcon &icon, bool checkable) const
     };
     if (checkable) {
         add(palette().color(QPalette::ButtonText), QIcon::Off);
-        add(theme.color(Category::Clock), QIcon::On);
+        add(theme.color(Category::Accent), QIcon::On);
     } else {
         add(palette().color(QPalette::ButtonText), QIcon::Off);
     }
@@ -966,7 +966,7 @@ void GpuView::updatePinButton()
     };
     QIcon icon;
     icon.addPixmap(pin(theme.muted, false), QIcon::Normal, QIcon::Off);
-    icon.addPixmap(pin(theme.color(Category::Clock), true), QIcon::Normal, QIcon::On);
+    icon.addPixmap(pin(theme.color(Category::Accent), true), QIcon::Normal, QIcon::On);
     m_pin->setIcon(icon);
 }
 
@@ -2049,7 +2049,7 @@ void GpuView::buildLeds()
     if (m_recorder->cpu().sensors().hasPower() && !std::isnan(m_recorder->cpu().sensors().longTermLimit()))
         m_cpuPowerLed = m_leds->addLed(tr("CPU power limit"), tr("CPU PWR"), Category::Power, 2);
     if (!m_recorder->fans().fans().fans().empty())
-        m_fanStopLed = m_leds->addLed(tr("Fan stopped"), tr("FAN"), Category::Pressure, 2);
+        m_fanStopLed = m_leds->addLed(tr("Fan stopped"), tr("FAN"), Category::Critical, 2);
     m_leds->setToolTipProvider([this](int item) { return ledToolTip(item); });
 }
 
@@ -2827,7 +2827,7 @@ QWidget *GpuView::buildMemoryPage(DetailView *detail)
     };
     for (const auto &[label, tip] : health) {
         m_memoryTiles.push_back(new KpiTile(label, tip, tiles));
-        m_memoryTiles.back()->setWarnColor(Category::Power);
+        m_memoryTiles.back()->setWarnColor(Category::Warn);
         flow->addWidget(m_memoryTiles.back());
     }
     layout->addWidget(tiles);
@@ -2848,7 +2848,7 @@ void GpuView::sampleMemory(int64_t now)
     const bool swapGrows = m_recorder->memory().swapGrows();
 
     const double refaultsS = smooth("mem-refaults", refaults, now);
-    const QString yellow = Theme::fromPalette(palette()).color(Category::Power).name();
+    const QString yellow = Theme::fromPalette(palette()).color(Category::Warn).name();
     auto mark = [&](const QString &text, bool on) {
         return on ? QStringLiteral("<span style=\"color:%1\">%2</span>").arg(yellow, text) : text;
     };
@@ -2901,7 +2901,7 @@ void GpuView::sampleMemory(int64_t now)
                                m_recorder->memory().hugeBlocks() ? tr("free in < 32 KiB")
                                                                  : tr("no 2 MiB block left"));
     m_memoryTiles[0]->setWarning(now, level != MemoryChannel::Level::Ok,
-                                 level == MemoryChannel::Level::Min ? Category::Pressure : Category::Power);
+                                 level == MemoryChannel::Level::Min ? Category::Critical : Category::Warn);
     const memstats::Watermarks &wm = m_recorder->memory().watermarks();
     const auto mib = [](uint64_t pages) { return number(double(pages) * 4096 / (1 << 20), 0); };
     const QString marks = wm.ok ? tr("<p>Normal zone: %1 MiB free, %2 MiB of it in blocks of 32 KiB or more; "
@@ -3021,7 +3021,7 @@ void GpuView::buildSidebarStatus(const std::function<int(const QString &)> &page
     }
     add(tr("Frames"), tr("Presenting"), Category::Frames, -1, &m_layerActivity, statusfit::kRoutine);
     if (m_fanStopLed >= 0)
-        add(tr("Fans"), tr("Fan stopped"), Category::Pressure, m_fanStopLed, nullptr, statusfit::kCritical);
+        add(tr("Fans"), tr("Fan stopped"), Category::Critical, m_fanStopLed, nullptr, statusfit::kCritical);
     if (m_cpuThermLed >= 0)
         add(tr("CPU"), tr("Thermal"), Category::Temperature, m_cpuThermLed, nullptr, statusfit::kCritical);
     if (m_cpuPowerLed >= 0)
@@ -3127,7 +3127,7 @@ void GpuView::updateAlarms(int64_t now)
 void GpuView::addBackgroundAlarms()
 {
     const std::tuple<GpuAlarm, QString, Category> alarms[] = {
-        {GpuHot, tr("HOT"), Category::Pressure},
+        {GpuHot, tr("HOT"), Category::Critical},
         {GpuPower, tr("POWER"), Category::Power},
         {GpuPcie, tr("PCIe"), Category::Bus},
     };
@@ -3450,7 +3450,7 @@ void GpuView::buildCards()
                 const double pl1 = m_recorder->cpu().sensors().longTermLimit();
                 if (!m_recorder->cpu().sensors().hasPower()) {
                     // Disabled, in the colour of the hint in the settings.
-                    const QColor warn = Theme::fromPalette(palette()).color(Category::Pressure);
+                    const QColor warn = Theme::fromPalette(palette()).color(Category::Critical);
                     card->setValueNote(cpuSlot, QStringLiteral("<span style=\"color:%1\">%2</span>")
                                                     .arg(warn.name(), tr("disabled")));
                 } else {
@@ -4766,7 +4766,7 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
     // Blue, the colour of present waits: far in hue from the red of busy
     // threads, and light enough that red and normal text keep a contrast
     // of at least 4.5:1 on it (WCAG AA) in both schemes.
-    QColor tint = theme.color(Category::Clock);
+    QColor tint = theme.color(Category::Accent);
     tint.setAlphaF(theme.dark ? 0.2f : 0.12f);
     // An ended run: the threads it had at its end, muted.
     const bool ended = c && c->ended;
@@ -4820,7 +4820,7 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
             m_threadTable->setRowColor(r, QColor());
             continue;
         }
-        const QColor a = theme.text, red = theme.color(Category::Pressure);
+        const QColor a = theme.text, red = theme.color(Category::Critical);
         const float t = float(glow);
         m_threadTable->setRowColor(r, QColor::fromRgbF(a.redF() + t * (red.redF() - a.redF()),
                                                        a.greenF() + t * (red.greenF() - a.greenF()),

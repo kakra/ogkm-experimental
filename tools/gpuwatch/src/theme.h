@@ -16,6 +16,12 @@ enum class Category {
     EventFailure,   // event strip: refused allocations and maps
     EventFallback,  // event strip: fallbacks and retries
     EventBackoff,   // event strip: back-offs
+    // Signals, not quantities: the accent of controls that are on, good
+    // and bad turns in tables and status dots, warnings and alarms.
+    Accent,
+    Good,
+    Warn,
+    Critical,
 };
 
 struct Theme

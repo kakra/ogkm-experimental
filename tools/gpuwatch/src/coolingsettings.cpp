@@ -82,7 +82,7 @@ void GpuView::updateIntakeChoices()
 QString GpuView::coolingNote() const
 {
     const QString star = QStringLiteral("<span style=\"color:%1\">*</span>")
-                             .arg(Theme::fromPalette(palette()).color(Category::Power).name());
+                             .arg(Theme::fromPalette(palette()).color(Category::Warn).name());
     return tr("The temperature rise of CPU and GPU over the intake air (ΔT) and their thermal resistance, on "
               "the Temperature page. Off until an intake air sensor is chosen; gpuwatch does not guess it. "
               "Charts with a coloured %1 after their title show experimental functions.")

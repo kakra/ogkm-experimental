@@ -31,6 +31,10 @@ QColor Theme::color(Category c) const
         /* EventFail   */ {"#FF8F5E", "#D2481A"},
         /* EventFallb. */ {"#FFC54D", "#B87300"},
         /* EventBackoff*/ {"#F3E36A", "#8C7A00"},
+        /* Accent      */ {"#7CB8FF", "#1B64C4"},
+        /* Good        */ {"#8EDFA4", "#23803F"},
+        /* Warn        */ {"#F6D365", "#A86A00"},
+        /* Critical    */ {"#FF8C98", "#C42F3E"},
     };
     return QColor(QLatin1String(kColors[int(c)][dark ? 0 : 1]));
 }

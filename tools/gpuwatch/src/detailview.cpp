@@ -564,7 +564,7 @@ void DetailView::showReferenceName()
 {
     const Reference &r = m_refs[size_t(m_ref)];
     const QString star = QStringLiteral(" <span style=\"color:%1\">*</span>")
-                             .arg(Theme::fromPalette(palette()).color(Category::Power).name());
+                             .arg(Theme::fromPalette(palette()).color(Category::Warn).name());
     m_refName->setText(r.experimental ? r.label.toHtmlEscaped() + star : r.label.toHtmlEscaped());
     m_refName->setToolTip(r.tip);
 }
@@ -681,8 +681,8 @@ void DetailView::colorRow(size_t i, int64_t now)
             m_steadySince[i] = 0;
         }
     }
-    const QColor colour = m_verdicts[i] == trend::Verdict::Better  ? theme.color(Category::Utilization)
-                         : m_verdicts[i] == trend::Verdict::Worse ? theme.color(Category::Pressure)
+    const QColor colour = m_verdicts[i] == trend::Verdict::Better  ? theme.color(Category::Good)
+                         : m_verdicts[i] == trend::Verdict::Worse ? theme.color(Category::Critical)
                                                                   : text;
     const auto mix = [fade](double a, double b) { return a + (b - a) * fade; };
     const QColor color = QColor::fromRgbF(float(mix(colour.redF(), text.redF())), float(mix(colour.greenF(), text.greenF())),

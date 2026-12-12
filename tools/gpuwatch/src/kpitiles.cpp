@@ -26,7 +26,7 @@ int64_t monotonicNow()
 // Red over the other colours.
 int severity(Category color)
 {
-    return color == Category::Pressure ? 1 : 0;
+    return color == Category::Critical ? 1 : 0;
 }
 
 } // namespace

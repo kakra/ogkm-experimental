@@ -52,7 +52,7 @@ private:
     };
     std::vector<Warning> m_warnings;    // the most severe last
     QTimer *m_fade = nullptr;           // repaints while a glow fades
-    Category m_warnColor = Category::Pressure;
+    Category m_warnColor = Category::Critical;
     QString m_toolTip;
 };
 

@@ -461,7 +461,7 @@ void StatusSources::paintEvent(QPaintEvent *)
         QColor dot;
         switch (s.state) {
         case State::Ok:
-            dot = theme.color(Category::Utilization);
+            dot = theme.color(Category::Good);
             break;
         case State::Missing:
             dot = theme.muted;
@@ -469,7 +469,7 @@ void StatusSources::paintEvent(QPaintEvent *)
             break;
         case State::Failing:
         case State::Disabled:
-            dot = theme.color(Category::Pressure);
+            dot = theme.color(Category::Critical);
             break;
         }
         p.setPen(Qt::NoPen);
