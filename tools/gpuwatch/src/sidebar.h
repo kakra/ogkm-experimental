@@ -49,7 +49,7 @@ public:
     struct Status
     {
         QString shortText;
-        Category color = Category::Clock;
+        Category color = Category::GpuClock;
         Activity::Level level = Activity::Level::Off;
         bool shown = true;      // hidden ones take no room
         int priority = 0;       // statusfit::kRoutine or kCritical

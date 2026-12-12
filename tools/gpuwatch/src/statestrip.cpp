@@ -504,7 +504,7 @@ std::vector<StateStrip::Row> eventRows(const DriverCounters &counters)
     for (const auto &counter : counters.counters()) {
         const bool fix = counter->name == "fix_hits";
         StateStrip::Row row{fix ? QStringLiteral("Driver fixes") : QStringLiteral("VRAM pressure"), &counter->store,
-                            fix ? Category::FixHits : Category::Pressure, StateStrip::Row::Kind::Events};
+                            fix ? Category::FixHits : Category::VramPressure, StateStrip::Row::Kind::Events};
         for (const auto &e : counter->entries) {
             const EventClass cls = eventClass(counter->name, e->name);
             Category color = Category::FixHits;
@@ -527,7 +527,7 @@ std::vector<StateStrip::Row> eventRows(const DriverCounters &counters)
     }
     // VRAM pressure on top.
     std::stable_sort(rows.begin(), rows.end(), [](const StateStrip::Row &a, const StateStrip::Row &b) {
-        return a.color == Category::Pressure && b.color != Category::Pressure;
+        return a.color == Category::VramPressure && b.color != Category::VramPressure;
     });
     return rows;
 }

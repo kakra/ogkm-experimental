@@ -26,9 +26,9 @@ private slots:
     void stripUnderTheChart()
     {
         SeriesStore clock, pstate;
-        SensorCard overview(QStringLiteral("Clocks"), QString(), Category::Clock);
+        SensorCard overview(QStringLiteral("Clocks"), QString(), Category::GpuClock);
         DetailView page(&overview, {{QStringLiteral("Graphics"), &clock, QStringLiteral("MHz"), 0}});
-        page.addStateStrip({{QStringLiteral("P-state"), &pstate, Category::Clock, StateStrip::Row::Kind::PState}});
+        page.addStateStrip({{QStringLiteral("P-state"), &pstate, Category::GpuClock, StateStrip::Row::Kind::PState}});
         page.resize(900, 700);
         page.show();
         QVERIFY(QTest::qWaitForWindowExposed(&page));
@@ -57,11 +57,11 @@ private slots:
     void crosshairOverAllCharts()
     {
         SeriesStore clock, pstate, other;
-        SensorCard overview(QStringLiteral("Clocks"), QString(), Category::Clock);
-        SensorCard reference(QStringLiteral("Power"), QString(), Category::Power);
+        SensorCard overview(QStringLiteral("Clocks"), QString(), Category::GpuClock);
+        SensorCard reference(QStringLiteral("Power"), QString(), Category::GpuPower);
         DetailView page(&overview, {{QStringLiteral("Graphics"), &clock, QStringLiteral("MHz"), 0}});
         page.addReference(QStringLiteral("Power"), &reference, {}, {QStringLiteral("Power"), &other, QStringLiteral("W"), 0});
-        page.addStateStrip({{QStringLiteral("P-state"), &pstate, Category::Clock, StateStrip::Row::Kind::PState}});
+        page.addStateStrip({{QStringLiteral("P-state"), &pstate, Category::GpuClock, StateStrip::Row::Kind::PState}});
         page.resize(900, 700);
         page.show();
         QVERIFY(QTest::qWaitForWindowExposed(&page));
@@ -97,8 +97,8 @@ private slots:
         const int64_t t0 = 1000 * kSecond;
         for (int i = 1; i <= 60; ++i)
             clock.add(t0 + i * kSecond, double(i), kSecond);
-        SensorCard overview(QStringLiteral("Clocks"), QString(), Category::Clock);
-        overview.chart()->addSeries({&clock, Category::Clock});
+        SensorCard overview(QStringLiteral("Clocks"), QString(), Category::GpuClock);
+        overview.chart()->addSeries({&clock, Category::GpuClock});
         DetailView page(&overview, {{QStringLiteral("Graphics"), &clock, QStringLiteral("MHz"), 0}});
         overview.chart()->setNow(t0 + 60 * kSecond);
         page.resize(900, 700);
@@ -166,8 +166,8 @@ private slots:
         for (int i = 1; i <= 60; ++i)
             gpu.add(t0 + i * kSecond, 300, kSecond);
         gpuEnergy.sample(gpu);
-        SensorCard overview(QStringLiteral("Power"), QString(), Category::Power);
-        overview.chart()->addSeries({&gpu, Category::Power});
+        SensorCard overview(QStringLiteral("Power"), QString(), Category::GpuPower);
+        overview.chart()->addSeries({&gpu, Category::GpuPower});
         DetailView::Series g{QStringLiteral("GPU"), &gpu, QStringLiteral("W"), 1};
         g.energy = &gpuEnergy;
         DetailView::Series c{QStringLiteral("CPU"), &cpu, QStringLiteral("W"), 1};
@@ -214,8 +214,8 @@ private slots:
             gpu.add(t0 + i * kSecond, 240, kSecond);
             cpu.add(t0 + i * kSecond, 60, kSecond);
         }
-        SensorCard overview(QStringLiteral("Frames"), QString(), Category::Frames);
-        overview.chart()->addSeries({&fps, Category::Frames});
+        SensorCard overview(QStringLiteral("Frames"), QString(), Category::Fps);
+        overview.chart()->addSeries({&fps, Category::Fps});
         DetailView page(&overview, {{QStringLiteral("FPS"), &fps, QStringLiteral("fps"), 0}});
         overview.chart()->setNow(t0 + 60 * kSecond);
         RangeEnergy energy;
@@ -272,8 +272,8 @@ private slots:
         auto *top = new ChartWidget(&page), *bottom = new ChartWidget(&page);
         top->setGeometry(0, 0, 600, 200);
         bottom->setGeometry(0, 210, 600, 100);
-        top->addSeries({&share, Category::Utilization});
-        auto *strip = new StateStrip(top, {{QStringLiteral("GPU bound"), &verdict, Category::Utilization,
+        top->addSeries({&share, Category::GpuBusy});
+        auto *strip = new StateStrip(top, {{QStringLiteral("GPU bound"), &verdict, Category::GpuBusy,
                                              StateStrip::Row::Kind::Share}}, &page);
         strip->setGeometry(0, 320, 600, strip->height());
         top->setNow(t0 + 60 * kSecond);

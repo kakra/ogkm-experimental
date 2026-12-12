@@ -81,6 +81,16 @@ test('sidebar',
     dependencies : [qt6_widgets_test_dep, core_dep]),
   env : ['QT_QPA_PLATFORM=offscreen'])
 
+# The colours of the quantities: contrast, no pure red on the dark
+# ground, and series that share a chart apart.
+src = files('test_theme.cpp')
+test('theme',
+  executable('test_theme',
+    src, '../src/theme.cpp',
+    qt6.compile_moc(sources : src, dependencies : qt6_widgets_test_dep),
+    dependencies : [qt6_widgets_test_dep, core_dep]),
+  env : ['QT_QPA_PLATFORM=offscreen'])
+
 # A process table's alignment, row colours and tints, offscreen.
 src = files('test_processtable.cpp')
 test('processtable',

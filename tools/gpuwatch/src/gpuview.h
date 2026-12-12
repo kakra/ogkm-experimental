@@ -128,7 +128,7 @@ private:
         const Activity *activity = nullptr;    // the shown GPU's
         int led = -1;
         SeriesStore *store = nullptr;   // 0/1 per sample, for the strips
-        Category color = Category::Clock;
+        Category color = Category::GpuClock;
     };
 
     SeriesStore *newStore();
@@ -447,7 +447,7 @@ private:
     {
         QString name;
         QWidget *widget = nullptr;
-        Category category = Category::Clock;
+        Category category = Category::GpuClock;
         DetailView *detail = nullptr;   // a detail page's
     };
     std::vector<BuiltPage> m_builtPages;

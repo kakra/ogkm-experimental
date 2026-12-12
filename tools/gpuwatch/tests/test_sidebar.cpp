@@ -49,11 +49,11 @@ private slots:
         Sidebar sidebar;
         sidebar.resize(Sidebar::collapsedWidth() * 4, 800);
         sidebar.addEntry(QStringLiteral("Overview"));
-        const int power = sidebar.addEntry(QStringLiteral("Power"), int(Category::Power));
-        const int clocks = sidebar.addEntry(QStringLiteral("Clocks"), int(Category::Clock));
-        sidebar.setStatus(power, {led("Power limit", Category::Power), led("Power brake", Category::Power),
-                                  led("Board limit", Category::Power, false)});
-        sidebar.setStatus(clocks, {led("Idle", Category::Clock)});
+        const int power = sidebar.addEntry(QStringLiteral("Power"), int(Category::GpuPower));
+        const int clocks = sidebar.addEntry(QStringLiteral("Clocks"), int(Category::GpuClock));
+        sidebar.setStatus(power, {led("Power limit", Category::GpuPower), led("Power brake", Category::GpuPower),
+                                  led("Board limit", Category::GpuPower, false)});
+        sidebar.setStatus(clocks, {led("Idle", Category::GpuClock)});
         sidebar.show();
         QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
 
@@ -82,8 +82,8 @@ private slots:
     {
         Sidebar sidebar;
         sidebar.resize(Sidebar::collapsedWidth() * 4, 800);
-        const int power = sidebar.addEntry(QStringLiteral("Power"), int(Category::Power));
-        sidebar.setStatus(power, {led("Power limit", Category::Power), led("Board limit", Category::Power, false)});
+        const int power = sidebar.addEntry(QStringLiteral("Power"), int(Category::GpuPower));
+        sidebar.setStatus(power, {led("Power limit", Category::GpuPower), led("Board limit", Category::GpuPower, false)});
         sidebar.show();
         QVERIFY(QTest::qWaitForWindowExposed(&sidebar));
 
@@ -104,10 +104,10 @@ private slots:
         Sidebar sidebar;
         sidebar.resize(Sidebar::collapsedWidth() * 4, 800);
         sidebar.addEntry(QStringLiteral("Overview"));
-        const int frames = sidebar.addEntry(QStringLiteral("Frames"), int(Category::Frames));
+        const int frames = sidebar.addEntry(QStringLiteral("Frames"), int(Category::Fps));
         sidebar.startGroup();
-        const int clocks = sidebar.addEntry(QStringLiteral("Clocks"), int(Category::Clock));
-        const int power = sidebar.addEntry(QStringLiteral("Power"), int(Category::Power));
+        const int clocks = sidebar.addEntry(QStringLiteral("Clocks"), int(Category::GpuClock));
+        const int power = sidebar.addEntry(QStringLiteral("Power"), int(Category::GpuPower));
         const int settings = sidebar.addBottomEntry(QStringLiteral("Settings"));
         QCOMPARE(clocks, 2);
         QCOMPARE(settings, 4);

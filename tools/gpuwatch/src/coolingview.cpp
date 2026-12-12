@@ -50,10 +50,10 @@ void GpuView::addCoolingReferences(DetailView *temperature)
     const size_t parts = rows.size() / 2;
     const bool gpu = rows.front().name == tr("GPU ΔT");
     auto ref = [&](const QString &label, size_t first, const QString &unit, const QString &tip) {
-        auto *card = new SensorCard(label, QString(), Category::Temperature, this);
+        auto *card = new SensorCard(label, QString(), gpu ? Category::GpuTemp : Category::CpuTemp, this);
         card->hide();
         for (size_t i = 0; i < parts; ++i) {
-            const Category color = gpu && i == 0 ? Category::Temperature : Category::Clock;
+            const Category color = gpu && i == 0 ? Category::GpuTemp : Category::CpuTemp;
             card->chart()->addSeries({rows[first + i].store, color, ChartSeries::Kind::Gauge, false});
         }
         // From zero: below it only where a value is, then with a line at 0.

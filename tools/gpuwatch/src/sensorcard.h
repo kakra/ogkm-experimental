@@ -54,7 +54,7 @@ public:
     struct Extra
     {
         QString key;
-        Category color = Category::Clock;
+        Category color = Category::GpuClock;
         QString value, unit;
         bool operator==(const Extra &o) const
         {
@@ -100,7 +100,7 @@ private:
     Category m_category;
     bool m_two = false;
     QString m_keys[2], m_keyTips[2];
-    Category m_secondColor = Category::Clock;
+    Category m_secondColor = Category::GpuClock;
     QString m_values[2], m_units[2], m_averages[2];
     QString m_notes[3];
     std::vector<SensorCard *> m_mirrors;
@@ -109,7 +109,7 @@ private:
     sensorcard::ValueBlock *m_second = nullptr;
     sensorcard::ValueBlock *m_third = nullptr;
     QString m_thirdKey, m_thirdTip, m_thirdValue, m_thirdUnit;
-    Category m_thirdColor = Category::Memory;
+    Category m_thirdColor = Category::Vram;
     std::vector<Extra> m_extras;
     QLabel *m_extraLabel = nullptr;
     ChartWidget *m_chart = nullptr;

@@ -4,25 +4,53 @@
 #include <QColor>
 #include <QPalette>
 
-// Category colors: strong pastels on dark, classic saturated tones on
-// light, the same hue for each category in both. The *Alt colours are for
-// the second series of a card, chosen to stand apart from its first.
+#include <cstddef>
+
+// One colour per measured quantity, the same on every page: in the
+// counters of a card, its chart, the state strips and the sidebar. Each
+// kind of quantity has a family of hues (power yellow, temperatures
+// orange to pink, clocks blue to violet, busy green, fans cyan, memory
+// violet to orchid, pressure rose, the bus sand, video teal, frames
+// lime); the GPU takes the family's main tone, the CPU and second series
+// tones of their own within it. Quantities that never share a chart or
+// strip may share a colour. Strong pastels on dark, saturated tones on
+// light. The signals at the end belong to no quantity.
 enum class Category {
-    Power, Clock, Temperature, Fan, Utilization, Memory, Pressure, FixHits, Bus,
-    ClockAlt,       // memory clock next to the GPU clock
-    UtilizationAlt, // memory controller next to the GPU utilization
-    FanAlt,         // second fan, memory temperature
-    Frames,         // frame rate of a Vulkan client
+    GpuPower, CpuPower, SocketPower, EnergySum,
+    GpuTemp, MemTemp, CpuTemp, CpuCoreTemp,
+    Sensor1, Sensor2, Sensor3, Sensor4, Sensor5, // board and drive temperatures
+    GpuClock, MemClock, CpuClock, CpuClockMean,
+    GpuBusy, MemBusy, CpuBusy, BusiestThread,
+    GpuFan, GpuFan2,
+    SystemFan1, SystemFan2, SystemFan3, SystemFan4, SystemFan5,
+    Vram, Ram, PageCache, MemFree, Swap, Fragmentation, Dirty, Faults,
+    Pressure,       // memory pressure, run delay, load of other processes
+    Stalls,         // I/O and memory stalls
+    PcieRx, PcieTx,
+    VideoDecode, VideoEncode,
+    Fps, FrameTime,
+    Waiting,        // waits for vsync or a frame cap
+    Unclear,        // no verdict: the muted text colour
+    Audio,
+    VramPressure, FixHits,
     EventFailure,   // event strip: refused allocations and maps
     EventFallback,  // event strip: fallbacks and retries
     EventBackoff,   // event strip: back-offs
+    Routine,        // clock reasons that are normal states (idle, ...)
+    HwSlowdown,     // the hardware cut the clocks
     // Signals, not quantities: the accent of controls that are on, good
     // and bad turns in tables and status dots, warnings and alarms.
     Accent,
     Good,
     Warn,
     Critical,
+    Count
 };
+
+// The n-th system fan's and board sensor's colour (from 0), by its index
+// among all, so it keeps its colour when others show or hide.
+Category systemFanColor(size_t n);
+Category sensorColor(size_t n);
 
 struct Theme
 {

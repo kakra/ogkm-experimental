@@ -25,7 +25,7 @@ struct ChartSeries
     enum class Kind { Gauge, Counter };
 
     const SeriesStore *store = nullptr;
-    Category category = Category::Clock;   // colour, from the current theme
+    Category category = Category::GpuClock;   // colour, from the current theme
     Kind kind = Kind::Gauge;
     bool rightAxis = false;     // gauge on the right range
 };

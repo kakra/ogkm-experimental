@@ -30,16 +30,16 @@ private slots:
             brake.add(t0 + i * kSecond / 4, i == 3 ? 1 : 0, kSecond / 4);
         }
         chart.setNow(t0 + kSecond);
-        StateStrip::Row row{QStringLiteral("Power"), &limit, Category::Power, StateStrip::Row::Kind::Share};
-        row.parts = {{QStringLiteral("Power limit"), &limit, Category::Power, 1},
-                     {QStringLiteral("Power brake"), &brake, Category::Temperature, 2}};
+        StateStrip::Row row{QStringLiteral("Power"), &limit, Category::GpuPower, StateStrip::Row::Kind::Share};
+        row.parts = {{QStringLiteral("Power limit"), &limit, Category::GpuPower, 1},
+                     {QStringLiteral("Power brake"), &brake, Category::GpuTemp, 2}};
         StateStrip strip(&chart, {row});
         QVERIFY(!strip.isEmpty());
         QCOMPARE(strip.describe(0.1), QStringLiteral("Power: Power limit 100 %, Power brake 100 %"));
         QCOMPARE(strip.describe(0.6), QStringLiteral("Power: Power limit 100 %"));
         // Where the brake was on, the group takes its colour.
-        const QString brakeColor = Theme::fromPalette(strip.palette()).color(Category::Temperature).name();
-        const QString limitColor = Theme::fromPalette(strip.palette()).color(Category::Power).name();
+        const QString brakeColor = Theme::fromPalette(strip.palette()).color(Category::GpuTemp).name();
+        const QString limitColor = Theme::fromPalette(strip.palette()).color(Category::GpuPower).name();
         QVERIFY(strip.toolTipAt(0.1).startsWith(QStringLiteral("<table cellspacing=\"0\" cellpadding=\"1\"><tr><td style=\"color:%1\">").arg(brakeColor)));
         QVERIFY(strip.toolTipAt(0.6).startsWith(QStringLiteral("<table cellspacing=\"0\" cellpadding=\"1\"><tr><td style=\"color:%1\">").arg(limitColor)));
     }
@@ -62,13 +62,13 @@ private slots:
             events.add(t, (i == 12 ? 2 : 0) + (i == 18 ? 1 : 0), kSecond);
         }
         chart.setNow(t0 + 20 * kSecond);
-        StateStrip::Row power{QStringLiteral("Power"), &limit, Category::Power, StateStrip::Row::Kind::Share};
-        power.parts = {{QStringLiteral("Power limit"), &limit, Category::Power, 1},
-                       {QStringLiteral("Power brake"), &brake, Category::Temperature, 2}};
+        StateStrip::Row power{QStringLiteral("Power"), &limit, Category::GpuPower, StateStrip::Row::Kind::Share};
+        power.parts = {{QStringLiteral("Power limit"), &limit, Category::GpuPower, 1},
+                       {QStringLiteral("Power brake"), &brake, Category::GpuTemp, 2}};
         StateStrip::Row ev{QStringLiteral("VRAM pressure"), &events, Category::Pressure, StateStrip::Row::Kind::Events};
         ev.parts = {{QStringLiteral("sysmem_page_retry"), &retry, Category::EventFallback, 2},
                     {QStringLiteral("vidmem_alloc_fail"), &fail, Category::EventFailure, 3}};
-        StateStrip strip(&chart, {power, {QStringLiteral("P-state"), &pstate, Category::Clock, StateStrip::Row::Kind::PState}, ev});
+        StateStrip strip(&chart, {power, {QStringLiteral("P-state"), &pstate, Category::GpuClock, StateStrip::Row::Kind::PState}, ev});
 
         auto text = [](const std::vector<StateStrip::SummaryLine> &lines) {
             QStringList out;
@@ -82,7 +82,7 @@ private slots:
                                 "|VRAM pressure=3 events|  sysmem_page_retry=2|  vidmem_alloc_fail=1"));
         // The group and the events take the colour of their most severe part.
         const auto lines = strip.summary(10, 0);
-        QCOMPARE(lines[0].color, Category::Temperature);
+        QCOMPARE(lines[0].color, Category::GpuTemp);
         QCOMPARE(lines[4].color, Category::EventFailure);
         // The first 10 s: nothing active, P2 throughout.
         QCOMPARE(text(strip.summary(20, 10)), QStringLiteral("Power=0 %|P-state=P2|VRAM pressure=0 events"));
@@ -135,9 +135,9 @@ private slots:
             events.add(t0 + i * kSecond, 0, kSecond);
         }
         chart.setNow(t0 + 10 * kSecond);
-        StateStrip strip(&chart, {{QStringLiteral("share"), &share, Category::Clock, StateStrip::Row::Kind::Share},
+        StateStrip strip(&chart, {{QStringLiteral("share"), &share, Category::GpuClock, StateStrip::Row::Kind::Share},
                                   {QStringLiteral("events"), &events, Category::Pressure, StateStrip::Row::Kind::Events},
-                                  {QStringLiteral("empty"), &empty, Category::Clock, StateStrip::Row::Kind::Share}});
+                                  {QStringLiteral("empty"), &empty, Category::GpuClock, StateStrip::Row::Kind::Share}});
         QVERIFY(!strip.isEmpty());
         // Before it was shown or painted: all three rows.
         const int height = strip.height();

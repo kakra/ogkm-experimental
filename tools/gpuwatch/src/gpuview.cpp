@@ -643,8 +643,8 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
         const std::tuple<QString, QString, Category> alarms[] = {
             {tr("GPU or CPU hot"), tr("HOT"), Category::Critical},
             {tr("Fan stopped"), tr("FAN"), Category::Critical},
-            {tr("Power delivery"), tr("POWER"), Category::Power},
-            {tr("PCIe link downgraded under load"), tr("PCIe"), Category::Bus},
+            {tr("Power delivery"), tr("POWER"), Category::GpuPower},
+            {tr("PCIe link downgraded under load"), tr("PCIe"), Category::PcieRx},
             {tr("Video memory allocation failed"), tr("VRAM"), Category::Critical},
             {tr("Xid error"), tr("XID"), Category::Critical},
         };
@@ -708,7 +708,7 @@ GpuView::GpuView(MainWindow &window, GpuChannel &channel, QWidget *parent)
 
     {
         m_systemFanShown.assign(m_recorder->fans().fans().fans().size(), false);
-        m_systemFanColors.assign(m_recorder->fans().fans().fans().size(), Category::Bus);
+        m_systemFanColors.assign(m_recorder->fans().fans().fans().size(), Category::SystemFan1);
     }
     buildCards();
     buildLeds();
@@ -1687,7 +1687,7 @@ void GpuView::buildDetails()
         scroll->setWidget(m_framesPage);
         scroll->setWidgetResizable(true);
         scroll->setFrameShape(QFrame::NoFrame);
-        queuePage(tr("Frames"), scroll, Category::Frames, m_framesDetail);
+        queuePage(tr("Frames"), scroll, Category::FrameTime, m_framesDetail);
         m_details.push_back(m_framesDetail);
         buildBottleneckPage();
         updateClients();
@@ -1750,7 +1750,7 @@ void GpuView::buildDetails()
     // chip each: Chips (GPU, CPU package, PECI), Board (the Super I/O's
     // plausible inputs), Drives (where there are).
     if (auto *fans = find(tr("Fans"))) {
-        m_tempsRefCard = new SensorCard(tr("Temperatures"), QString(), Category::Temperature, this);
+        m_tempsRefCard = new SensorCard(tr("Temperatures"), QString(), Category::GpuTemp, this);
         m_tempsRefCard->hide();
         m_tempsRefCard->chart()->setRange(20, 100, tr("°C"));
         std::vector<int> groups[3];
@@ -1761,16 +1761,14 @@ void GpuView::buildDetails()
             values[group].push_back({name, store, tr("°C"), 1});
         };
         if (auto *temp = find(tr("Temperature")))
-            add(0, temp->series().front().store, Category::Temperature, tr("GPU"));
+            add(0, temp->series().front().store, Category::GpuTemp, tr("GPU"));
         if (m_recorder->cpu().sensors().hasTemperature())
-            add(0, m_recorder->cpu().packageTemp(), Category::Clock, tr("CPU package"));
-        static const Category colors[] = {Category::Bus, Category::FixHits, Category::UtilizationAlt,
-                                          Category::Memory, Category::FanAlt, Category::ClockAlt};
+            add(0, m_recorder->cpu().packageTemp(), Category::CpuTemp, tr("CPU package"));
         size_t n = 0;
         for (size_t i = 0; i < m_recorder->fans().temps().sensors().size(); ++i) {
             const auto &sensor = m_recorder->fans().temps().sensors()[i];
             if (sensor.visible)
-                add(int(sensor.group), m_recorder->fans().tempStore(i), colors[n++ % 6], QString::fromStdString(sensor.name));
+                add(int(sensor.group), m_recorder->fans().tempStore(i), sensorColor(n++), QString::fromStdString(sensor.name));
         }
         const QString labels[] = {tr("Chips"), tr("Board"), tr("Drives")};
         for (int g = 0; g < 3; ++g) {
@@ -1784,10 +1782,10 @@ void GpuView::buildDetails()
     // ones for Temperature), the performance state, the PCIe link.
     auto reasons = [&](bool thermalOnly) {
         const std::pair<ReasonGroup, Category> groups[] = {
-            {ReasonGroup::Power, Category::Power},
-            {ReasonGroup::Thermal, Category::Temperature},
-            {ReasonGroup::Hardware, Category::Clock},
-            {ReasonGroup::Routine, Category::Clock},
+            {ReasonGroup::Power, Category::GpuPower},
+            {ReasonGroup::Thermal, Category::GpuTemp},
+            {ReasonGroup::Hardware, Category::HwSlowdown},
+            {ReasonGroup::Routine, Category::Routine},
         };
         const QString names[] = {tr("Routine"), tr("Power"), tr("Thermal"), tr("Hardware")};
         std::vector<StateStrip::Row> rows;
@@ -1807,9 +1805,9 @@ void GpuView::buildDetails()
         }
         return rows;
     };
-    const StateStrip::Row pstate{tr("P-state"), m_channel->pstateStore(), Category::Clock,
+    const StateStrip::Row pstate{tr("P-state"), m_channel->pstateStore(), Category::GpuClock,
                                  StateStrip::Row::Kind::PState};
-    const StateStrip::Row link{tr("PCIe link"), m_channel->linkStore(), Category::Bus,
+    const StateStrip::Row link{tr("PCIe link"), m_channel->linkStore(), Category::PcieRx,
                                StateStrip::Row::Kind::Link};
     if (m_channel->nvmlStatus() != GpuChannel::NvmlStatus::Ok && m_channel->reasonMask()) {
         // The driver's reasons (amdgpu), without NVML's P-state.
@@ -1860,8 +1858,8 @@ void GpuView::buildDetails()
         QString title;
         for (const auto &r : m_reasonLeds) {
             if (r.led == item)
-                title = r.color == Category::Power         ? tr("Power")
-                        : r.color == Category::Temperature ? tr("Temperature")
+                title = r.color == Category::GpuPower ? tr("Power")
+                        : r.color == Category::GpuTemp ? tr("Temperature")
                                                             : tr("Clocks");
         }
         for (const auto &src : m_counters) {
@@ -1990,42 +1988,42 @@ void GpuView::buildLeds()
     // From the comments of nvml.h where NVIDIA documents a reason; board
     // limit and reliability it names only, so those say what is known.
     const std::tuple<uint64_t, QString, QString, Category, QString> reasons[] = {
-        {GpuIdle, tr("GPU idle"), tr("IDLE"), Category::Clock,
+        {GpuIdle, tr("GPU idle"), tr("IDLE"), Category::Routine,
          tr("Nothing runs on the GPU, so the clocks drop to the idle state. Normal "
             "on the desktop and between bursts of work.")},
-        {ApplicationsClocks, tr("App clocks"), tr("APP"), Category::Clock,
+        {ApplicationsClocks, tr("App clocks"), tr("APP"), Category::Routine,
          tr("The clocks are held at the application clocks set with nvidia-smi "
             "(--applications-clocks). Not used by current drivers on GeForce cards.")},
-        {SwPowerCap, tr("SW power cap"), tr("PWR"), Category::Power,
+        {SwPowerCap, tr("SW power cap"), tr("PWR"), Category::GpuPower,
          tr("The driver's power algorithm keeps the clocks below what is asked for, "
             "to stay within the power limit. Normal under heavy load; a lower power "
             "limit makes it show earlier.")},
-        {HwSlowdown, tr("HW slowdown"), tr("HWS"), Category::Clock,
+        {HwSlowdown, tr("HW slowdown"), tr("HWS"), Category::HwSlowdown,
          tr("The hardware cut the clocks by half or more: temperature too high, an "
             "external power brake signal (e.g. from the power supply) or the fast "
             "trigger against overcurrent. NVIDIA notes it may also show briefly "
             "during P-state or clock changes.")},
-        {SyncBoost, tr("Sync boost"), tr("SYNC"), Category::Clock,
+        {SyncBoost, tr("Sync boost"), tr("SYNC"), Category::Routine,
          tr("The clocks follow a sync boost group of several GPUs, set with "
             "nvidia-smi. Not seen on a single desktop GPU.")},
-        {SwThermal, tr("SW thermal"), tr("STH"), Category::Temperature,
+        {SwThermal, tr("SW thermal"), tr("STH"), Category::GpuTemp,
          tr("The driver lowers the clocks to keep the GPU and memory below their "
             "maximum operating temperature. Points to cooling: fan curve, airflow, "
             "dust.")},
-        {HwThermal, tr("HW thermal"), tr("HTH"), Category::Temperature,
+        {HwThermal, tr("HW thermal"), tr("HTH"), Category::GpuTemp,
          tr("The hardware cut the clocks by half or more because the temperature "
             "was too high. Should not happen with working cooling.")},
-        {HwPowerBrake, tr("HW power brake"), tr("BRK"), Category::Power,
+        {HwPowerBrake, tr("HW power brake"), tr("BRK"), Category::GpuPower,
          tr("The hardware cut the clocks by half or more because an external power "
             "brake was asserted, e.g. by the power supply or the system. Points to "
             "the power delivery.")},
-        {DisplayClocks, tr("Display clocks"), tr("DISP"), Category::Clock,
+        {DisplayClocks, tr("Display clocks"), tr("DISP"), Category::Routine,
          tr("The clocks are limited by the current display clock setting.")},
-        {BoardLimit, tr("Board limit"), tr("BRD"), Category::Power,
+        {BoardLimit, tr("Board limit"), tr("BRD"), Category::GpuPower,
          tr("A limit of the board rather than the GPU, e.g. of the voltage "
             "regulators or the input power. Rare; NVIDIA does not document the "
             "exact source.")},
-        {Reliability, tr("Reliability"), tr("REL"), Category::Clock,
+        {Reliability, tr("Reliability"), tr("REL"), Category::Routine,
          tr("The reliability voltage limit: the GPU runs at the highest voltage "
             "NVIDIA allows for longevity, so the clocks stop at the top of the "
             "voltage/frequency curve. Normal under full, unlimited load; NVIDIA "
@@ -2042,12 +2040,12 @@ void GpuView::buildLeds()
     for (auto &src : m_counters) {
         const bool fix = src.name == QLatin1String("fix_hits");
         src.led = m_leds->addLed(src.name, fix ? tr("FIX") : tr("VRAM"),
-                                 fix ? Category::FixHits : Category::Pressure, 1);
+                                 fix ? Category::FixHits : Category::VramPressure, 1);
     }
     if (m_recorder->cpu().sensors().hasThrottle())
-        m_cpuThermLed = m_leds->addLed(tr("CPU thermal"), tr("CPU THERM"), Category::Temperature, 2);
+        m_cpuThermLed = m_leds->addLed(tr("CPU thermal"), tr("CPU THERM"), Category::CpuTemp, 2);
     if (m_recorder->cpu().sensors().hasPower() && !std::isnan(m_recorder->cpu().sensors().longTermLimit()))
-        m_cpuPowerLed = m_leds->addLed(tr("CPU power limit"), tr("CPU PWR"), Category::Power, 2);
+        m_cpuPowerLed = m_leds->addLed(tr("CPU power limit"), tr("CPU PWR"), Category::CpuPower, 2);
     if (!m_recorder->fans().fans().fans().empty())
         m_fanStopLed = m_leds->addLed(tr("Fan stopped"), tr("FAN"), Category::Critical, 2);
     m_leds->setToolTipProvider([this](int item) { return ledToolTip(item); });
@@ -2063,16 +2061,16 @@ void GpuView::addNvmlCards()
     };
     const QString nvml = QStringLiteral("NVML");
 
-    m_pcieCard = addCard(tr("PCIe"), nvml, Category::Bus);
+    m_pcieCard = addCard(tr("PCIe"), nvml, Category::PcieRx);
     SeriesStore *rx = m_channel->rxStore(), *tx = m_channel->txStore();
-    m_pcieCard->chart()->addSeries({rx, Category::Bus, ChartSeries::Kind::Gauge, false});
-    m_pcieCard->chart()->addSeries({tx, Category::Clock, ChartSeries::Kind::Gauge, false});
+    m_pcieCard->chart()->addSeries({rx, Category::PcieRx, ChartSeries::Kind::Gauge, false});
+    m_pcieCard->chart()->addSeries({tx, Category::PcieTx, ChartSeries::Kind::Gauge, false});
     m_pcieCard->chart()->setRange(0, 0, tr("MB/s"));
     setAverageSource(m_pcieCard, {rx}, tr("MB/s"), 1, false);
     m_averages.back().second = tx;
     m_pcieCard->reserveValueWidth(QStringLiteral("25000.0"));
     m_pcieCard->setSeriesKeys(tr("RX"), tr("Received by the GPU"), tr("TX"),
-                              Category::Clock, tr("Sent by the GPU"));
+                              Category::PcieTx, tr("Sent by the GPU"));
     addNvmlVideoCard();
 }
 
@@ -2085,17 +2083,17 @@ void GpuView::addNvmlVideoCard()
     SeriesStore *encoder = m_channel->engineStore(NvmlEngine::Encoder);
     if (!decoder && !encoder)
         return;
-    auto *card = m_videoCard = addCard(tr("Video"), QStringLiteral("NVML"), Category::Bus);
+    auto *card = m_videoCard = addCard(tr("Video"), QStringLiteral("NVML"), Category::VideoDecode);
     card->chart()->setShowAverage(m_showAverage);
     const QString decodeTip = tr("Video decoder (NVDEC) busy: decoding video in hardware, for all processes");
     const QString encodeTip = tr("Video encoder (NVENC) busy: encoding video in hardware, for all processes");
     SeriesStore *first = decoder ? decoder : encoder;
-    card->chart()->addSeries({first, Category::Bus, ChartSeries::Kind::Gauge, false});
+    card->chart()->addSeries({first, Category::VideoDecode, ChartSeries::Kind::Gauge, false});
     setAverageSource(card, {first}, tr("%"), 0, false);
     if (decoder && encoder) {
-        card->chart()->addSeries({encoder, Category::Clock, ChartSeries::Kind::Gauge, false});
+        card->chart()->addSeries({encoder, Category::VideoEncode, ChartSeries::Kind::Gauge, false});
         m_averages.back().second = encoder;
-        card->setSeriesKeys(tr("Decode"), decodeTip, tr("Encode"), Category::Clock, encodeTip);
+        card->setSeriesKeys(tr("Decode"), decodeTip, tr("Encode"), Category::VideoEncode, encodeTip);
     } else {
         card->setToolTip(decoder ? decodeTip : encodeTip);
     }
@@ -2146,8 +2144,8 @@ void GpuView::addFansCard()
                            : gpuFans         ? gpuSource
                                              : chips.join(QStringLiteral(", "));
     // The card's colour is that of the first fan, whose value it shows.
-    const Category colors[] = {Category::Temperature, Category::FanAlt};
-    m_fanCard = addCard(tr("Fans"), source, colors[0]);
+    const Category colors[] = {Category::GpuFan, Category::GpuFan2};
+    m_fanCard = addCard(tr("Fans"), source, gpuFans ? colors[0] : systemFanColor(0));
     m_fanCard->chart()->setShowAverage(m_showAverage);
     for (int i = 0; i < gpuFans; ++i)
         m_fanCard->chart()->addSeries({m_channel->fanStore(i), colors[i % 2], ChartSeries::Kind::Gauge, false});
@@ -2175,11 +2173,8 @@ void GpuView::showSystemFan(size_t fan)
     if (!m_fanCard || m_systemFanShown[fan])
         return;
     m_systemFanShown[fan] = true;
-    static const Category colors[] = {Category::Bus, Category::FixHits, Category::UtilizationAlt,
-                                      Category::Memory, Category::Clock};
     const size_t n = size_t(std::count(m_systemFanShown.begin(), m_systemFanShown.end(), true)) - 1;
-    // Without GPU fans the first takes the card's colour.
-    const Category color = !m_channel->gpuFans() && n == 0 ? Category::Temperature : colors[n % 5];
+    const Category color = systemFanColor(n);
     m_systemFanColors[fan] = color;
     m_fanCard->chart()->addSeries({m_recorder->fans().fanStore(fan), color, ChartSeries::Kind::Gauge, m_channel->gpuFans() > 0});
 }
@@ -2334,30 +2329,30 @@ void GpuView::buildCpuPage()
         return;
     // Hidden source cards: the page's chart and its references.
     const QString temps = QString::fromStdString(m_recorder->cpu().sensors().temperatureSource());
-    m_cpuPageCard = new SensorCard(tr("CPU"), tr("%1 · cpufreq").arg(temps), Category::Temperature, this);
+    m_cpuPageCard = new SensorCard(tr("CPU"), tr("%1 · cpufreq").arg(temps), Category::CpuTemp, this);
     m_cpuPageCard->hide();
     m_cpuPageCard->chart()->setShowAverage(m_showAverage);
     // One quantity per chart: the temperatures here, the clocks, the
     // power and the fans as references.
-    m_cpuPageCard->chart()->addSeries({m_recorder->cpu().packageTemp(), Category::Temperature, ChartSeries::Kind::Gauge, false});
-    m_cpuPageCard->chart()->addSeries({m_recorder->cpu().maxCoreTemp(), Category::FanAlt, ChartSeries::Kind::Gauge, false});
+    m_cpuPageCard->chart()->addSeries({m_recorder->cpu().packageTemp(), Category::CpuTemp, ChartSeries::Kind::Gauge, false});
+    m_cpuPageCard->chart()->addSeries({m_recorder->cpu().maxCoreTemp(), Category::CpuCoreTemp, ChartSeries::Kind::Gauge, false});
     m_cpuPageCard->chart()->setRange(20, 100, tr("°C"));
     m_cpuPageCard->reserveValueWidth(QStringLiteral("100.0"));
     m_cpuPageCard->setSeriesKeys(tr("Package"), tr("CPU package temperature (%1)").arg(temps), tr("Hottest core"),
-                                 Category::FanAlt, tr("The hottest core, on AMD the hottest CCD (%1)").arg(temps));
-    m_cpuPowerCard = new SensorCard(tr("CPU power"), tr("RAPL"), Category::Power, this);
+                                 Category::CpuCoreTemp, tr("The hottest core, on AMD the hottest CCD (%1)").arg(temps));
+    m_cpuPowerCard = new SensorCard(tr("CPU power"), tr("RAPL"), Category::CpuPower, this);
     m_cpuPowerCard->hide();
-    m_cpuPowerCard->chart()->addSeries({m_recorder->cpu().power(), Category::Power, ChartSeries::Kind::Gauge, false});
+    m_cpuPowerCard->chart()->addSeries({m_recorder->cpu().power(), Category::CpuPower, ChartSeries::Kind::Gauge, false});
     m_cpuPowerCard->chart()->setRange(0, 0, tr("W"), true);
     // The clock of the busiest thread's CPU in the band of the busy CPUs,
     // as on the overview; the mean by load as a chart of its own.
-    m_cpuCoreCard = new SensorCard(tr("Clock"), tr("cpufreq"), Category::Clock, this);
+    m_cpuCoreCard = new SensorCard(tr("Clock"), tr("cpufreq"), Category::CpuClock, this);
     m_cpuCoreCard->hide();
-    m_cpuCoreCard->chart()->addSeries({m_recorder->cpu().clockGhz(), Category::Clock, ChartSeries::Kind::Gauge, false});
+    m_cpuCoreCard->chart()->addSeries({m_recorder->cpu().clockGhz(), Category::CpuClock, ChartSeries::Kind::Gauge, false});
     m_cpuCoreCard->chart()->setRange(0, 0, tr("GHz"), true);
-    m_cpuMeanCard = new SensorCard(tr("Mean clock"), tr("cpufreq"), Category::Clock, this);
+    m_cpuMeanCard = new SensorCard(tr("Mean clock"), tr("cpufreq"), Category::CpuClockMean, this);
     m_cpuMeanCard->hide();
-    m_cpuMeanCard->chart()->addSeries({m_recorder->cpu().clockMean(), Category::ClockAlt, ChartSeries::Kind::Gauge, false});
+    m_cpuMeanCard->chart()->addSeries({m_recorder->cpu().clockMean(), Category::CpuClockMean, ChartSeries::Kind::Gauge, false});
     m_cpuMeanCard->chart()->setRange(0, 0, tr("MHz"), true);
 
     std::vector<DetailView::Series> series = {
@@ -2388,15 +2383,15 @@ void GpuView::buildCpuPage()
     // Throttling as a strip: the share of each bucket the package and the
     // most throttled core were held back.
     if (m_recorder->cpu().sensors().hasThrottle())
-        addStrip(m_cpuDetail, {{tr("Package throttled"), m_recorder->cpu().packageThrottle(), Category::Temperature,
+        addStrip(m_cpuDetail, {{tr("Package throttled"), m_recorder->cpu().packageThrottle(), Category::CpuTemp,
                                 StateStrip::Row::Kind::Share},
-                               {tr("Core throttled"), m_recorder->cpu().coreThrottle(), Category::Pressure,
+                               {tr("Core throttled"), m_recorder->cpu().coreThrottle(), Category::CpuCoreTemp,
                                 StateStrip::Row::Kind::Share}});
     auto *scroll = new QScrollArea(this);
     scroll->setWidget(m_cpuDetail);
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
-    queuePage(tr("CPU"), scroll, Category::Clock, m_cpuDetail);
+    queuePage(tr("CPU"), scroll, Category::CpuTemp, m_cpuDetail);
     m_details.push_back(m_cpuDetail);
 }
 
@@ -2675,7 +2670,7 @@ std::vector<StateStrip::Row> GpuView::commonStripRows()
     // The gaps without frames of the chosen application, as while a game
     // loads: on every page, so they line up with what else happened.
     std::vector<StateStrip::Row> rows = {
-        {tr("No frames"), &m_frameRecorder->gaps(), Category::Frames, StateStrip::Row::Kind::Share}};
+        {tr("No frames"), &m_frameRecorder->gaps(), Category::Fps, StateStrip::Row::Kind::Share}};
 #ifdef GPUWATCH_PIPEWIRE
     // The xruns of PipeWire's graph, each node a part: a driver's (the
     // device ran dry) more severe than a follower's (a node was late).
@@ -2788,14 +2783,14 @@ QWidget *GpuView::buildMemoryPage(DetailView *detail)
         m_memoryRefCards.push_back(card);
         detail->addReference(label, card, {0}, *row);
     };
-    ref(tr("Page cache"), m_recorder->memory().cache(), tr("GiB"), Category::Clock);
-    ref(tr("Dirty"), m_recorder->memory().dirty(), tr("MiB"), Category::Power);
-    ref(tr("Free"), m_recorder->memory().free(), tr("GiB"), Category::Utilization);
-    ref(tr("Swap"), m_recorder->memory().swap(), tr("GiB"), Category::ClockAlt);
-    ref(tr("Refaults"), m_recorder->memory().refaultStore(), tr("/s"), Category::Power);
+    ref(tr("Page cache"), m_recorder->memory().cache(), tr("GiB"), Category::PageCache);
+    ref(tr("Dirty"), m_recorder->memory().dirty(), tr("MiB"), Category::Dirty);
+    ref(tr("Free"), m_recorder->memory().free(), tr("GiB"), Category::MemFree);
+    ref(tr("Swap"), m_recorder->memory().swap(), tr("GiB"), Category::Swap);
+    ref(tr("Refaults"), m_recorder->memory().refaultStore(), tr("/s"), Category::Faults);
     ref(tr("Pressure"), m_recorder->memory().pressureSome(), tr("%"), Category::Pressure);
-    ref(tr("Major faults"), m_recorder->memory().majorFaults(), tr("/s"), Category::Pressure);
-    ref(tr("Fragmentation"), m_recorder->memory().fragmentationStore(), tr("%"), Category::Memory);
+    ref(tr("Major faults"), m_recorder->memory().majorFaults(), tr("/s"), Category::Faults);
+    ref(tr("Fragmentation"), m_recorder->memory().fragmentationStore(), tr("%"), Category::Fragmentation);
 
     // Health above the chart: what holds allocations up.
     auto *page = new QWidget(this);
@@ -2871,7 +2866,7 @@ void GpuView::sampleMemory(int64_t now)
     double pages = 0;
     for (size_t o = 0; o < buddy.size(); ++o)
         pages += double(buddy[o]) * double(uint64_t(1) << o);
-    const QString barColor = Theme::fromPalette(palette()).color(Category::Memory).name();
+    const QString barColor = Theme::fromPalette(palette()).color(Category::Fragmentation).name();
     constexpr int kBarWidth = 120;
     QString rows;
     for (size_t o = 0; o < buddy.size() && pages > 0; ++o) {
@@ -2980,8 +2975,8 @@ void GpuView::buildSidebarStatus(const std::function<int(const QString &)> &page
     for (auto &r : m_reasonLeds) {
         if (!(m_channel->reasonMask() & r.bit))
             continue;
-        const QString page = r.color == Category::Power         ? tr("Power")
-                             : r.color == Category::Temperature ? tr("Temperature")
+        const QString page = r.color == Category::GpuPower ? tr("Power")
+                             : r.color == Category::GpuTemp ? tr("Temperature")
                                                                 : tr("Clocks");
         // Reasons that GeForce cards practically never report show once
         // they were on, so they don't take room for nothing.
@@ -3016,16 +3011,16 @@ void GpuView::buildSidebarStatus(const std::function<int(const QString &)> &page
     }
     for (auto &src : m_counters) {
         const bool fix = src.name == QLatin1String("fix_hits");
-        add(tr("Driver events"), fix ? tr("Fix hits") : tr("VRAM pressure"), fix ? Category::FixHits : Category::Pressure, src.led,
+        add(tr("Driver events"), fix ? tr("Fix hits") : tr("VRAM pressure"), fix ? Category::FixHits : Category::VramPressure, src.led,
             nullptr, fix ? statusfit::kRoutine : statusfit::kCritical);
     }
-    add(tr("Frames"), tr("Presenting"), Category::Frames, -1, &m_layerActivity, statusfit::kRoutine);
+    add(tr("Frames"), tr("Presenting"), Category::Fps, -1, &m_layerActivity, statusfit::kRoutine);
     if (m_fanStopLed >= 0)
         add(tr("Fans"), tr("Fan stopped"), Category::Critical, m_fanStopLed, nullptr, statusfit::kCritical);
     if (m_cpuThermLed >= 0)
-        add(tr("CPU"), tr("Thermal"), Category::Temperature, m_cpuThermLed, nullptr, statusfit::kCritical);
+        add(tr("CPU"), tr("Thermal"), Category::CpuTemp, m_cpuThermLed, nullptr, statusfit::kCritical);
     if (m_cpuPowerLed >= 0)
-        add(tr("CPU"), tr("Power limit"), Category::Power, m_cpuPowerLed, nullptr, statusfit::kCritical);
+        add(tr("CPU"), tr("Power limit"), Category::CpuPower, m_cpuPowerLed, nullptr, statusfit::kCritical);
     for (auto &[entry, items] : rows)
         m_sidebar->setStatus(entry, std::move(items));
     m_sidebar->statusToolTip = [this](int entry, int item) {
@@ -3128,8 +3123,8 @@ void GpuView::addBackgroundAlarms()
 {
     const std::tuple<GpuAlarm, QString, Category> alarms[] = {
         {GpuHot, tr("HOT"), Category::Critical},
-        {GpuPower, tr("POWER"), Category::Power},
-        {GpuPcie, tr("PCIe"), Category::Bus},
+        {GpuPower, tr("POWER"), Category::GpuPower},
+        {GpuPcie, tr("PCIe"), Category::PcieRx},
     };
     for (GpuView *view : m_window.views()) {
         if (view == this)
@@ -3376,17 +3371,17 @@ void GpuView::buildCards()
         const bool gpu = power;
         const bool cpu = m_recorder->cpu().sensors().hasPowerZone();
         auto *card = addCard(tr("Power"), !gpu ? tr("CPU: RAPL") : cpu ? tr("GPU: %1 · CPU: RAPL").arg(gpuSource) : gpuSource,
-                             Category::Power);
+                             gpu ? Category::GpuPower : Category::CpuPower);
         const bool cap = hasGpu(GpuQuantity::PowerCap);
         if (gpu) {
-            setAverageSource(card, {bind(card, GpuQuantity::Power, Category::Power)}, tr("W"), 0, false);
+            setAverageSource(card, {bind(card, GpuQuantity::Power, Category::GpuPower)}, tr("W"), 0, false);
             if (cap)
                 card->chart()->setRange(0, 400, tr("W"));
             else
                 card->chart()->setRange(0, 0, tr("W"), true);
         } else {
             // Alone, the CPU takes the card's colour, as its value does.
-            card->chart()->addSeries({m_recorder->cpu().power(), Category::Power, ChartSeries::Kind::Gauge, false});
+            card->chart()->addSeries({m_recorder->cpu().power(), Category::CpuPower, ChartSeries::Kind::Gauge, false});
             setAverageSource(card, {m_recorder->cpu().power()}, tr("W"), 0, false);
             card->chart()->setRange(0, 0, tr("W"), true);
         }
@@ -3403,19 +3398,19 @@ void GpuView::buildCards()
         const QString socketTip = tr("APU power: CPU, GPU and the rest of the chip (gpu_metrics). The power cap "
                                      "holds for it, not for the GPU alone.");
         if (gpu && cpu) {
-            card->chart()->addSeries({m_recorder->cpu().power(), Category::Clock, ChartSeries::Kind::Gauge, false});
+            card->chart()->addSeries({m_recorder->cpu().power(), Category::CpuPower, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_recorder->cpu().power();
-            card->setSeriesKeys(tr("GPU"), gpuTip, tr("CPU"), Category::Clock, tip);
+            card->setSeriesKeys(tr("GPU"), gpuTip, tr("CPU"), Category::CpuPower, tip);
         } else if (!gpu) {
             card->setToolTip(tip);
         }
         if (socket) {
-            SeriesStore *store = bind(card, GpuQuantity::SocketPower, Category::FanAlt);
+            SeriesStore *store = bind(card, GpuQuantity::SocketPower, Category::SocketPower);
             if (cpu) {
-                card->setThirdKey(tr("APU"), Category::FanAlt, socketTip);
+                card->setThirdKey(tr("APU"), Category::SocketPower, socketTip);
             } else {
                 m_averages.back().second = store;
-                card->setSeriesKeys(tr("GPU"), gpuTip, tr("APU"), Category::FanAlt, socketTip);
+                card->setSeriesKeys(tr("GPU"), gpuTip, tr("APU"), Category::SocketPower, socketTip);
             }
         }
         // hwmon reports power in µW with 1 mW steps here: one decimal.
@@ -3467,22 +3462,22 @@ void GpuView::buildCards()
         const bool gpu = gpuClock;
         const bool cpu = m_recorder->cpu().sensors().cpuCount() > 0;
         auto *card = addCard(tr("Clocks"), !gpu ? tr("CPU: cpufreq") : cpu ? tr("GPU: %1 · CPU: cpufreq").arg(gpuSource) : gpuSource,
-                             Category::Clock);
+                             gpu ? Category::GpuClock : Category::CpuClock);
         m_cpuClockGhz = cpu ? m_recorder->cpu().clockGhz() : nullptr;
         if (gpu) {
             m_gpuClockGhz = m_channel->store(GpuQuantity::Clock);
-            card->chart()->addSeries({m_gpuClockGhz, Category::Clock, ChartSeries::Kind::Gauge, false});
+            card->chart()->addSeries({m_gpuClockGhz, Category::GpuClock, ChartSeries::Kind::Gauge, false});
             setAverageSource(card, {m_gpuClockGhz}, tr("GHz"), 2, false);
         }
         const bool mem = hasGpu(GpuQuantity::MemClock);
         const QString cpuClockTip = tr("Clock of the CPU the application's busiest thread runs on, without one the "
                                        "highest; the band spans the CPUs busy for 20 % of the time or more (cpufreq)");
         if (cpu) {
-            card->chart()->addSeries({m_cpuClockGhz, gpu ? Category::ClockAlt : Category::Clock,
+            card->chart()->addSeries({m_cpuClockGhz, Category::CpuClock,
                                       ChartSeries::Kind::Gauge, false});
             if (gpu) {
                 m_averages.back().second = m_cpuClockGhz;
-                card->setSeriesKeys(tr("GPU"), tr("GPU core clock"), tr("CPU"), Category::ClockAlt, cpuClockTip);
+                card->setSeriesKeys(tr("GPU"), tr("GPU core clock"), tr("CPU"), Category::CpuClock, cpuClockTip);
             } else {
                 setAverageSource(card, {m_cpuClockGhz}, tr("GHz"), 2, false);
                 card->setToolTip(cpuClockTip);
@@ -3523,30 +3518,30 @@ void GpuView::buildCards()
                              !gpu ? tr("CPU: %1").arg(cpuTemps)
                              : cpu ? tr("GPU: %1 · CPU: %2").arg(gpuSource, cpuTemps)
                                    : gpuSource,
-                             Category::Temperature);
+                             gpu ? Category::GpuTemp : Category::CpuTemp);
         if (gpu) {
-            setAverageSource(card, {bind(card, GpuQuantity::Temp, Category::Temperature)}, tr("°C"), 0, false);
+            setAverageSource(card, {bind(card, GpuQuantity::Temp, Category::GpuTemp)}, tr("°C"), 0, false);
         } else {
-            card->chart()->addSeries({m_recorder->cpu().packageTemp(), Category::Temperature, ChartSeries::Kind::Gauge, false});
+            card->chart()->addSeries({m_recorder->cpu().packageTemp(), Category::CpuTemp, ChartSeries::Kind::Gauge, false});
             setAverageSource(card, {m_recorder->cpu().packageTemp()}, tr("°C"), 0, false);
             card->setToolTip(tr("CPU package temperature (%1)").arg(cpuTemps));
         }
         // The CPU package second, the GPU memory (if any) then third.
         if (gpu && cpu) {
-            card->chart()->addSeries({m_recorder->cpu().packageTemp(), Category::Clock, ChartSeries::Kind::Gauge, false});
+            card->chart()->addSeries({m_recorder->cpu().packageTemp(), Category::CpuTemp, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_recorder->cpu().packageTemp();
-            card->setSeriesKeys(tr("GPU"), tr("GPU temperature"), tr("CPU"), Category::Clock,
+            card->setSeriesKeys(tr("GPU"), tr("GPU temperature"), tr("CPU"), Category::CpuTemp,
                                 tr("CPU package temperature (%1)").arg(cpuTemps));
         }
         const bool mem = gpu && hasGpu(GpuQuantity::MemTemp);
         if (mem) {
-            SeriesStore *store = bind(card, GpuQuantity::MemTemp, Category::FanAlt);
+            SeriesStore *store = bind(card, GpuQuantity::MemTemp, Category::MemTemp);
             if (cpu) {
-                card->setThirdKey(tr("Memory"), Category::FanAlt, tr("Memory temperature"));
+                card->setThirdKey(tr("Memory"), Category::MemTemp, tr("Memory temperature"));
             } else {
                 m_averages.back().second = store;
                 card->setSeriesKeys(tr("GPU"), tr("GPU temperature"), tr("Memory"),
-                                    Category::FanAlt, tr("Memory temperature"));
+                                    Category::MemTemp, tr("Memory temperature"));
             }
         }
         // The hottest spot of the die in the GPU value's tooltip.
@@ -3581,37 +3576,37 @@ void GpuView::buildCards()
         const bool gpuBusy = hasGpu(GpuQuantity::Busy);
         const bool gpu = gpuBusy;
         auto *card = addCard(tr("Utilization"), gpu ? tr("GPU: %1 · CPU: /proc/stat").arg(gpuSource) : tr("CPU: /proc/stat"),
-                             Category::Utilization);
+                             gpu ? Category::GpuBusy : Category::CpuBusy);
         if (gpu) {
-            setAverageSource(card, {bind(card, GpuQuantity::Busy, Category::Utilization)}, tr("%"), 0, false);
-            card->chart()->addSeries({m_recorder->cpu().busyStore(), Category::Clock, ChartSeries::Kind::Gauge, false});
+            setAverageSource(card, {bind(card, GpuQuantity::Busy, Category::GpuBusy)}, tr("%"), 0, false);
+            card->chart()->addSeries({m_recorder->cpu().busyStore(), Category::CpuBusy, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_recorder->cpu().busyStore();
             card->setSeriesKeys(tr("GPU"),
                                 intel ? tr("GPU awake: the share of time out of RC6, not the engines' busy time")
                                       : tr("GPU busy"),
-                                tr("CPU"), Category::Clock,
+                                tr("CPU"), Category::CpuBusy,
                                 tr("CPU busy, all cores (/proc/stat)"));
         } else {
-            card->chart()->addSeries({m_recorder->cpu().busyStore(), Category::Utilization, ChartSeries::Kind::Gauge, false});
+            card->chart()->addSeries({m_recorder->cpu().busyStore(), Category::CpuBusy, ChartSeries::Kind::Gauge, false});
             setAverageSource(card, {m_recorder->cpu().busyStore()}, tr("%"), 0, false);
             card->setToolTip(tr("CPU busy, all cores (/proc/stat)"));
         }
         const bool mem = gpu && hasGpu(GpuQuantity::MemBusy);
         if (mem) {
-            bind(card, GpuQuantity::MemBusy, Category::UtilizationAlt);
-            card->setThirdKey(tr("Mem ctrl"), Category::UtilizationAlt, tr("Memory controller busy, not VRAM usage"));
+            bind(card, GpuQuantity::MemBusy, Category::MemBusy);
+            card->setThirdKey(tr("Mem ctrl"), Category::MemBusy, tr("Memory controller busy, not VRAM usage"));
         }
         // Intel: the render engine's busy time third, beside the time
         // the GPU was awake.
         const bool render = gpu && !mem && hasGpu(GpuQuantity::EngineRender);
         if (render) {
-            bind(card, GpuQuantity::EngineRender, Category::UtilizationAlt);
+            bind(card, GpuQuantity::EngineRender, Category::MemBusy);
             QString tip = tr("Render engine busy for your processes (fdinfo): 3D, compute and compositing");
             if (const QString without = uncountedClients(); !without.isEmpty())
                 tip += QLatin1Char('\n')
                        + wrapText(tr("Without %1: the kernel lets only root read what the GPU does for a program "
                                      "with file capabilities, so the true share is higher.").arg(without));
-            card->setThirdKey(tr("Render"), Category::UtilizationAlt, tip);
+            card->setThirdKey(tr("Render"), Category::MemBusy, tip);
         }
         card->chart()->setRange(0, 100, tr("%"));
         m_valueUpdaters.push_back([this, card, gpuBusy, mem, render]() {
@@ -3636,8 +3631,8 @@ void GpuView::buildCards()
     // post-processing second. The card shows only while one of them
     // works and for half a minute after, as the Frames card.
     if (hasGpu(GpuQuantity::EngineVideo)) {
-        auto *card = m_videoCard = addCard(tr("Video"), tr("%1: fdinfo").arg(gpuSource), Category::Bus);
-        setAverageSource(card, {bind(card, GpuQuantity::EngineVideo, Category::Bus)}, tr("%"), 0, false);
+        auto *card = m_videoCard = addCard(tr("Video"), tr("%1: fdinfo").arg(gpuSource), Category::VideoDecode);
+        setAverageSource(card, {bind(card, GpuQuantity::EngineVideo, Category::VideoDecode)}, tr("%"), 0, false);
         const bool enhance = hasGpu(GpuQuantity::EngineVideoEnhance);
         const QString videoTip =
             m_gpuDevice.driver == "amdgpu"
@@ -3645,8 +3640,8 @@ void GpuView::buildCards()
                      "processes where the kernel has it, else from the fdinfo of your processes")
                 : tr("Video engine busy for your processes (fdinfo): decoding and encoding in hardware");
         if (enhance) {
-            m_averages.back().second = bind(card, GpuQuantity::EngineVideoEnhance, Category::Clock);
-            card->setSeriesKeys(tr("Video"), videoTip, tr("Enhance"), Category::Clock,
+            m_averages.back().second = bind(card, GpuQuantity::EngineVideoEnhance, Category::VideoEncode);
+            card->setSeriesKeys(tr("Video"), videoTip, tr("Enhance"), Category::VideoEncode,
                                 tr("Video enhancement engine busy: deinterlacing, denoising, colour conversion "
                                    "and scaling of video"));
         } else {
@@ -3672,8 +3667,8 @@ void GpuView::buildCards()
     // for half a minute after, as Video.
     {
         AudioChannel &pw = m_recorder->audio();
-        auto *card = m_audioCard = addCard(tr("Audio"), tr("PipeWire profiler"), Category::Utilization);
-        card->chart()->addSeries({pw.reserve(), Category::Utilization, ChartSeries::Kind::Gauge, false});
+        auto *card = m_audioCard = addCard(tr("Audio"), tr("PipeWire profiler"), Category::Audio);
+        card->chart()->addSeries({pw.reserve(), Category::Audio, ChartSeries::Kind::Gauge, false});
         setAverageSource(card, {pw.reserve()}, tr("%"), 1, false);
         card->setToolTip(tr("The share of the cycle the audio graph needed of the busiest PipeWire driver: from "
                             "the driver's signal until it and the nodes it drives finished, over the quantum. At "
@@ -3707,23 +3702,23 @@ void GpuView::buildCards()
         const bool gpu = used;
         m_ramSlot = gpu ? 1 : 0;
         auto *card = m_memoryCard = addCard(tr("Memory"), gpu ? tr("GPU: %1 · RAM: meminfo").arg(gpuSource) : tr("RAM: meminfo"),
-                                            Category::Memory);
+                                            gpu ? Category::Vram : Category::Ram);
         const QString ramTip = tr("Memory used: MemTotal - MemAvailable, without the caches the kernel can drop. "
                                   "Below: the page cache (yellow while evicted pages come back fast, the cache is "
                                   "too small) and swap in use (yellow while it grows).");
         if (gpu) {
-            m_vramStore = bind(card, GpuQuantity::VramUsed, Category::Memory);
+            m_vramStore = bind(card, GpuQuantity::VramUsed, Category::Vram);
             setAverageSource(card, {m_vramStore}, tr("GiB"), 1, false);
-            card->chart()->addSeries({m_recorder->memory().used(), Category::Clock, ChartSeries::Kind::Gauge, false});
+            card->chart()->addSeries({m_recorder->memory().used(), Category::Ram, ChartSeries::Kind::Gauge, false});
             m_averages.back().second = m_recorder->memory().used();
             if (total && m_gpuDevice.integrated && m_gpuDevice.driver == "amdgpu")
                 card->setSeriesKeys(tr("GPU"),
                                     tr("Memory of the APU's GPU: its VRAM carveout and GTT together, GTT being RAM "
                                        "the GPU maps. Games fill the carveout and go on in GTT, so a full carveout "
                                        "is no shortage. GTT is part of the RAM used as well."),
-                                    tr("RAM"), Category::Clock, ramTip);
+                                    tr("RAM"), Category::Ram, ramTip);
             else if (total)
-                card->setSeriesKeys(tr("VRAM"), tr("Video memory used"), tr("RAM"), Category::Clock, ramTip);
+                card->setSeriesKeys(tr("VRAM"), tr("Video memory used"), tr("RAM"), Category::Ram, ramTip);
             else
                 card->setSeriesKeys(tr("GPU"),
                                     tr("Memory of the GPU's clients: the resident pages of their buffers, summed "
@@ -3732,9 +3727,9 @@ void GpuView::buildCards()
                                        "counts for each, so this is an upper bound; a process the kernel lets "
                                        "only root read (KWin, with its file capability) is missing, as the note "
                                        "under the value says."),
-                                    tr("RAM"), Category::Clock, ramTip);
+                                    tr("RAM"), Category::Ram, ramTip);
         } else {
-            card->chart()->addSeries({m_recorder->memory().used(), Category::Memory, ChartSeries::Kind::Gauge, false});
+            card->chart()->addSeries({m_recorder->memory().used(), Category::Ram, ChartSeries::Kind::Gauge, false});
             setAverageSource(card, {m_recorder->memory().used()}, tr("GiB"), 1, false);
             card->setToolTip(ramTip);
         }
@@ -3757,19 +3752,19 @@ void GpuView::buildCards()
 
     // Driver counters of the series: the sum of all counters per file.
     SensorCard *events = nullptr;
-    const std::pair<const char *, Category> files[] = {{"vram_pressure", Category::Pressure},
+    const std::pair<const char *, Category> files[] = {{"vram_pressure", Category::VramPressure},
                                                        {"fix_hits", Category::FixHits}};
     for (const auto &counter : m_recorder->counters().counters()) {
         CounterSource src;
         src.counter = counter.get();
         src.name = QString::fromStdString(counter->name);
-        Category category = Category::Pressure;
+        Category category = Category::VramPressure;
         for (const auto &[file, color] : files) {
             if (counter->name == file)
                 category = color;
         }
         if (!events)
-            events = addCard(tr("Driver events"), QStringLiteral("procfs"), Category::Pressure);
+            events = addCard(tr("Driver events"), QStringLiteral("procfs"), Category::VramPressure);
         src.card = events;
         events->chart()->addSeries({&counter->store, category, ChartSeries::Kind::Counter, false});
         m_counters.push_back(std::move(src));
@@ -4107,59 +4102,59 @@ void GpuView::updateStatus()
 void GpuView::buildFrames()
 {
     // After all other cards: it shows only while a client presents.
-    m_framesCard = addCard(tr("Frames"), tr("Vulkan layer"), Category::Frames);
+    m_framesCard = addCard(tr("Frames"), tr("Vulkan layer"), Category::Fps);
     m_framesCard->chart()->setShowAverage(m_showAverage);
     m_fpsView = &m_frameRecorder->fps();
     m_frameTimeView = &m_frameRecorder->frameTime();
     m_busiestView = &m_frameRecorder->busiest();
     m_gpuView = &m_frameRecorder->gpuTime();
     m_processCpuView = &m_frameRecorder->processCpu();
-    m_framesCard->chart()->addSeries({m_fpsView, Category::Frames, ChartSeries::Kind::Gauge, false});
-    m_framesCard->chart()->addSeries({m_frameTimeView, Category::FanAlt, ChartSeries::Kind::Gauge, true});
+    m_framesCard->chart()->addSeries({m_fpsView, Category::Fps, ChartSeries::Kind::Gauge, false});
+    m_framesCard->chart()->addSeries({m_frameTimeView, Category::FrameTime, ChartSeries::Kind::Gauge, true});
     // From zero: a steady 60 fps is a flat line, not jitter blown up.
     m_framesCard->chart()->setRange(0, 0, tr("fps"), true);
     m_framesCard->chart()->setRightRange(0, 0, tr("ms"), true);
     m_framesCard->reserveValueWidth(QStringLiteral("9999.9"));
-    m_framesCard->setSeriesKeys(tr("FPS"), tr("Frames per second"), tr("Frame time"), Category::FanAlt,
+    m_framesCard->setSeriesKeys(tr("FPS"), tr("Frames per second"), tr("Frame time"), Category::FrameTime,
                                 tr("Time between presents: the band spans the fastest to the "
                                    "slowest frame, so single slow frames show"));
     m_framesCard->setVisible(false);
 
     // The reference chart of the Frames page; never on the overview.
-    m_cpuCard = new SensorCard(tr("Busiest thread"), tr("procfs"), Category::ClockAlt, this);
+    m_cpuCard = new SensorCard(tr("Busiest thread"), tr("procfs"), Category::BusiestThread, this);
     m_cpuCard->hide();
-    m_cpuCard->chart()->addSeries({m_busiestView, Category::ClockAlt, ChartSeries::Kind::Gauge, false});
+    m_cpuCard->chart()->addSeries({m_busiestView, Category::BusiestThread, ChartSeries::Kind::Gauge, false});
     m_cpuCard->chart()->setRange(0, 0, tr("%"), true);
-    m_fpsCard = new SensorCard(tr("FPS"), tr("Vulkan layer"), Category::Frames, this);
+    m_fpsCard = new SensorCard(tr("FPS"), tr("Vulkan layer"), Category::Fps, this);
     m_fpsCard->hide();
-    m_fpsCard->chart()->addSeries({m_fpsView, Category::Frames, ChartSeries::Kind::Gauge, false});
+    m_fpsCard->chart()->addSeries({m_fpsView, Category::Fps, ChartSeries::Kind::Gauge, false});
     m_fpsCard->chart()->setRange(0, 0, tr("fps"), true);
     // Joules per frame: the GPU in the power's colour, the CPU in its
     // colour on the Power card, the sum in green.
     if (gpuPowerStore() || cpuPowerStore()) {
-        m_energyCard = new SensorCard(tr("Energy per frame"), tr("power over frames"), Category::Power, this);
+        m_energyCard = new SensorCard(tr("Energy per frame"), tr("power over frames"), gpuPowerStore() ? Category::GpuPower : Category::CpuPower, this);
         m_energyCard->hide();
         if (gpuPowerStore())
-            m_energyCard->chart()->addSeries({&m_energyPerFrame.gpu(), Category::Power, ChartSeries::Kind::Gauge, false});
+            m_energyCard->chart()->addSeries({&m_energyPerFrame.gpu(), Category::GpuPower, ChartSeries::Kind::Gauge, false});
         if (cpuPowerStore())
-            m_energyCard->chart()->addSeries({&m_energyPerFrame.cpu(), Category::Clock, ChartSeries::Kind::Gauge, false});
+            m_energyCard->chart()->addSeries({&m_energyPerFrame.cpu(), Category::CpuPower, ChartSeries::Kind::Gauge, false});
         if (gpuPowerStore() && cpuPowerStore())
-            m_energyCard->chart()->addSeries({&m_energyPerFrame.sum(), Category::Utilization, ChartSeries::Kind::Gauge, false});
+            m_energyCard->chart()->addSeries({&m_energyPerFrame.sum(), Category::EnergySum, ChartSeries::Kind::Gauge, false});
         m_energyCard->chart()->setRange(0, 0, tr("J"), true);
     }
 
     // The Frames page: frame time and the GPU's share of it on one axis.
-    m_framesPageCard = new SensorCard(tr("Frames"), tr("Vulkan layer"), Category::Frames, this);
+    m_framesPageCard = new SensorCard(tr("Frames"), tr("Vulkan layer"), Category::FrameTime, this);
     m_framesPageCard->hide();
     m_framesPageCard->chart()->setShowAverage(m_showAverage);
-    m_framesPageCard->chart()->addSeries({m_frameTimeView, Category::FanAlt, ChartSeries::Kind::Gauge, false});
-    m_framesPageCard->chart()->addSeries({m_gpuView, Category::Utilization, ChartSeries::Kind::Gauge, false});
+    m_framesPageCard->chart()->addSeries({m_frameTimeView, Category::FrameTime, ChartSeries::Kind::Gauge, false});
+    m_framesPageCard->chart()->addSeries({m_gpuView, Category::GpuBusy, ChartSeries::Kind::Gauge, false});
     m_framesPageCard->chart()->setRange(0, 0, tr("ms"), true);
     m_framesPageCard->reserveValueWidth(QStringLiteral("9999.9"));
     m_framesPageCard->setSeriesKeys(tr("Frame time"),
                                     tr("Time between presents: the band spans the fastest to the "
                                        "slowest frame, so single slow frames show"),
-                                    tr("GPU time"), Category::Utilization,
+                                    tr("GPU time"), Category::GpuBusy,
                                     tr("GPU busy time per frame, measured by the gpuwatch layer"));
 }
 
@@ -4511,51 +4506,51 @@ void GpuView::buildBottleneckPage()
     // under the chart a thin bar of the verdicts on its time axis.
     m_gpuShareCard = new SensorCard(tr("GPU and CPU"), tr("GPU time in % of the frame time; "
                                                           "busiest thread in % of a core"),
-                                    Category::Utilization, content);
-    m_gpuShareCard->chart()->addSeries({m_gpuShareView, Category::Utilization, ChartSeries::Kind::Gauge, false});
-    m_gpuShareCard->chart()->addSeries({m_busiestView, Category::ClockAlt, ChartSeries::Kind::Gauge, false});
+                                    Category::GpuBusy, content);
+    m_gpuShareCard->chart()->addSeries({m_gpuShareView, Category::GpuBusy, ChartSeries::Kind::Gauge, false});
+    m_gpuShareCard->chart()->addSeries({m_busiestView, Category::BusiestThread, ChartSeries::Kind::Gauge, false});
     m_gpuShareCard->chart()->setRange(0, 100, tr("%"));
     m_gpuShareCard->chart()->setShowAverage(m_showAverage);
     m_gpuShareCard->setSeriesKeys(tr("GPU share"), tr("GPU time in % of the frame time"),
-                                  tr("Busiest thread"), Category::ClockAlt,
+                                  tr("Busiest thread"), Category::BusiestThread,
                                   tr("The application's busiest thread, in % of one core"));
     m_gpuShareCard->reserveValueWidth(QStringLiteral("100.0"));
     using Row = StateStrip::Row;
-    std::vector<Row> verdictRows = {{tr("Bottleneck"), m_verdictViews[0], Category::Frames, Row::Kind::Stack}};
+    std::vector<Row> verdictRows = {{tr("Bottleneck"), m_verdictViews[0], Category::Fps, Row::Kind::Stack}};
     for (Row &row : commonStripRows())
         verdictRows.push_back(std::move(row));
     m_verdictStrip = new StateStrip(m_gpuShareCard->chart(), std::move(verdictRows), m_gpuShareCard);
     // Stacked bottom to top in a fixed order; older buckets show the
     // shares of the verdicts in their time.
-    m_verdictStrip->setStack(0, {{tr("GPU"), m_verdictViews[1], Category::Utilization},
-                                 {tr("CPU"), m_verdictViews[2], Category::ClockAlt},
-                                 {tr("CPU · all cores"), m_verdictViews[6], Category::Power},
+    m_verdictStrip->setStack(0, {{tr("GPU"), m_verdictViews[1], Category::GpuBusy},
+                                 {tr("CPU"), m_verdictViews[2], Category::BusiestThread},
+                                 {tr("CPU · all cores"), m_verdictViews[6], Category::CpuBusy},
                                  {tr("CPU · other load"), m_verdictViews[3], Category::Pressure},
-                                 {tr("I/O / memory stalls"), m_verdictViews[5], Category::Memory},
-                                 {tr("VSync / cap"), m_verdictViews[0], Category::Clock},
-                                 {tr("Unclear"), m_verdictViews[4], Category::Bus}});
+                                 {tr("I/O / memory stalls"), m_verdictViews[5], Category::Stalls},
+                                 {tr("VSync / cap"), m_verdictViews[0], Category::Waiting},
+                                 {tr("Unclear"), m_verdictViews[4], Category::Unclear}});
 
     static_cast<QVBoxLayout *>(m_gpuShareCard->layout())->addWidget(m_verdictStrip);
 
     m_waitCard = new SensorCard(tr("Waiting"),
                                 tr("present wait in % of the frame time; run delay and I/O or memory "
                                    "stalls in % of the time"),
-                                Category::Clock, content);
+                                Category::Waiting, content);
     m_waitCard->setToolTip(tr("Purple: the share of time the application's tasks stalled on I/O or "
                               "memory (pressure stall information of its cgroup, or of the system "
                               "where the cgroup is out of sight)."));
-    m_waitCard->chart()->addSeries({m_waitShareView, Category::Clock, ChartSeries::Kind::Gauge, false});
+    m_waitCard->chart()->addSeries({m_waitShareView, Category::Waiting, ChartSeries::Kind::Gauge, false});
     m_waitCard->chart()->addSeries({m_delayView, Category::Pressure, ChartSeries::Kind::Gauge, false});
     // Third, without a key: I/O and memory stalls, explained in the source
     // line and the tooltip.
-    m_waitCard->chart()->addSeries({m_stallView, Category::Memory, ChartSeries::Kind::Gauge, false});
+    m_waitCard->chart()->addSeries({m_stallView, Category::Stalls, ChartSeries::Kind::Gauge, false});
     m_waitCard->chart()->setRange(0, 100, tr("%"));
     m_waitCard->chart()->setShowAverage(m_showAverage);
     m_waitCard->setSeriesKeys(tr("Present wait"),
                               tr("Acquire, present and fence waits of the presenting thread"),
                               tr("Run delay"), Category::Pressure,
                               tr("Time the busiest thread was ready but waited for a core"));
-    m_waitCard->setThirdKey(tr("I/O / memory stalls"), Category::Memory,
+    m_waitCard->setThirdKey(tr("I/O / memory stalls"), Category::Stalls,
                             tr("The share of time the application's tasks stalled on I/O or memory "
                                "(pressure stall information of its cgroup, or of the system where "
                                "the cgroup is out of sight)"));
@@ -4622,7 +4617,7 @@ void GpuView::buildBottleneckPage()
     scroll->setWidgetResizable(true);
     scroll->setFrameShape(QFrame::NoFrame);
     m_bottleneckScroll = scroll;
-    queuePage(tr("Bottleneck"), scroll, Category::Frames);
+    queuePage(tr("Bottleneck"), scroll, Category::Fps);
 
     // The badge on the overview's Frames card; both open this page.
     auto *cardBadge = new ClickBadge(tr("Bottleneck"), m_framesCard);
@@ -4734,9 +4729,10 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
     m_verdictRule->setFullText(rule);
     updateXrunNote();
     // The dot in the verdict's colour of the bar under the first chart.
-    static const Category colors[] = {Category::Clock, Category::Clock, Category::Utilization,
-                                      Category::ClockAlt, Category::Pressure, Category::Bus,
-                                      Category::Memory, Category::Power};
+    // By Verdict: None, Cap, Gpu, Cpu, Contention, Unclear, Io, CpuAll.
+    static const Category colors[] = {Category::Unclear,       Category::Waiting,  Category::GpuBusy,
+                                      Category::BusiestThread, Category::Pressure, Category::Unclear,
+                                      Category::Stalls,        Category::CpuBusy};
     const Theme theme = Theme::fromPalette(palette());
     QPalette dot = m_verdictDot->palette();
     if (const QColor c = theme.color(colors[int(verdict.verdict)]); dot.color(QPalette::WindowText) != c) {

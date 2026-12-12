@@ -54,7 +54,7 @@ private:
         QString text;
         QString shortText;
         bool badge = false;
-        Category color = Category::Clock;
+        Category color = Category::GpuClock;
         Activity::Level level = Activity::Level::Off;
         bool visible = true;
         int group = 0;

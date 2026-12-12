@@ -15,28 +15,83 @@ QColor Theme::color(Category c) const
 {
     //                               dark        light
     static const char *const kColors[][2] = {
-        /* Power       */ {"#F6D365", "#A86A00"},
-        /* Clock       */ {"#7CB8FF", "#1B64C4"},
-        /* Temperature */ {"#FFA27A", "#C4501A"},
-        /* Fan         */ {"#FFCFB0", "#E08A55"},
-        /* Utilization */ {"#8EDFA4", "#23803F"},
-        /* Memory      */ {"#C6A8FF", "#6F3FC8"},
-        /* Pressure    */ {"#FF8C98", "#C42F3E"},
-        /* FixHits     */ {"#6FDDD2", "#0B8278"},
-        /* Bus         */ {"#D9C7A0", "#7A6A45"},
-        /* ClockAlt    */ {"#FFB86B", "#C76A00"},
-        /* UtilAlt     */ {"#E89BF2", "#A6329F"},
-        /* FanAlt      */ {"#7FD8E6", "#0E7F93"},
-        /* Frames      */ {"#DCEB7A", "#6E8500"},
-        /* EventFail   */ {"#FF8F5E", "#D2481A"},
-        /* EventFallb. */ {"#FFC54D", "#B87300"},
-        /* EventBackoff*/ {"#F3E36A", "#8C7A00"},
-        /* Accent      */ {"#7CB8FF", "#1B64C4"},
-        /* Good        */ {"#8EDFA4", "#23803F"},
-        /* Warn        */ {"#F6D365", "#A86A00"},
-        /* Critical    */ {"#FF8C98", "#C42F3E"},
+        /* GpuPower      */ {"#F6D365", "#A86A00"},
+        /* CpuPower      */ {"#F59E4C", "#C25A00"},
+        /* SocketPower   */ {"#D4E08A", "#7C7A00"},
+        /* EnergySum     */ {"#FFF6D8", "#5A4A20"},
+        /* GpuTemp       */ {"#FFA27A", "#C4501A"},
+        /* MemTemp       */ {"#FFCDB0", "#8A2C00"},
+        /* CpuTemp       */ {"#F48FB8", "#C0306E"},
+        /* CpuCoreTemp   */ {"#FBC4DC", "#8E2458"},
+        /* Sensor1       */ {"#D9C7A0", "#7A6A45"},
+        /* Sensor2       */ {"#E3B68A", "#9A6030"},
+        /* Sensor3       */ {"#C8B4C0", "#7A5A6A"},
+        /* Sensor4       */ {"#B8C48E", "#5E6A20"},
+        /* Sensor5       */ {"#D0A890", "#8A5040"},
+        /* GpuClock      */ {"#7CB8FF", "#1B64C4"},
+        /* MemClock      */ {"#D2E6FF", "#0E3F86"},
+        /* CpuClock      */ {"#A49CFF", "#5A3FD8"},
+        /* CpuClockMean  */ {"#D4D0FF", "#3A2A9A"},
+        /* GpuBusy       */ {"#8EDFA4", "#23803F"},
+        /* MemBusy       */ {"#3FC3B0", "#0B7A6E"},
+        /* CpuBusy       */ {"#C2E37E", "#5E7F00"},
+        /* BusiestThread */ {"#8FAE45", "#3F5600"},
+        /* GpuFan        */ {"#7FD8E6", "#0E7F93"},
+        /* GpuFan2       */ {"#A8E6F0", "#0A6676"},
+        /* SystemFan1    */ {"#5FA8F0", "#2A6CC0"},
+        /* SystemFan2    */ {"#9AA0F5", "#5A50C0"},
+        /* SystemFan3    */ {"#6FC7B0", "#1F8A70"},
+        /* SystemFan4    */ {"#B9B0D8", "#7A5A9A"},
+        /* SystemFan5    */ {"#8FB8C8", "#8A5A30"},
+        /* Vram          */ {"#C6A8FF", "#6F3FC8"},
+        /* Ram           */ {"#E89BF2", "#A6329F"},
+        /* PageCache     */ {"#F4D0F8", "#7A2276"},
+        /* MemFree       */ {"#9BE3C0", "#1E7A50"},
+        /* Swap          */ {"#C27FD0", "#8A3AA0"},
+        /* Fragmentation */ {"#A98BE0", "#4E2A9A"},
+        /* Dirty         */ {"#FFC78A", "#B05A1A"},
+        /* Faults        */ {"#FFC0C6", "#8E1E2A"},
+        /* Pressure      */ {"#FF8C98", "#C42F3E"},
+        /* Stalls        */ {"#C27FD0", "#8A3AA0"},
+        /* PcieRx        */ {"#D9C7A0", "#7A6A45"},
+        /* PcieTx        */ {"#B89E70", "#4A3818"},
+        /* VideoDecode   */ {"#6FDDD2", "#0B8278"},
+        /* VideoEncode   */ {"#4FB0C8", "#105E78"},
+        /* Fps           */ {"#DCEB7A", "#6E8500"},
+        /* FrameTime     */ {"#C8C060", "#8A7A00"},
+        /* Waiting       */ {"#BCC6D2", "#4A5868"},
+        /* Unclear       */ {nullptr, nullptr},
+        /* Audio         */ {"#9DB4FF", "#3A5AC8"},
+        /* VramPressure  */ {"#FF8C98", "#C42F3E"},
+        /* FixHits       */ {"#6FDDD2", "#0B8278"},
+        /* EventFailure  */ {"#FF8F5E", "#D2481A"},
+        /* EventFallback */ {"#FFC54D", "#B87300"},
+        /* EventBackoff  */ {"#F3E36A", "#8C7A00"},
+        /* Routine       */ {"#BCC6D2", "#4A5868"},
+        /* HwSlowdown    */ {"#FF8C98", "#C42F3E"},
+        /* Accent        */ {"#7CB8FF", "#1B64C4"},
+        /* Good          */ {"#8EDFA4", "#23803F"},
+        /* Warn          */ {"#F6D365", "#A86A00"},
+        /* Critical      */ {"#FF8C98", "#C42F3E"},
     };
+    static_assert(std::size(kColors) == size_t(Category::Count), "a colour for each category");
+    if (c == Category::Unclear)
+        return muted;
     return QColor(QLatin1String(kColors[int(c)][dark ? 0 : 1]));
+}
+
+Category systemFanColor(size_t n)
+{
+    static const Category kColors[] = {Category::SystemFan1, Category::SystemFan2, Category::SystemFan3,
+                                       Category::SystemFan4, Category::SystemFan5};
+    return kColors[n % std::size(kColors)];
+}
+
+Category sensorColor(size_t n)
+{
+    static const Category kColors[] = {Category::Sensor1, Category::Sensor2, Category::Sensor3, Category::Sensor4,
+                                       Category::Sensor5};
+    return kColors[n % std::size(kColors)];
 }
 
 Theme Theme::fromPalette(const QPalette &palette)
@@ -129,8 +184,8 @@ void paintPlate(QPainter &p, const QWidget *widget, const QPainterPath &shape)
 
 Category rangeMarkColor(int number)
 {
-    static const Category kColors[] = {Category::Clock, Category::Utilization, Category::Power, Category::Frames,
-                                       Category::Fan};
+    static const Category kColors[] = {Category::GpuClock, Category::GpuBusy, Category::GpuPower, Category::Fps,
+                                       Category::GpuFan};
     return kColors[size_t(std::max(number - 1, 0)) % std::size(kColors)];
 }
 

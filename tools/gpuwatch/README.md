@@ -147,6 +147,17 @@ and the RAM still show. What changed is listed in the
   labels take the colours of their lines. Shown
   numbers are smoothed over about a second; charts and statistics use the
   raw values.
+- **Colours.** Each quantity has one colour on every page: in its value
+  and key, its line, the state strips and the sidebar. A kind of quantity
+  has a family of hues: power yellow, temperatures orange to pink, clocks
+  blue to violet, busy green, fans cyan, memory violet to orchid, pressure
+  rose, PCIe sand, video teal, frames lime. The GPU takes the family's
+  main tone, the CPU a tone of its own within it (CPU power amber, CPU
+  temperature pink, CPU clock violet, CPU busy yellow-green), so both
+  read apart on one card. The system's fans and board sensors keep a
+  colour of their own outside these families. Routine clock reasons
+  (idle, ...) are a light grey-blue; yellow and red in tables, tiles
+  and status dots are warnings, not quantities.
 - **Appearance.** Light, dark or automatic colour scheme; own title bar with
   rounded corners (optional); the redraw rate (1 Hz, 4 Hz, 30 fps, 60 fps)
   is a menu; sampling always runs at 4 Hz. A corner ornament (280 px
@@ -522,7 +533,9 @@ reports: Power (SW power cap, HW power brake, board limit), Thermal (SW
 and HW thermal), Hardware (HW slowdown) and Routine (idle, applications
 clocks, sync boost, display clocks, reliability). A row shows the
 largest share of time one of its reasons was active, in the colour of
-the most severe one; the strip's tooltip names them with their shares.
+the most severe one: Power in the GPU power's yellow, Thermal in the GPU
+temperature's orange, HW slowdown rose, Routine grey-blue; the strip's
+tooltip names them with their shares.
 
 | LED | Bit | Name | Meaning and when it lights |
 |---|---|---|---|

@@ -37,7 +37,7 @@ public:
         };
         QString name;
         const SeriesStore *store = nullptr;
-        Category color = Category::Clock;
+        Category color = Category::GpuClock;
         Kind kind = Kind::Share;
         // A Share row of several states (a group of reasons), store being
         // the first one's: each a store of 0/1 per sample. A bucket shows
@@ -58,7 +58,7 @@ public:
     {
         QString name;
         const SeriesStore *store = nullptr;
-        Category color = Category::Clock;
+        Category color = Category::GpuClock;
         int rank = 0;
     };
 
@@ -91,7 +91,7 @@ public:
     {
         QString name;
         QString value;
-        Category color = Category::Clock;
+        Category color = Category::GpuClock;
         bool part = false;      // a state or counter of the row above
         bool active = false;    // it was active or counted in the range
     };

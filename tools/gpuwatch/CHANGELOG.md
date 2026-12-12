@@ -19,6 +19,21 @@ written, also covers everything gpuwatch had before.
   ends. Runs gpuwatch did not follow to their end have no threads to
   show.
 
+### Changed
+
+- Each quantity has one colour on every page, in its value, its line, the
+  state strips and the sidebar, from one table of colours by quantity:
+  the CPU's temperature, power, clock and busy share had a different
+  colour on the overview (mostly blue) than on the CPU page, RAM was blue
+  beside the VRAM, and unrelated quantities shared a colour (cyan for
+  the second GPU fan, the memory temperature, the hottest core and the
+  frame time). The kinds of quantities have families of hues, the CPU
+  a tone of its own beside the GPU's. The Frames page's frame time key
+  was lime over a cyan line. Routine clock reasons (idle) are grey-blue
+  instead of blue, so the strip under the Power chart no longer looks
+  like a clock; HW slowdown is rose. In the sidebar Fans, CPU, Video and
+  Audio no longer share the dot of another page.
+
 ### Fixed
 
 - The Bottleneck page follows the choice of application also to one that
