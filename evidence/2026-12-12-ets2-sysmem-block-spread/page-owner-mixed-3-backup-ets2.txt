@@ -1,0 +1,349 @@
+mixed pages: 178494 (697 MiB)
+
+origin                       pages     MiB  blocks  top comms
+nvidia sysmem                69160   270.2   11226  dxvk-cs 44225, dxvk-submit 7181, eurotrucks2.exe 6550
+btrfs                        55110   215.3    2057  updatedb 14268, syncthing 12261, borg 9063
+bcache                       21395    83.6     519  kworker/u81:4 829, kworker/u82:13 810, kworker/u82:76 778
+slab                         20572    80.4    1854  systemd-tmpfile 4255, updatedb 3322, ksmd 3057
+zswap other                   2261     8.8     546  kswapd0 1479, borg 514, updatedb 145
+nvidia other                  2091     8.2     219  eurotrucks2.exe 823, dxvk-cs 224, dxvk-submit 190
+page tables                   1923     7.5     405  chrome 429, eurotrucks2.exe 356, ThreadPoolForeg 206
+other:swap_cluster_alloc_table.part.0      1585     6.2     553  kswapd0 1249, borg 127, eurotrucks2.exe 55
+page cache                    1570     6.1     192  claude-desktop 216, ldconfig 158, ThreadPoolForeg 94
+other:do_read_cache_folio      1009     3.9     377  plasmashell 194, quasselcore 176, kwin_wayland 141
+kernel stack                   582     2.3      74  claude-desktop 124, ThreadPoolForeg 105, entrypoint 57
+other:shmem_alloc_and_add_folio       510     2.0      50  kwin_wayland 510
+other:xfs_buf_alloc_folio       281     1.1      88  ThreadPoolForeg 244, updatedb 27, kworker/8:0 3
+other:skb_page_frag_refill       160     0.6      17  QNetworkAccessM 112, stunnel 16, steam 8
+other:i915_gem_object_get_pages_internal       120     0.5       9  Chrome_InProcGp 32, eurotrucks2.exe 32, claude-desktop 20
+other:register_dummy_stack        54     0.2      15  ThreadPoolForeg 12, borg 12, kworker/u82:13 4
+other:anon_pipe_prefill_and_lock        29     0.1      17  wineserver 12, eurotrucks2.exe 3, wine64 2
+other:pcpu_populate_chunk        28     0.1       9  kworker/11:2 9, kworker/8:2 6, kworker/11:1 6
+other:___kmalloc_large_node        20     0.1       2  kworker/2:0 16, mount.nfs 4
+other:dma_alloc_noncontiguous        16     0.1       1  opentrack 16
+other:__vmalloc_node_range_noprof         7     0.0       5  claude-desktop 2, (uksmd) 1, (scx_loader) 1
+other:pgd_alloc                  5     0.0       5  ThreadPoolSingl 2, claude-desktop 1, chrome 1
+other:dma_direct_alloc           5     0.0       5  kswapd0 2, cmp 1, kworker/u82:73 1
+other:ttm_global_init            1     0.0       1  (udev-worker) 1
+
+mixed pages by allocation minute since boot (top origins):
+    0 min  btrfs 15887, slab 2189, page cache 681, other:do_read_cache_folio 541
+    1 min  nvidia sysmem 1634, slab 1121, btrfs 1083, page tables 450
+    2 min  btrfs 2383, slab 768, page cache 135, nvidia other 107
+    3 min  btrfs 2125, slab 936, page cache 376, page tables 366
+    4 min  slab 358, btrfs 62, nvidia other 4, page tables 3
+    5 min  slab 4602, btrfs 1092, page cache 101, nvidia other 8
+    6 min  slab 195, page tables 34, btrfs 6, page cache 3
+    7 min  slab 143, btrfs 1
+    8 min  slab 137, btrfs 2
+    9 min  slab 80, kernel stack 8, page tables 1
+   10 min  btrfs 1300, slab 88, other:register_dummy_stack 4, other:dma_direct_alloc 1
+   11 min  page tables 5, btrfs 2, slab 1
+   12 min  slab 103
+   13 min  slab 17, btrfs 1
+   14 min  slab 32
+   15 min  slab 137, page tables 1, btrfs 1
+   16 min  slab 1
+   18 min  slab 30, btrfs 26, page tables 1
+   19 min  btrfs 34
+   20 min  btrfs 2
+   21 min  slab 17, btrfs 1
+   22 min  slab 16, kernel stack 4, page tables 3
+   23 min  btrfs 2
+   24 min  page tables 2
+   25 min  slab 8
+   27 min  page tables 1
+   28 min  other:do_read_cache_folio 5
+   29 min  btrfs 10
+   30 min  other:do_read_cache_folio 1
+   31 min  page tables 1
+   32 min  slab 3, page tables 1
+   33 min  slab 1
+   34 min  slab 1
+   37 min  slab 1, btrfs 1
+   38 min  slab 2
+   39 min  slab 7, btrfs 1
+   40 min  bcache 1
+   43 min  slab 2, btrfs 1
+   44 min  other:__vmalloc_node_range_noprof 3, slab 1
+   45 min  slab 8, page tables 1, btrfs 1
+   46 min  slab 2, btrfs 1
+   47 min  slab 4
+   48 min  slab 35, btrfs 32
+   49 min  slab 10
+   50 min  slab 8
+   51 min  slab 12, btrfs 8
+   52 min  slab 1
+   53 min  slab 11
+   54 min  btrfs 16, slab 14
+   55 min  btrfs 56, slab 18
+   56 min  btrfs 8, slab 2
+   57 min  slab 7
+   58 min  slab 10
+   59 min  slab 5
+   60 min  slab 98, btrfs 16, page tables 7, other:do_read_cache_folio 2
+   61 min  slab 13
+   62 min  btrfs 8
+   65 min  slab 8
+   66 min  slab 34, btrfs 8
+   67 min  slab 16
+   68 min  slab 9
+   69 min  btrfs 209, page cache 20, slab 8
+   70 min  btrfs 672, slab 34, page cache 4
+   71 min  btrfs 8, slab 6
+   72 min  slab 2
+   74 min  slab 8
+   75 min  slab 19
+   77 min  slab 12, page tables 1
+   78 min  slab 8, btrfs 8
+   79 min  slab 5
+   80 min  btrfs 24, slab 9
+   82 min  other:register_dummy_stack 4, slab 2, page tables 1
+   83 min  slab 1
+   84 min  slab 2
+   85 min  slab 8
+   87 min  slab 2
+   88 min  slab 2
+   89 min  btrfs 8, slab 4
+   91 min  slab 4
+   99 min  page tables 3, slab 1
+  100 min  slab 3, btrfs 1
+  101 min  slab 1
+  102 min  slab 2
+  103 min  btrfs 8, slab 6
+  104 min  slab 4
+  110 min  slab 4
+  111 min  slab 5, btrfs 1
+  114 min  page tables 1
+  116 min  page tables 89, slab 56, kernel stack 41, btrfs 40
+  117 min  nvidia sysmem 21481, nvidia other 603, page tables 192, slab 89
+  118 min  page tables 2, slab 2
+  119 min  nvidia sysmem 403, nvidia other 65, btrfs 6, page tables 3
+  120 min  slab 28, other:skb_page_frag_refill 16, page tables 1
+  121 min  slab 2
+  123 min  slab 3
+  124 min  slab 1
+  125 min  slab 12
+  126 min  slab 5
+  127 min  slab 7
+  128 min  slab 7, btrfs 1
+  129 min  slab 1
+  130 min  btrfs 908, slab 10
+  131 min  slab 2
+  132 min  btrfs 1
+  134 min  slab 9, btrfs 1
+  135 min  slab 5
+  137 min  nvidia sysmem 21, nvidia other 16, page tables 8
+  138 min  nvidia sysmem 1182, nvidia other 266, page tables 10
+  139 min  slab 96, bcache 4, nvidia other 2, btrfs 1
+  140 min  other:do_read_cache_folio 98, slab 36, btrfs 15, other:swap_cluster_alloc_table.part.0 4
+  141 min  nvidia sysmem 604, other:do_read_cache_folio 77, other:swap_cluster_alloc_table.part.0 71, slab 49
+  142 min  other:swap_cluster_alloc_table.part.0 47, zswap other 9, slab 8, nvidia other 4
+  143 min  page tables 1, other:swap_cluster_alloc_table.part.0 1
+  144 min  zswap other 16, page tables 3, other:swap_cluster_alloc_table.part.0 3
+  145 min  slab 14, kernel stack 4, other:swap_cluster_alloc_table.part.0 2, page tables 1
+  146 min  page tables 8, slab 8
+  147 min  zswap other 48, other:swap_cluster_alloc_table.part.0 1
+  148 min  page tables 8, other:swap_cluster_alloc_table.part.0 5
+  149 min  page tables 31, slab 8, other:swap_cluster_alloc_table.part.0 2, kernel stack 1
+  150 min  page tables 43, other:do_read_cache_folio 14, other:register_dummy_stack 4
+  151 min  zswap other 32, page tables 3
+  152 min  slab 8, nvidia other 1
+  153 min  page tables 2
+  154 min  btrfs 10, page tables 3
+  155 min  nvidia sysmem 29, btrfs 8, slab 8, page tables 3
+  156 min  nvidia sysmem 5, page tables 4, other:do_read_cache_folio 1
+  157 min  slab 8, nvidia sysmem 7, other:swap_cluster_alloc_table.part.0 3, page tables 1
+  158 min  other:swap_cluster_alloc_table.part.0 2
+  159 min  page tables 4, other:do_read_cache_folio 2, other:swap_cluster_alloc_table.part.0 1
+  161 min  other:do_read_cache_folio 2, page tables 1, slab 1
+  162 min  slab 5, page tables 3
+  163 min  page tables 1, other:dma_direct_alloc 1
+  164 min  slab 38, btrfs 1
+  165 min  slab 6, btrfs 2, page tables 1
+  166 min  btrfs 165, slab 8
+  167 min  slab 17
+  168 min  btrfs 120, slab 28
+  169 min  btrfs 4
+  170 min  btrfs 4
+  171 min  btrfs 8
+  172 min  btrfs 12
+  173 min  btrfs 8
+  174 min  slab 4
+  175 min  btrfs 13, slab 2, page tables 2
+  176 min  btrfs 20
+  177 min  bcache 4
+  178 min  btrfs 24, bcache 4
+  179 min  btrfs 4, slab 2
+  180 min  btrfs 44, slab 36, other:skb_page_frag_refill 8, other:register_dummy_stack 4
+  181 min  btrfs 16, slab 12, bcache 4
+  182 min  btrfs 68, slab 16, other:swap_cluster_alloc_table.part.0 1
+  186 min  other:do_read_cache_folio 2
+  187 min  slab 17
+  189 min  btrfs 140, other:do_read_cache_folio 5, slab 4, other:swap_cluster_alloc_table.part.0 2
+  190 min  btrfs 2304, other:swap_cluster_alloc_table.part.0 6, page cache 4
+  191 min  btrfs 74, other:swap_cluster_alloc_table.part.0 4, slab 4, nvidia other 2
+  194 min  other:do_read_cache_folio 30
+  200 min  slab 8
+  207 min  bcache 128
+  213 min  btrfs 8, slab 2, other:do_read_cache_folio 1
+  214 min  btrfs 256, slab 10
+  216 min  btrfs 8, slab 2
+  218 min  page tables 1
+  219 min  slab 2
+  224 min  nvidia sysmem 4, page tables 1
+  225 min  btrfs 8, slab 2, page tables 1
+  226 min  btrfs 32, slab 4, bcache 4
+  227 min  page tables 1
+  228 min  btrfs 8
+  229 min  slab 4
+  230 min  nvidia sysmem 10, slab 6
+  235 min  slab 4
+  240 min  btrfs 48, slab 38, other:skb_page_frag_refill 24, page tables 3
+  241 min  nvidia sysmem 13, btrfs 8, page tables 1
+  242 min  btrfs 8
+  250 min  btrfs 8
+  253 min  btrfs 8, slab 2
+  260 min  btrfs 8
+  266 min  slab 4
+  268 min  bcache 4, page tables 1
+  269 min  slab 4
+  270 min  bcache 128, slab 2
+  271 min  slab 2
+  280 min  slab 2, other:do_read_cache_folio 2
+  284 min  btrfs 8
+  287 min  nvidia sysmem 41663, nvidia other 138, zswap other 48, other:swap_cluster_alloc_table.part.0 30
+  288 min  page tables 37, btrfs 2
+  289 min  page tables 23, nvidia other 6
+  290 min  nvidia other 14, page tables 9
+  295 min  btrfs 8, page tables 3, other:swap_cluster_alloc_table.part.0 2
+  296 min  page tables 2, other:swap_cluster_alloc_table.part.0 2
+  297 min  other:swap_cluster_alloc_table.part.0 12
+  298 min  other:swap_cluster_alloc_table.part.0 3, zswap other 1
+  299 min  other:swap_cluster_alloc_table.part.0 9, page tables 7, zswap other 4, nvidia other 1
+  300 min  other:skb_page_frag_refill 48, zswap other 16, kernel stack 8, page tables 7
+  302 min  bcache 128, other:swap_cluster_alloc_table.part.0 3, nvidia other 2
+  303 min  bcache 4
+  304 min  bcache 1
+  305 min  bcache 260, page tables 4
+  306 min  other:swap_cluster_alloc_table.part.0 9, zswap other 7, page tables 6
+  307 min  page tables 1
+  308 min  other:swap_cluster_alloc_table.part.0 1
+  309 min  btrfs 64
+  310 min  bcache 128, slab 8, other:swap_cluster_alloc_table.part.0 1
+  311 min  bcache 128, other:swap_cluster_alloc_table.part.0 1
+  312 min  bcache 518, nvidia sysmem 8, page tables 1
+  313 min  other:swap_cluster_alloc_table.part.0 43, bcache 12, page tables 9, zswap other 8
+  314 min  bcache 302, other:swap_cluster_alloc_table.part.0 80, zswap other 42, slab 28
+  315 min  bcache 140, slab 12, zswap other 8, page tables 4
+  316 min  bcache 8, page tables 1, other:swap_cluster_alloc_table.part.0 1
+  317 min  page tables 3, other:swap_cluster_alloc_table.part.0 3, btrfs 3, nvidia other 1
+  318 min  bcache 4, other:swap_cluster_alloc_table.part.0 2, page tables 1
+  319 min  other:swap_cluster_alloc_table.part.0 1, btrfs 1
+  320 min  bcache 149, slab 141, page cache 22, other:swap_cluster_alloc_table.part.0 10
+  321 min  bcache 129
+  322 min  bcache 258, zswap other 48, slab 12
+  323 min  bcache 136
+  324 min  slab 19, zswap other 17, btrfs 5
+  325 min  slab 28, zswap other 10, btrfs 4, other:swap_cluster_alloc_table.part.0 1
+  326 min  bcache 3042, slab 284, other:swap_cluster_alloc_table.part.0 127, btrfs 52
+  327 min  slab 159, btrfs 36, other:swap_cluster_alloc_table.part.0 26, bcache 7
+  328 min  bcache 134, other:swap_cluster_alloc_table.part.0 88, slab 51, btrfs 8
+  329 min  btrfs 392, other:swap_cluster_alloc_table.part.0 38, slab 26, zswap other 19
+  330 min  bcache 266, btrfs 192, slab 27, other:skb_page_frag_refill 16
+  331 min  nvidia sysmem 79, slab 12, zswap other 9, other:swap_cluster_alloc_table.part.0 2
+  332 min  btrfs 464, nvidia sysmem 60, slab 38, zswap other 16
+  333 min  btrfs 631, other:swap_cluster_alloc_table.part.0 10, slab 2, page tables 1
+  334 min  btrfs 210, other:swap_cluster_alloc_table.part.0 23, bcache 4, slab 1
+  335 min  kernel stack 4, slab 1
+  336 min  slab 107, nvidia sysmem 107, other:swap_cluster_alloc_table.part.0 81, zswap other 64
+  337 min  slab 287, other:swap_cluster_alloc_table.part.0 202, btrfs 125, zswap other 90
+  338 min  btrfs 357, slab 279, bcache 132, page tables 122
+  339 min  bcache 679, btrfs 410, page tables 22, slab 4
+  340 min  bcache 565, btrfs 386, slab 24, page tables 3
+  341 min  bcache 427, slab 3
+  342 min  bcache 9, slab 6, other:swap_cluster_alloc_table.part.0 1
+  343 min  btrfs 362, other:swap_cluster_alloc_table.part.0 42, slab 24
+  344 min  btrfs 616, zswap other 74, other:swap_cluster_alloc_table.part.0 46, slab 34
+  345 min  btrfs 32, slab 8, zswap other 5, other:register_dummy_stack 4
+  346 min  btrfs 32, slab 12, bcache 11, page tables 4
+  347 min  nvidia other 71, zswap other 2
+  348 min  bcache 133, zswap other 1
+  349 min  bcache 139, slab 4
+  350 min  other:do_read_cache_folio 101, slab 4, bcache 4
+  351 min  bcache 535, slab 20, btrfs 16
+  352 min  slab 240, btrfs 48, bcache 1
+  353 min  slab 4
+  354 min  slab 8, other:swap_cluster_alloc_table.part.0 2, zswap other 1
+  357 min  other:do_read_cache_folio 1
+  359 min  kernel stack 4
+  360 min  bcache 130, slab 24, btrfs 8
+  361 min  slab 115, other:swap_cluster_alloc_table.part.0 46, btrfs 32, page cache 7
+  362 min  zswap other 261, other:swap_cluster_alloc_table.part.0 137, page tables 125, btrfs 99
+  363 min  btrfs 264, slab 189, page tables 6, other:swap_cluster_alloc_table.part.0 6
+  364 min  slab 479, btrfs 344, other:swap_cluster_alloc_table.part.0 31, nvidia other 12
+  365 min  btrfs 577, bcache 399, slab 34, zswap other 32
+  366 min  bcache 409, btrfs 184, slab 14
+  367 min  btrfs 376, bcache 286, slab 45
+  368 min  btrfs 49, slab 48, bcache 15
+  369 min  btrfs 5877, bcache 579, slab 514, zswap other 128
+  370 min  btrfs 6714, zswap other 356, bcache 290, slab 49
+  371 min  slab 3040, bcache 716, btrfs 572, zswap other 56
+  372 min  btrfs 4438, bcache 179, zswap other 101, page cache 76
+  373 min  bcache 1483, slab 21, other:xfs_buf_alloc_folio 13, other:register_dummy_stack 4
+  374 min  bcache 381, slab 76, other:skb_page_frag_refill 8, other:xfs_buf_alloc_folio 4
+  375 min  slab 24, other:xfs_buf_alloc_folio 19, bcache 15
+  376 min  bcache 6
+  377 min  bcache 10, slab 4, other:xfs_buf_alloc_folio 1
+  378 min  bcache 5, slab 4
+  379 min  slab 8, bcache 5, other:xfs_buf_alloc_folio 1, other:do_read_cache_folio 1
+  380 min  slab 4, other:swap_cluster_alloc_table.part.0 1, other:xfs_buf_alloc_folio 1
+  381 min  btrfs 12, other:xfs_buf_alloc_folio 9, bcache 5, page tables 1
+  382 min  zswap other 80, slab 72, other:xfs_buf_alloc_folio 68, nvidia sysmem 34
+  383 min  slab 15, other:swap_cluster_alloc_table.part.0 10, other:xfs_buf_alloc_folio 5, page tables 2
+  384 min  slab 16, other:swap_cluster_alloc_table.part.0 10, other:xfs_buf_alloc_folio 6
+  385 min  zswap other 160, bcache 139, other:swap_cluster_alloc_table.part.0 56, nvidia other 25
+  386 min  nvidia other 99, other:swap_cluster_alloc_table.part.0 33, zswap other 16, other:___kmalloc_large_node 16
+  387 min  bcache 664, slab 104, btrfs 72, nvidia other 16
+  388 min  bcache 129, slab 60, nvidia other 16, zswap other 5
+  389 min  bcache 273, zswap other 11, slab 4, other:swap_cluster_alloc_table.part.0 1
+  390 min  slab 48, zswap other 44, btrfs 9, other:swap_cluster_alloc_table.part.0 7
+  391 min  zswap other 21, bcache 4, other:xfs_buf_alloc_folio 4, page tables 2
+  392 min  bcache 4, kernel stack 4, slab 2, other:xfs_buf_alloc_folio 1
+  393 min  slab 154, btrfs 59, zswap other 36, nvidia other 16
+  394 min  slab 68, btrfs 57, other:swap_cluster_alloc_table.part.0 9, zswap other 8
+  395 min  zswap other 27, other:swap_cluster_alloc_table.part.0 11, other:xfs_buf_alloc_folio 6, bcache 4
+  396 min  bcache 2254, zswap other 96, slab 59, btrfs 40
+  397 min  bcache 791, slab 169, other:xfs_buf_alloc_folio 21, btrfs 19
+  398 min  btrfs 80, slab 64, other:xfs_buf_alloc_folio 5, other:register_dummy_stack 4
+  399 min  bcache 1054, btrfs 73, slab 42, nvidia other 40
+  400 min  bcache 527, slab 68, btrfs 8, other:xfs_buf_alloc_folio 5
+  401 min  bcache 826, slab 24, btrfs 8, other:swap_cluster_alloc_table.part.0 2
+  402 min  slab 77, bcache 10, other:xfs_buf_alloc_folio 5
+  403 min  btrfs 1080, bcache 397, slab 229, zswap other 107
+  404 min  bcache 148
+  405 min  slab 4
+  406 min  slab 24, bcache 7, btrfs 4, zswap other 3
+  407 min  bcache 2
+  408 min  bcache 128, slab 12, other:xfs_buf_alloc_folio 4
+  409 min  slab 8, bcache 4
+  410 min  slab 144, bcache 128
+  411 min  bcache 128, nvidia sysmem 8, other:do_read_cache_folio 1
+  412 min  slab 60
+  413 min  nvidia sysmem 12, kernel stack 4
+  414 min  slab 91, btrfs 10, nvidia sysmem 8
+  418 min  nvidia other 37, nvidia sysmem 4, kernel stack 4, other:xfs_buf_alloc_folio 4
+  419 min  other:xfs_buf_alloc_folio 1
+  420 min  nvidia sysmem 188, other:skb_page_frag_refill 16, kernel stack 8, page tables 5
+  421 min  nvidia sysmem 1285, nvidia other 20, page tables 4
+  422 min  nvidia sysmem 28, other:xfs_buf_alloc_folio 8
+  423 min  other:xfs_buf_alloc_folio 4
+  425 min  nvidia sysmem 124
+  428 min  nvidia sysmem 15
+  430 min  btrfs 1, other:do_read_cache_folio 1
+  433 min  other:xfs_buf_alloc_folio 1
+  444 min  nvidia sysmem 72, other:xfs_buf_alloc_folio 4
+  446 min  other:do_read_cache_folio 52, nvidia other 1
+  448 min  nvidia other 2
+  449 min  other:do_read_cache_folio 3, page tables 2, btrfs 1
+  450 min  bcache 128
