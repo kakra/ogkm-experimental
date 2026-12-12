@@ -4,7 +4,8 @@
   `44d310d9`. The question why the user space driver gets 4 KB pages even
   with `RmEnableLargePageSizeSysmemDefault=1` is open.
 - **Evidence:** `evidence/2026-12-08-ets2-sysmem-pageblocks/`,
-  `evidence/2026-12-09-ets2-sysmem-pagesize/`
+  `evidence/2026-12-09-ets2-sysmem-pagesize/`,
+  `evidence/2026-12-12-ets2-sysmem-block-spread/`
 - **Tools:** `tools/trace/page-owner-mixed.py`,
   `tools/trace/nv-sysmem-pagesize.bt`, `tools/trace/nv-sysmem-pageattr.bt`
 - **Related:** `analysis/2026-10-24-sysmem-fragmentation.md` (high-order
@@ -27,7 +28,10 @@ Measured after 45 minutes of ETS2: 846 MiB of NVIDIA sysmem lay in
 non-movable pages in Movable blocks. In a second session, every
 `nv_alloc_pages()` call used 4 KB pages, although
 `RmEnableLargePageSizeSysmemDefault=1` was set: the pages are not a
-fallback from failed large allocations.
+fallback from failed large allocations. Three later runs, after kernel
+changes outside the series had removed other origins, show NVIDIA
+sysmem as the origin that touches the most Movable blocks every time:
+even 147 MiB of it mixed 62 % of them.
 
 ## Code path
 
@@ -96,6 +100,30 @@ reach `memmgrGetSysmemPageSize()` with the default attribute.
 `nv-sysmem-pageattr.bt` reads the requested attribute from the
 allocation ioctls to tell the two apart; it has not been run yet.
 
+### Spread over the blocks (2026-12-10 to 2026-12-12)
+
+`evidence/2026-12-12-ets2-sysmem-block-spread/`, three ETS2 runs after
+kernel changes outside this series had moved the zswap swap cache and
+bcache btree buffers out of the Movable pageblocks:
+
+| Run | NVIDIA sysmem in Movable blocks | Blocks | Pages per block |
+|---|---|---|---|
+| 1 | 988 MiB | 12,472 | about 20 |
+| 2 | 147 MiB | 8,453 | about 4.5 |
+| 3 (with a backup) | 270 MiB | 11,226 | about 6 |
+
+The amount follows how much the game spilled out of VRAM; the number of
+blocks hardly does. Large pages for big buffers alone would not fix
+this, since a few pages per block are enough. What matters is that the
+pages of one burst land in as few blocks as possible, which is what the
+arena below would do.
+
+In the boot of runs 2 and 3, RM counted only 9 failed video memory
+allocations, yet hundreds of MB of client sysmem were allocated. The
+user space driver likely places memory in sysmem by itself when its
+VRAM budget is used up, without a failed allocation in RM. Counters in
+RM see only part of the overflow.
+
 ### Other origins
 
 - KWin pinned every `wl_shm` buffer through a udmabuf that NVIDIA never
@@ -111,7 +139,8 @@ allocation ioctls to tell the two apart; it has not been run yet.
 ## Options
 
 None of these is implemented. The order follows what the measurements
-show so far.
+show so far; with the later runs, the arena is the option that covers
+the most blocks.
 
 | Option | Where | Expected effect | Size |
 |---|---|---|---|

@@ -16,7 +16,9 @@ come from: after 45 minutes of ETS2, 846 MiB of NVIDIA sysmem in 12,251
 blocks, all order 0. Every sysmem allocation of a second session used
 4 KB pages although `RmEnableLargePageSizeSysmemDefault=1` was set. The
 analysis lists options for bundling these pages; none is implemented.
-New tools: `tools/trace/page-owner-mixed.py`,
+Three later runs (2026-12-10 to 2026-12-12) show that even 147 MiB of it
+mix 62 % of the Movable blocks, which makes an arena for 4 KB sysmem
+pages the most promising option. New tools: `tools/trace/page-owner-mixed.py`,
 `tools/trace/nv-sysmem-pagesize.bt`, `tools/trace/nv-sysmem-pageattr.bt`.
 
 ### 2026-12-08: CVE-2026-65152 checked against the series (175)
