@@ -10,6 +10,8 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+## 2026-12-12
+
 ### Added
 
 - An ended run keeps the threads it had at its end: chosen again in the
