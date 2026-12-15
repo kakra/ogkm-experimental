@@ -94,10 +94,53 @@ private slots:
                                  "dma_unmap_unregistered", "something_new"})
             QCOMPARE(eventClass("vram_pressure", name), EventClass::Fallback);
         QCOMPARE(eventClass("vram_pressure", "gem_backoff"), EventClass::Backoff);
+        // Whole pageblocks taken, also from the reserve: no pressure; left
+        // to single pages: a fallback.
+        QCOMPARE(eventClass("vram_pressure", "sysmem_block"), EventClass::Info);
+        QCOMPARE(eventClass("vram_pressure", "sysmem_block_reserve"), EventClass::Info);
+        QCOMPARE(eventClass("vram_pressure", "sysmem_block_cma"), EventClass::Info);
+        QCOMPARE(eventClass("vram_pressure", "sysmem_block_fallback"), EventClass::Fallback);
+        // A tail of one to two pageblocks the reserve has no buddy pair
+        // for: no shortage of the reserve, so no pressure.
+        QCOMPARE(eventClass("vram_pressure", "sysmem_block_tail"), EventClass::Info);
+        // Idle page pools given back to the kernel: housekeeping, no pressure.
+        QCOMPARE(eventClass("vram_pressure", "page_pool_trim"), EventClass::Info);
+        // Small allocations served from the arena and the blocks it adds:
+        // no pressure; left to single pages: a fallback.
+        QCOMPARE(eventClass("vram_pressure", "sysmem_arena"), EventClass::Info);
+        QCOMPARE(eventClass("vram_pressure", "sysmem_arena_block"), EventClass::Info);
+        QCOMPARE(eventClass("vram_pressure", "sysmem_arena_fallback"), EventClass::Fallback);
         // The order is the severity.
         QVERIFY(EventClass::Failure > EventClass::Fallback);
         QVERIFY(EventClass::Fallback > EventClass::Backoff);
         QVERIFY(EventClass::Backoff > EventClass::Fix);
+        QVERIFY(EventClass::Fix > EventClass::Info);
+    }
+
+    // Info events count in their own counter only, not in the file's sum
+    // and activity.
+    void leavesInfoOutOfTheSum()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const QString vram = dir.filePath(QStringLiteral("vram_pressure"));
+        writeFile(vram, "# event count bytes last_ns now_ns=100\nsysmem_block 0 0 0\nsysmem_block_fallback 0 0 0\n");
+        DriverCounters counters;
+        counters.open(dir.path().toStdString());
+        QCOMPARE(counters.counters().size(), size_t(1));
+        const DriverCounters::Counter &c = *counters.counters().front();
+
+        writeFile(vram, "# event count bytes last_ns now_ns=200\nsysmem_block 40 0 150\nsysmem_block_fallback 0 0 0\n");
+        counters.sample(kInterval, kInterval);
+        QCOMPARE(c.entry("sysmem_block")->store.tier(0).back().last, 40.0);
+        QCOMPARE(c.entry("sysmem_block")->count, uint64_t(40));
+        QCOMPARE(c.store.tier(0).back().last, 0.0);
+        QCOMPARE(c.activity.level(kInterval), Activity::Level::Off);
+
+        writeFile(vram, "# event count bytes last_ns now_ns=300\nsysmem_block 50 0 250\nsysmem_block_fallback 2 0 250\n");
+        counters.sample(2 * kInterval, kInterval);
+        QCOMPARE(c.store.tier(0).back().last, 2.0);
+        QCOMPARE(c.activity.level(2 * kInterval), Activity::Level::On);
     }
 };
 

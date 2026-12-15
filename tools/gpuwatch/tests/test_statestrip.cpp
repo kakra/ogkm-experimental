@@ -178,8 +178,9 @@ private slots:
         none.open(dir.path().toStdString());
         QVERIFY(eventRows(none).empty());
 
+        // sysmem_block is no pressure: not a part.
         write("vram_pressure", "# event count bytes last_ns now_ns=1\n"
-                               "vidmem_alloc_fail 0 0 0\ngem_backoff 0 0 0\ndma_unmap_fail 0 0 0\n");
+                               "vidmem_alloc_fail 0 0 0\ngem_backoff 0 0 0\nsysmem_block 0 0 0\ndma_unmap_fail 0 0 0\n");
         DriverCounters vram;
         vram.open(dir.path().toStdString());
         auto rows = eventRows(vram);
@@ -203,8 +204,9 @@ private slots:
         QCOMPARE(rows[1].parts[0].color, Category::FixHits);
 
         // A bucket with a back-off and a failure is described with both.
+        // The sysmem_block events neither count nor show.
         write("vram_pressure", "# event count bytes last_ns now_ns=2\n"
-                               "vidmem_alloc_fail 2 0 0\ngem_backoff 30 0 0\ndma_unmap_fail 0 0 0\n");
+                               "vidmem_alloc_fail 2 0 0\ngem_backoff 30 0 0\nsysmem_block 500 0 0\ndma_unmap_fail 0 0 0\n");
         both.sample(kSecond, kSecond);
         ChartWidget chart;
         chart.setNow(kSecond);

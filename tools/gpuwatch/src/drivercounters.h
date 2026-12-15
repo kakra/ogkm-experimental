@@ -15,11 +15,14 @@
 // events per sample, summed over each file's counters and for each
 // counter alone, and whether any grew. They belong to the driver, not to
 // one GPU.
-// How bad an event of a counter is, the least first: a fix of the series
-// taking its path; a back-off; a fallback or retry (or a harmless failed
-// unmap); a refused allocation or map. Decides the colour in the event
-// strip.
-enum class EventClass { Fix, Backoff, Fallback, Failure };
+// How bad an event of a counter is, the least first: no pressure at all,
+// only counted for the record (order-0 system memory taken as whole
+// pageblocks); a fix of the series taking its path; a back-off; a
+// fallback or retry (or a harmless failed unmap); a refused allocation
+// or map. Decides the colour in the event strip. Info events are left
+// out of the file's sum and activity, so they mark neither the strip nor
+// the LED; only their own counter has them.
+enum class EventClass { Info, Fix, Backoff, Fallback, Failure };
 // By the counter's file and name; unknown names of vram_pressure count
 // as fallbacks, those ending in "_fail" as failures.
 EventClass eventClass(const std::string &file, const std::string &name);
@@ -44,8 +47,8 @@ public:
         std::string name;       // the file's, "fix_hits"
         std::string path;
         bool ok = false;        // read at the latest sample
-        SeriesStore store;      // events per sample
-        Activity activity;      // a counter grew
+        SeriesStore store;      // events per sample, without Info ones
+        Activity activity;      // a counter other than an Info one grew
         CounterSnapshot last;
         bool haveLast = false;
         // The file's lines in their order; one that appears later (another

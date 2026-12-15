@@ -36,6 +36,15 @@ EventClass eventClass(const std::string &file, const std::string &name)
     };
     if (file == "fix_hits")
         return EventClass::Fix;
+    // Whole pageblocks taken, also from the driver's reserve and its CMA
+    // blocks, tails the reserve has no pair of pageblocks for, idle page
+    // pools given back, and small allocations served from the driver's
+    // arena of pageblocks and the blocks it adds: no pressure.
+    // sysmem_arena_fallback stays a fallback, like sysmem_block_fallback.
+    if (name == "sysmem_block" || name == "sysmem_block_reserve" || name == "sysmem_block_cma" ||
+        name == "sysmem_block_tail" || name == "page_pool_trim" || name == "sysmem_arena" ||
+        name == "sysmem_arena_block")
+        return EventClass::Info;
     if (name.find("backoff") != std::string::npos)
         return EventClass::Backoff;
     // Most failed unmaps are stale ones of the user space driver that RM
@@ -90,7 +99,8 @@ void DriverCounters::sample(int64_t now, int64_t interval)
         std::vector<double> events(c->entries.size(), 0.0);
         if (c->haveLast) {
             for (const auto &d : diffCounters(c->last, cur)) {
-                sum += d.count;
+                if (eventClass(c->name, d.name) != EventClass::Info)
+                    sum += d.count;
                 for (size_t i = 0; i < c->entries.size(); ++i) {
                     if (c->entries[i]->name == d.name)
                         events[i] = double(d.count);

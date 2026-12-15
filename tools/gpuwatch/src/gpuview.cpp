@@ -3262,7 +3262,7 @@ QString GpuView::ledToolTip(int item) const
         // The counters that grew lately, the latest first.
         std::vector<const DriverCounters::Entry *> hit;
         for (const auto &e : src.counter->entries) {
-            if (e->last_ns > 0)
+            if (e->last_ns > 0 && eventClass(src.counter->name, e->name) != EventClass::Info)
                 hit.push_back(e.get());
         }
         std::sort(hit.begin(), hit.end(), [](auto *a, auto *b) { return a->last_ns > b->last_ns; });

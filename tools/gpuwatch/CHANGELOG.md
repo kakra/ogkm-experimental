@@ -10,6 +10,18 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+## 2026-12-16
+
+### Changed
+
+- The `vram_pressure` counters of the ogkm series that record a success
+  or housekeeping of the driver's system memory paths (`sysmem_block`,
+  `sysmem_block_reserve`, `sysmem_block_cma`, `sysmem_block_tail`,
+  `page_pool_trim`, `sysmem_arena`, `sysmem_arena_block`) no longer mark
+  the VRAM pressure strip or light the VRAM LED, and the file's event
+  figures leave them out; the Driver events table still lists them.
+  `sysmem_block_fallback` and `sysmem_arena_fallback` stay fallbacks.
+
 ## 2026-12-12
 
 ### Added

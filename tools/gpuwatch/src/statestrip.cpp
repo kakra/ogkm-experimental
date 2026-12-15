@@ -507,8 +507,12 @@ std::vector<StateStrip::Row> eventRows(const DriverCounters &counters)
                             fix ? Category::FixHits : Category::VramPressure, StateStrip::Row::Kind::Events};
         for (const auto &e : counter->entries) {
             const EventClass cls = eventClass(counter->name, e->name);
+            // Not in the row's sum: it would only list them.
+            if (cls == EventClass::Info)
+                continue;
             Category color = Category::FixHits;
             switch (cls) {
+            case EventClass::Info:
             case EventClass::Fix:
                 break;
             case EventClass::Backoff:

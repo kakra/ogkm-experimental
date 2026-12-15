@@ -121,5 +121,5 @@ private:
 
 // The event strip's rows: one per counter file of the driver that exists
 // (VRAM pressure, Driver fixes), its counters as parts, coloured and
-// ranked by eventClass(). None without the files.
+// ranked by eventClass(), without the Info ones. None without the files.
 std::vector<StateStrip::Row> eventRows(const DriverCounters &counters);
