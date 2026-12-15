@@ -1,0 +1,255 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Sat, 12 Dec 2026 15:41:53 +0100
+Subject: [PATCH] nvidia: set the caching type of block-backed sysmem per
+ pageblock
+
+Uncached and write-combined sysmem gets an uncached kernel mapping
+(UC-) on alloc and goes back to write-back on free. nv_set_memory_type()
+does that page by page through set_pages_array_uc() and
+set_pages_array_wb(). change_page_attr() handles an array one page at a
+time, so __should_split_large_page() never sees a request that covers a
+whole 2 MiB page of the direct map and splits it into 4 KiB pages, even
+when every page in it changes. The split is permanent: only
+set_memory_rox() asks change_page_attr() to collapse page tables again,
+set_memory_wb() does not. On a desktop after a game session,
+/proc/vmstat showed direct_map_level2_splits 11806 and
+direct_map_level2_collapses 0.
+
+Allocations with blocks take whole pageblocks and split them into
+order-0 pages, so most of their pages lie in physically contiguous,
+aligned runs of pageblocks. Find these runs in the page table and set
+each with one range call, set_memory_uc() and set_memory_wb(), through
+the new helper nv_set_page_range_memory_type(), which
+nv_set_contig_memory_type() now uses as well. A run that covers an
+aligned 2 MiB page changes the large mapping in place, both ways. A
+1 GiB mapping is still split, but only into 2 MiB pages. Pages outside
+of runs, from the page pools or the fallback to single pages, take the
+page by page path as before.
+
+The caching type stays UC- for both uncached and write-combined
+allocations, as before: the uncached page pools hand pages out to both.
+Alloc and free look for runs the same way, also when an allocation mixes
+blocks and single pages. Only the free, and the failure path of the
+allocation, also see the pages taken from the uncached pool, which may
+form a run by chance. That is harmless: on x86, the PAT memtype of RAM
+is kept per page in the page flags (reserve_ram_pages_type()), so a
+range reservation and per-page ones have the same effect, and on a
+range that is already mapped with 4 KiB pages change_page_attr() only
+updates the PTEs.
+
+Without set_memory_uc() or set_pages_uc() (conftest), all pages take the
+page by page path as before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/nvidia/nv-vm.c | 174 ++++++++++++++++++++++++++++++-------
+ 1 file changed, 145 insertions(+), 29 deletions(-)
+
+diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
+index 81babff4..e935c94a 100644
+--- a/kernel-open/nvidia/nv-vm.c
++++ b/kernel-open/nvidia/nv-vm.c
+@@ -57,37 +57,48 @@ static atomic_long_t nv_uncached_pool_pages = ATOMIC_LONG_INIT(0);
+ #define NV_SYSMEM_BLOCK_ORDER pageblock_order
+ #define NV_SYSMEM_BLOCK_PAGES (1U << NV_SYSMEM_BLOCK_ORDER)
+ 
++static inline int nv_set_page_range_memory_type(
++    struct page *page,
++    NvU32 num_pages,
++    NvBool bCached
++)
++{
++#if defined(NV_SET_MEMORY_UC_PRESENT)
++    unsigned long addr = (unsigned long)page_address(page);
++    if (bCached)
++    {
++        return set_memory_wb(addr, num_pages);
++    }
++    else
++    {
++        return set_memory_uc(addr, num_pages);
++    }
++#elif defined(NV_SET_PAGES_UC_PRESENT)
++    if (bCached)
++    {
++        return set_pages_wb(page, num_pages);
++    }
++    else
++    {
++        return set_pages_uc(page, num_pages);
++    }
++#else
++    return -ENOSYS;
++#endif
++}
++
+ static inline void nv_set_contig_memory_type(
+     nvidia_pte_t *page_ptr,
+     NvU32 num_pages,
+     NvBool bCached
+ )
+ {
+-#if defined(NV_SET_MEMORY_UC_PRESENT)
+-    struct page *page = NV_GET_PAGE_STRUCT(page_ptr->phys_addr);
+-    unsigned long addr = (unsigned long)page_address(page);
+-    if (bCached)
+-    {
+-        set_memory_wb(addr, num_pages);
+-    }
+-    else
+-    {
+-        set_memory_uc(addr, num_pages);
+-    }
+-#elif defined(NV_SET_PAGES_UC_PRESENT)
+-    struct page *page = NV_GET_PAGE_STRUCT(page_ptr->phys_addr);
+-    if (bCached)
+-    {
+-        set_pages_wb(page, num_pages);
+-    }
+-    else
+-    {
+-        set_pages_uc(page, num_pages);
+-    }
+-#endif
++    nv_set_page_range_memory_type(NV_GET_PAGE_STRUCT(page_ptr->phys_addr),
++                                  num_pages, bCached);
+ }
+ 
+-static inline void nv_set_memory_type(
++// Set the caching type of page_table[first..] page by page
++static void nv_set_memory_type_pages(
+     nv_alloc_t *at,
+     NvU32 first,
+     NvU32 num_pages,
+@@ -110,12 +121,6 @@ static inline void nv_set_memory_type(
+     if (num_pages == 0)
+         return;
+ 
+-    if (at->flags.contig)
+-    {
+-        nv_set_contig_memory_type(&at->page_table[first], num_pages, bCached);
+-        return;
+-    }
+-
+     status = os_alloc_mem((void **)&pages,
+                 num_pages * sizeof(pages[0]));
+ 
+@@ -173,6 +178,117 @@ static inline void nv_set_memory_type(
+     }
+ }
+ 
++/*
++ * The pages of an allocation with blocks come from whole pageblocks, see
++ * NV_SYSMEM_BLOCK_ORDER, so most of them lie in physically contiguous,
++ * aligned runs. Setting the caching type page by page splits each 2 MiB
++ * page of the kernel's direct map into 4 KiB pages, also when every page
++ * of it changes: change_page_attr() only keeps a large page if one range
++ * covers all of it. The split is permanent, set_memory_wb() does not
++ * collapse the page table again. So set such runs with one range call
++ * each: a run that covers a whole aligned 2 MiB page changes the large
++ * mapping in place on the way to uncached and back to write-back.
++ *
++ * Pages outside of runs (from the page pools or from the fallback to single
++ * pages) still take the page by page path. Both directions look for runs
++ * the same way. Only the free also sees the pages from the uncached pool,
++ * which may form a run by chance. That is harmless: on x86, the PAT memtype
++ * of RAM is kept per page, so a range call reserves and frees exactly what
++ * the array calls do.
++ */
++#if defined(NV_SET_MEMORY_UC_PRESENT) || defined(NV_SET_PAGES_UC_PRESENT)
++#define NV_SET_BLOCK_MEMORY_TYPE_SUPPORTED 1
++#else
++#define NV_SET_BLOCK_MEMORY_TYPE_SUPPORTED 0
++#endif
++
++#if NV_SET_BLOCK_MEMORY_TYPE_SUPPORTED
++// Number of pages in whole aligned pageblocks contiguous from page_table[i]
++static NvU32 nv_block_run_pages(nv_alloc_t *at, NvU32 i, NvU32 end)
++{
++    const NvU64 block_size = (NvU64)NV_SYSMEM_BLOCK_PAGES << PAGE_SHIFT;
++    NvU64 phys_addr = at->page_table[i].phys_addr;
++    NvU32 run = 0;
++
++    if (phys_addr & (block_size - 1))
++        return 0;
++
++    while (end - (i + run) >= NV_SYSMEM_BLOCK_PAGES)
++    {
++        NvU32 j;
++
++        for (j = 0; j < NV_SYSMEM_BLOCK_PAGES; j++)
++        {
++            if (at->page_table[i + run + j].phys_addr !=
++                phys_addr + ((NvU64)(run + j) << PAGE_SHIFT))
++                return run;
++        }
++
++        run += NV_SYSMEM_BLOCK_PAGES;
++    }
++
++    return run;
++}
++
++static void nv_set_block_memory_type(
++    nv_alloc_t *at,
++    NvU32 first,
++    NvU32 num_pages,
++    NvBool bCached
++)
++{
++    NvU32 end = first + num_pages;
++    NvU32 pages_start = first;
++    NvU32 i = first;
++
++    while (i < end)
++    {
++        NvU32 run = nv_block_run_pages(at, i, end);
++
++        if (run == 0)
++        {
++            i++;
++            continue;
++        }
++
++        nv_set_memory_type_pages(at, pages_start, i - pages_start, bCached);
++        nv_set_contig_memory_type(&at->page_table[i], run, bCached);
++
++        i += run;
++        pages_start = i;
++    }
++
++    nv_set_memory_type_pages(at, pages_start, end - pages_start, bCached);
++}
++#endif
++
++static inline void nv_set_memory_type(
++    nv_alloc_t *at,
++    NvU32 first,
++    NvU32 num_pages,
++    NvBool bCached
++)
++{
++    if (num_pages == 0)
++        return;
++
++    if (at->flags.contig)
++    {
++        nv_set_contig_memory_type(&at->page_table[first], num_pages, bCached);
++        return;
++    }
++
++#if NV_SET_BLOCK_MEMORY_TYPE_SUPPORTED
++    if (at->flags.blocks)
++    {
++        nv_set_block_memory_type(at, first, num_pages, bCached);
++        return;
++    }
++#endif
++
++    nv_set_memory_type_pages(at, first, num_pages, bCached);
++}
++
+ static NvU64 nv_max_sysmem_address;
+ 
+ void nv_set_max_sysmem_address(void)

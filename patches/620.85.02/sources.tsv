@@ -174,3 +174,12 @@ nvidia: don't take the console lock for PM once the firmware console is gone	[gu
 nvidia-drm: check sync_file_create() for NULL	upstream PR [#1606](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1606), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: keep vblank tracking going during fixed-refresh cursor moves	upstream PR [#1617](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1617), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: stop walking every non-stall event in the ISR	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+nvidia: allocate large order-0 sysmem from whole pageblocks	own; see [the pageblock mixing analysis](../../analysis/2026-12-08-sysmem-pageblock-mixing.md)
+nvidia: set the caching type of block-backed sysmem per pageblock	own, follows up patch 176
+nvidia: show sysmem use and page pools in /proc/driver/nvidia/sysmem	own, diagnostic
+nvidia: trim idle page pools back to the buddy allocator	own
+nvidia: keep a reserve of free pageblocks for large sysmem allocations	own, follows up patch 176
+nvidia: refill the pageblock reserve from CMA when available	own, follows up patch 180
+nvidia: grow the pageblock reserve from CMA during allocation bursts	own, follows up patch 181
+nvidia: serve 2-4 MiB block tails from the pageblock reserve	own, follows up patch 180
+nvidia: serve small order-0 sysmem from an arena of pageblocks	own; see [the pageblock mixing analysis](../../analysis/2026-12-08-sysmem-pageblock-mixing.md)

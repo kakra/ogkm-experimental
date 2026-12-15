@@ -1,0 +1,209 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Sat, 12 Dec 2026 12:40:25 +0100
+Subject: [PATCH] nvidia: allocate large order-0 sysmem from whole pageblocks
+
+Order-0 system memory allocations take their pages one by one from the
+buddy allocator. A large allocation then pins hundreds of unmovable
+pages scattered over many movable pageblocks, which compaction can no
+longer free: under memory pressure each GPU buffer leaves a trail of
+pageblocks that never become free again, and huge page and high-order
+allocations elsewhere start failing.
+
+Allocations of at least one pageblock now first take free pageblocks
+and split them with split_page(). Only blocks the buddy allocator has
+free right now are used: the block attempts run without direct reclaim
+and compaction (__GFP_NORETRY, kswapd is still woken), and stop at the
+first failure. The rest of the allocation falls back to single pages
+as before. The pages of one allocation stay together for its lifetime
+and merge back into free pageblocks when it is freed.
+
+Such allocations bypass the page pool and the uncached pool on free,
+because the pools would hand their pages out individually to unrelated
+allocations and scatter the blocks again. Contiguous, DMA32 and
+unencrypted allocations keep the old path.
+
+Two new counters in /proc/driver/nvidia/vram_pressure show the effect:
+
+  sysmem_block           order-0 sysmem taken as whole pageblocks
+                         (bytes taken)
+  sysmem_block_fallback  an allocation still needed at least one
+                         pageblock of single pages because no free
+                         pageblock was left (bytes left)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-linux.h            |  1 +
+ kernel-open/common/inc/nv-vram-pressure.h    |  4 +
+ kernel-open/nvidia/nv-procfs.c               |  2 +
+ kernel-open/nvidia/nv-vm.c                   | 80 +++++++++++++++++++-
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h |  4 +
+ 5 files changed, 89 insertions(+), 2 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
+index f0a99958..512ec66d 100644
+--- a/kernel-open/common/inc/nv-linux.h
++++ b/kernel-open/common/inc/nv-linux.h
+@@ -991,6 +991,7 @@ typedef struct nv_alloc_s {
+         NvBool carveout    : 1;
+         NvBool pool        : 1;
+         NvBool fail_fast   : 1;
++        NvBool blocks      : 1;
+     } flags;
+     unsigned int   cache_type;
+     unsigned int   num_pages;
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index f2e67dd4..8054f898 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -58,6 +58,10 @@ typedef enum
+     NV_VRAM_PRESSURE_GEM_BACKOFF,
+     /* RM: an unmap found no DMA mapping in its range and was ignored. */
+     NV_VRAM_PRESSURE_DMA_UNMAP_UNREGISTERED,
++    /* kernel: order-0 system memory taken as whole pageblocks. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK,
++    /* kernel: order-0 system memory left to single pages for lack of free pageblocks. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_FALLBACK,
+     NV_VRAM_PRESSURE_EVENT_COUNT
+ } nv_vram_pressure_event_t;
+ 
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 8bd29c36..e7810bfb 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -260,6 +260,8 @@ static const char * const nv_vram_pressure_names[NV_VRAM_PRESSURE_EVENT_COUNT] =
+     [NV_VRAM_PRESSURE_GEM_ALLOC_FAIL]      = "gem_alloc_fail",
+     [NV_VRAM_PRESSURE_GEM_BACKOFF]         = "gem_backoff",
+     [NV_VRAM_PRESSURE_DMA_UNMAP_UNREGISTERED] = "dma_unmap_unregistered",
++    [NV_VRAM_PRESSURE_SYSMEM_BLOCK]        = "sysmem_block",
++    [NV_VRAM_PRESSURE_SYSMEM_BLOCK_FALLBACK] = "sysmem_block_fallback",
+ };
+ 
+ static int
+diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
+index 20792eff..81babff4 100644
+--- a/kernel-open/nvidia/nv-vm.c
++++ b/kernel-open/nvidia/nv-vm.c
+@@ -48,6 +48,15 @@ MODULE_PARM_DESC(uncached_pool_max_mb,
+ 
+ static atomic_long_t nv_uncached_pool_pages = ATOMIC_LONG_INIT(0);
+ 
++/*
++ * Large order-0 allocations take whole pageblocks first and split them into
++ * order-0 pages. The pages stay together for their lifetime and merge back
++ * into a free pageblock when the allocation is freed, instead of pinning
++ * single unmovable pages into many movable pageblocks.
++ */
++#define NV_SYSMEM_BLOCK_ORDER pageblock_order
++#define NV_SYSMEM_BLOCK_PAGES (1U << NV_SYSMEM_BLOCK_ORDER)
++
+ static inline void nv_set_contig_memory_type(
+     nvidia_pte_t *page_ptr,
+     NvU32 num_pages,
+@@ -1180,7 +1189,7 @@ nv_free_system_pages
+ 
+         page_pool = nv_mem_pool_get(likely_node_id, at->order);
+ 
+-        if (nv_uncached_pool_usable(at))
++        if (nv_uncached_pool_usable(at) && !at->flags.blocks)
+             uncached_pool = nv_mem_pool_get_uncached(likely_node_id, at->order);
+     }
+ 
+@@ -1237,6 +1246,55 @@ nv_free_system_pages
+             "NVRM: VM: %s: %u/%u order0 pages\n", __FUNCTION__, i * os_pages_in_page, at->num_pages);
+ }
+ 
++static NvBool nv_sysmem_blocks_usable(nv_alloc_t *at, unsigned int gfp_mask)
++{
++    return at->order == 0 &&
++           !at->flags.contig &&
++           !at->flags.unencrypted &&
++           !(gfp_mask & NV_GFP_DMA32);
++}
++
++/*
++ * Fill page_table[first..] with order-0 pages split from free pageblocks.
++ * Only takes blocks the buddy allocator has free right now: no direct reclaim
++ * or compaction, kswapd is woken instead. Returns the number of pages set.
++ */
++static unsigned int nv_alloc_sysmem_blocks(
++    nv_alloc_t *at,
++    unsigned int gfp_mask,
++    unsigned int first
++)
++{
++    gfp_t block_gfp = (gfp_mask & ~(__GFP_DIRECT_RECLAIM | __GFP_RETRY_MAYFAIL)) |
++                      __GFP_NORETRY | __GFP_NOWARN;
++    int nid = at->flags.node ? at->node_id : numa_mem_id();
++    unsigned int i = first;
++
++    while (at->num_pages - i >= NV_SYSMEM_BLOCK_PAGES)
++    {
++        struct page *page = alloc_pages_node(nid, block_gfp, NV_SYSMEM_BLOCK_ORDER);
++        unsigned int j;
++
++        if (page == NULL)
++            break;
++
++        split_page(page, NV_SYSMEM_BLOCK_ORDER);
++
++        for (j = 0; j < NV_SYSMEM_BLOCK_PAGES; j++, i++)
++            nv_alloc_set_page(at, i, (unsigned long)page_address(page + j));
++    }
++
++    if (i != first)
++        os_vram_pressure_event(NV_VRAM_PRESSURE_SYSMEM_BLOCK,
++                               (NvU64)(i - first) * PAGE_SIZE);
++
++    if (at->num_pages - i >= NV_SYSMEM_BLOCK_PAGES)
++        os_vram_pressure_event(NV_VRAM_PRESSURE_SYSMEM_BLOCK_FALLBACK,
++                               (NvU64)(at->num_pages - i) * PAGE_SIZE);
++
++    return i - first;
++}
++
+ NV_STATUS
+ nv_alloc_system_pages
+ (
+@@ -1282,7 +1340,25 @@ nv_alloc_system_pages
+                                                             num_pages - num_pool_allocated_pages);
+     }
+ 
+-    for (i = num_pool_allocated_pages; i < num_pages; i++)
++    i = num_pool_allocated_pages;
++
++    if (nv_sysmem_blocks_usable(at, gfp_mask))
++    {
++        unsigned int num_block_pages = nv_alloc_sysmem_blocks(at, gfp_mask, i);
++
++        //
++        // Keep the blocks together on free: the pools would hand their
++        // pages out one by one to unrelated allocations.
++        //
++        if (num_block_pages != 0)
++        {
++            at->flags.blocks = NV_TRUE;
++            at->flags.pool = NV_FALSE;
++        }
++        i += num_block_pages;
++    }
++
++    for (; i < num_pages; i++)
+     {
+         unsigned long virt_addr = 0;
+ 
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index f2e67dd4..8054f898 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -58,6 +58,10 @@ typedef enum
+     NV_VRAM_PRESSURE_GEM_BACKOFF,
+     /* RM: an unmap found no DMA mapping in its range and was ignored. */
+     NV_VRAM_PRESSURE_DMA_UNMAP_UNREGISTERED,
++    /* kernel: order-0 system memory taken as whole pageblocks. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK,
++    /* kernel: order-0 system memory left to single pages for lack of free pageblocks. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_FALLBACK,
+     NV_VRAM_PRESSURE_EVENT_COUNT
+ } nv_vram_pressure_event_t;
+ 

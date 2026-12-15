@@ -1,0 +1,495 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Sun, 13 Dec 2026 15:48:09 +0100
+Subject: [PATCH] nvidia: grow the pageblock reserve from CMA during allocation
+ bursts
+
+A fixed reserve target is too small for the bursts of a game loading. In
+one load with a 1 GiB CMA area (cma=1G), the reserve handed out
+1.24 GiB, 1.11 GiB of it from CMA in 27 refills, and still 0.87 GiB of
+block-sized sysmem fell back to single pages: the allocations drained
+the 128 MiB reserve faster than the worker refilled it.
+
+With a CMA area, the target now grows during a burst. An allocation that
+asked the reserve and got nothing, or that leaves it empty, doubles it,
+once per allocation, up to half of the CMA pages of the node, and kicks
+the worker. A rest of less than a reserve block never asks the reserve
+and does not grow it: it would keep the target at its maximum while the
+reserve could not have served it anyway. Above the base target from
+sysmem_block_reserve_mb the worker takes blocks from CMA only: a buddy
+block would be memory held for good, while the CMA area otherwise only
+holds page cache and other movable pages. Up to the base target it takes
+from the buddy allocator first, as before.
+
+The size of the default CMA area is not available to modules:
+cma_get_size() and totalcma_pages are not exported. The inline
+zone_cma_pages() of the node's zones gives the CMA pages of all areas on
+the node instead (conftest zone_cma_pages, v5.12). The reserve only runs
+on single-node systems, and with only the default area, as from cma=,
+both are the same. Without that conftest or without a default CMA area,
+the target stays at the base.
+
+The trim work of the page pools, which already runs every 30 seconds
+while a pool holds more than 32 MiB, shrinks a grown target again: when
+the last take or shortage is more than 60 seconds ago, it halves the
+target, not below the base, and gives the blocks above it back, CMA
+blocks first, through the same path as the shrinker. A growth arms that
+work. The shrinker and teardown give blocks back as before; teardown now
+stops the trim work before it sets the target to 0 and frees the
+reserve.
+
+The header of /proc/driver/nvidia/sysmem gains reserve_max_pages=N, the
+most reserve_target_pages can grow to, in OS pages (0 without the
+reserve). reserve_target_pages shows the current target.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/conftest.sh          |  20 +++
+ kernel-open/nvidia/nv-vm.c       | 227 ++++++++++++++++++++++++-------
+ kernel-open/nvidia/nvidia.Kbuild |   1 +
+ 3 files changed, 202 insertions(+), 46 deletions(-)
+
+diff --git a/kernel-open/conftest.sh b/kernel-open/conftest.sh
+index e3975195..5323b8ef 100755
+--- a/kernel-open/conftest.sh
++++ b/kernel-open/conftest.sh
+@@ -1357,6 +1357,26 @@ compile_test() {
+             compile_check_conftest "$CODE" "NV_CMA_DEFAULT_AREA_PRESENT" "" "generic"
+         ;;
+ 
++        zone_cma_pages)
++            #
++            # Determine if the CMA pages of a zone can be counted: needs
++            # CONFIG_CMA and zone_cma_pages(), added by commit 3c381db1fac8
++            # ("mm/page_alloc: count CMA pages per zone and print them in
++            # /proc/zoneinfo") in v5.12.
++            #
++            CODE="
++            #include <linux/mmzone.h>
++
++            #if !defined(CONFIG_CMA)
++            #error CMA not enabled
++            #endif
++            unsigned long conftest_zone_cma_pages(struct zone *zone) {
++                return zone_cma_pages(zone);
++            }"
++
++            compile_check_conftest "$CODE" "NV_ZONE_CMA_PAGES_PRESENT" "" "generic"
++        ;;
++
+         vfio_alloc_device)
+             #
+             # Determine if vfio_alloc_device() function is present or not.
+diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
+index b1c6b55c..ca6be0bf 100644
+--- a/kernel-open/nvidia/nv-vm.c
++++ b/kernel-open/nvidia/nv-vm.c
+@@ -781,7 +781,8 @@ nv_mem_pool_shrinker_scan
+  * item looks at the pools every NV_MEM_POOL_TRIM_PERIOD while one of them
+  * holds more than NV_MEM_POOL_TRIM_FLOOR_MB. A pool that saw no take and no
+  * put for NV_MEM_POOL_TRIM_IDLE gives back a quarter of what it holds above
+- * that floor each time, at least NV_MEM_POOL_TRIM_MIN_MB.
++ * that floor each time, at least NV_MEM_POOL_TRIM_MIN_MB. The same work
++ * shrinks a grown pageblock reserve back, see nv_block_reserve_idle_shrink().
+  *
+  * The pages alone or nearly alone in their pageblock go first: what stays
+  * in the pool then pins as few pageblocks as possible, and the pageblocks
+@@ -799,6 +800,7 @@ nv_mem_pool_shrinker_scan
+ 
+ static void nv_mem_pool_trim(struct work_struct *work);
+ static DECLARE_DELAYED_WORK(nv_mem_pool_trim_work, nv_mem_pool_trim);
++static NvBool nv_block_reserve_idle_shrink(void);
+ 
+ // Changed under nv_page_pools_lock, the work does not take it
+ static NvBool nv_mem_pool_trim_enabled;
+@@ -1007,6 +1009,9 @@ static void nv_mem_pool_trim(struct work_struct *work)
+         }
+     }
+ 
++    if (nv_block_reserve_idle_shrink())
++        rearm = NV_TRUE;
++
+     if (rearm && READ_ONCE(nv_mem_pool_trim_enabled))
+         queue_delayed_work(system_unbound_wq, &nv_mem_pool_trim_work, NV_MEM_POOL_TRIM_PERIOD);
+ }
+@@ -1403,6 +1408,25 @@ nv_mem_pool_free_pages
+  * with such blocks is marked, and on free its pages that lie in a block
+  * the driver got from CMA (nv_block_cma_xa) skip NV_FREE_PAGES and are
+  * released per block afterwards.
++ *
++ * A fixed target is too small for the bursts of a game loading: in one load
++ * with a 1 GiB CMA area, the reserve handed out 1.24 GiB (1.11 GiB of it
++ * from CMA in 27 refills), and still 0.87 GiB fell back to single pages,
++ * because the allocations drained the 128 MiB faster than the worker
++ * refilled them. With a CMA area, the target therefore grows during a
++ * burst: an allocation the reserve could not serve, or that leaves it
++ * empty, doubles it, up to half of the CMA pages of the node (all its CMA
++ * areas; the size of the default area alone is not exported). A rest of
++ * less than a reserve block never asks the reserve and does not grow it.
++ * Above the base target from sysmem_block_reserve_mb, the worker takes
++ * blocks from CMA only: a buddy block would be memory held for good, while
++ * the CMA area holds only page cache and other movable pages otherwise. Up
++ * to the base target it takes from the buddy allocator first as before.
++ * The trim work of the page pools halves a grown target again each time it
++ * runs after NV_BLOCK_RESERVE_IDLE without a take or a shortage, down to
++ * the base, and gives the blocks above the new target back, CMA blocks
++ * first, like the shrinker. Without a CMA area, the target stays at the
++ * base.
+  */
+ #define NV_BLOCK_RESERVE_ORDER (NV_SYSMEM_BLOCK_ORDER + 1)
+ #define NV_BLOCK_RESERVE_PAGES (1U << NV_BLOCK_RESERVE_ORDER)
+@@ -1418,7 +1442,10 @@ static LIST_HEAD(nv_block_reserve_list);        /* blocks linked by page->lru */
+ static LIST_HEAD(nv_block_reserve_cma_list);    /* blocks from CMA, by page->lru */
+ static unsigned long nv_block_reserve_blocks;   /* both lists, under nv_block_reserve_lock */
+ static unsigned long nv_block_reserve_cma_blocks; /* the CMA list, under nv_block_reserve_lock */
+-static unsigned long nv_block_reserve_target;   /* in blocks, 0 if disabled */
++static unsigned long nv_block_reserve_target;   /* in blocks, 0 if disabled, changed under nv_block_reserve_lock */
++static unsigned long nv_block_reserve_base;     /* in blocks, from sysmem_block_reserve_mb */
++static unsigned long nv_block_reserve_max;      /* in blocks, the target grows up to it */
++static unsigned long nv_block_reserve_last_use; /* jiffies of the last take or shortage */
+ static struct shrinker *nv_block_reserve_shrinker;
+ #ifndef NV_SHRINKER_ALLOC_PRESENT
+ static struct shrinker nv_block_reserve_shrinker_storage;
+@@ -1427,6 +1454,7 @@ static struct shrinker nv_block_reserve_shrinker_storage;
+ #define NV_BLOCK_RESERVE_RETRY_MIN_MS  5000
+ #define NV_BLOCK_RESERVE_RETRY_MAX_MS  60000
+ #define NV_BLOCK_RESERVE_SHRUNK_MS     NV_BLOCK_RESERVE_RETRY_MAX_MS
++#define NV_BLOCK_RESERVE_IDLE          (60 * HZ)
+ 
+ static unsigned int nv_block_reserve_retry_ms;  /* only used by the worker */
+ 
+@@ -1537,7 +1565,29 @@ static void nv_block_cma_init(void)
+ {
+     nv_block_cma = dev_get_cma_area(NULL);
+ }
++
++/*
++ * CMA pages of the node, the reserve only runs on single-node systems.
++ * Counts all CMA areas there: cma_get_size() of the default area and
++ * totalcma_pages are not exported, zone_cma_pages() is inline.
++ */
++static unsigned long nv_block_cma_pages(void)
++{
++    unsigned long pages = 0;
++#if defined(NV_ZONE_CMA_PAGES_PRESENT)
++    pg_data_t *pgdat = NODE_DATA(first_online_node);
++    int z;
++
++    if (nv_block_cma == NULL)
++        return 0;
++
++    for (z = 0; z < MAX_NR_ZONES; z++)
++        pages += zone_cma_pages(&pgdat->node_zones[z]);
++#endif
++    return pages;
++}
+ #else
++static inline unsigned long nv_block_cma_pages(void) { return 0; }
+ static inline struct page *nv_block_cma_alloc(void) { return NULL; }
+ static inline NvBool nv_block_cma_owns(struct page *page) { return NV_FALSE; }
+ static inline void nv_block_cma_free(struct page *block) { }
+@@ -1559,12 +1609,15 @@ static void nv_block_reserve_refill(struct work_struct *work)
+     NvBool added = NV_FALSE;
+     NvBool buddy_failed = NV_FALSE;
+ 
+-    while (READ_ONCE(nv_block_reserve_blocks) < READ_ONCE(nv_block_reserve_target))
++    unsigned long blocks;
++
++    while ((blocks = READ_ONCE(nv_block_reserve_blocks)) < READ_ONCE(nv_block_reserve_target))
+     {
+         struct page *block = NULL;
+         NvBool cma = NV_FALSE;
+ 
+-        if (!buddy_failed)
++        // Above the base target, a grown reserve is refilled from CMA only
++        if (!buddy_failed && blocks < nv_block_reserve_base)
+         {
+             block = alloc_pages(gfp, NV_BLOCK_RESERVE_ORDER);
+             buddy_failed = (block == NULL);
+@@ -1615,15 +1668,15 @@ static void nv_block_reserve_refill(struct work_struct *work)
+     nv_block_reserve_retry_ms = 0;
+ }
+ 
+-// Takes a block from the list given first, else from the other one
+-static struct page *nv_block_reserve_pop(NvBool cma_first, NvBool *cma)
++// Takes a block from the list given first, else from the other one, while more than keep are left
++static struct page *nv_block_reserve_pop(NvBool cma_first, unsigned long keep, NvBool *cma)
+ {
+     struct list_head *lists[2] = { &nv_block_reserve_list, &nv_block_reserve_cma_list };
+     struct page *block = NULL;
+     unsigned int i;
+ 
+     spin_lock(&nv_block_reserve_lock);
+-    for (i = 0; i < 2 && block == NULL; i++)
++    for (i = 0; i < 2 && block == NULL && nv_block_reserve_blocks > keep; i++)
+     {
+         struct list_head *list = lists[i ^ (cma_first ? 1 : 0)];
+ 
+@@ -1653,7 +1706,7 @@ static struct page *nv_block_reserve_pop(NvBool cma_first, NvBool *cma)
+  */
+ static struct page *nv_block_reserve_take(int nid, gfp_t gfp, NvBool *cma)
+ {
+-    struct page *block = nv_block_reserve_pop(NV_FALSE, cma);
++    struct page *block = nv_block_reserve_pop(NV_FALSE, 0, cma);
+     struct page *page;
+ 
+     if (block == NULL)
+@@ -1676,6 +1729,91 @@ static struct page *nv_block_reserve_take(int nid, gfp_t gfp, NvBool *cma)
+     return page;
+ }
+ 
++// Gives up to nr blocks back while more than keep are left, CMA blocks first
++static unsigned long nv_block_reserve_release(unsigned long nr, unsigned long keep)
++{
++    unsigned long blocks_freed = 0;
++
++    while (blocks_freed < nr)
++    {
++        NvBool cma;
++        struct page *block = nv_block_reserve_pop(NV_TRUE, keep, &cma);
++
++        if (block == NULL)
++            break;
++
++        if (cma)
++            nv_block_cma_free(block);
++        else
++            __free_pages(block, NV_BLOCK_RESERVE_ORDER);
++        blocks_freed++;
++    }
++
++    return blocks_freed;
++}
++
++/*
++ * Called after an allocation took from the reserve or found it short.
++ * short_of says the reserve was asked and served nothing, or was left empty:
++ * then the target doubles, up to nv_block_reserve_max, and the trim work is
++ * armed to shrink it again.
++ */
++static void nv_block_reserve_used(NvBool short_of)
++{
++    NvBool grown = NV_FALSE;
++
++    WRITE_ONCE(nv_block_reserve_last_use, jiffies);
++
++    if (!short_of)
++        return;
++
++    spin_lock(&nv_block_reserve_lock);
++    if (nv_block_reserve_target != 0 && nv_block_reserve_target < nv_block_reserve_max)
++    {
++        WRITE_ONCE(nv_block_reserve_target,
++                   min(nv_block_reserve_target * 2, nv_block_reserve_max));
++        grown = NV_TRUE;
++    }
++    spin_unlock(&nv_block_reserve_lock);
++
++    if (grown && READ_ONCE(nv_mem_pool_trim_enabled))
++        queue_delayed_work(system_unbound_wq, &nv_mem_pool_trim_work, NV_MEM_POOL_TRIM_PERIOD);
++
++    nv_block_reserve_kick();
++}
++
++/*
++ * Run by the trim work: halves a grown target after NV_BLOCK_RESERVE_IDLE
++ * without use, not below the base, and gives the blocks above it back.
++ * Returns whether the target is still above the base.
++ */
++static NvBool nv_block_reserve_idle_shrink(void)
++{
++    unsigned long target;
++
++    spin_lock(&nv_block_reserve_lock);
++    target = nv_block_reserve_target;
++    if (target <= nv_block_reserve_base)
++    {
++        spin_unlock(&nv_block_reserve_lock);
++        return NV_FALSE;
++    }
++
++    if (time_before(jiffies, READ_ONCE(nv_block_reserve_last_use) + NV_BLOCK_RESERVE_IDLE))
++    {
++        spin_unlock(&nv_block_reserve_lock);
++        return NV_TRUE;
++    }
++
++    target = max(target / 2, nv_block_reserve_base);
++    WRITE_ONCE(nv_block_reserve_target, target);
++    spin_unlock(&nv_block_reserve_lock);
++
++    nv_block_reserve_release(ULONG_MAX, target);
++
++    return target > nv_block_reserve_base;
++}
++
+ static unsigned long
+ nv_block_reserve_shrinker_count
+ (
+@@ -1700,22 +1838,7 @@ nv_block_reserve_shrinker_scan
+     struct shrink_control *sc
+ )
+ {
+-    unsigned long blocks_freed = 0;
+-
+-    while (blocks_freed < sc->nr_to_scan)
+-    {
+-        NvBool cma;
+-        struct page *block = nv_block_reserve_pop(NV_TRUE, &cma);
+-
+-        if (block == NULL)
+-            break;
+-
+-        if (cma)
+-            nv_block_cma_free(block);
+-        else
+-            __free_pages(block, NV_BLOCK_RESERVE_ORDER);
+-        blocks_freed++;
+-    }
++    unsigned long blocks_freed = nv_block_reserve_release(sc->nr_to_scan, 0);
+ 
+     if (blocks_freed == 0)
+         return SHRINK_STOP;
+@@ -1766,16 +1889,15 @@ static void nv_block_reserve_init(void)
+ #endif
+ 
+     nv_block_reserve_shrinker = shrinker;
++    nv_block_reserve_base = target;
++    nv_block_reserve_max = max(target, (nv_block_cma_pages() / 2) >> NV_BLOCK_RESERVE_ORDER);
+     WRITE_ONCE(nv_block_reserve_target, target);
+     nv_block_reserve_kick();
+ }
+ 
+-// No allocation can take from the reserve any more
++// No allocation can take from the reserve any more, and the trim work is stopped
+ static void nv_block_reserve_destroy(void)
+ {
+-    struct page *block;
+-    NvBool cma;
+-
+     // First, so that no scan queues the worker after the cancel below
+     if (nv_block_reserve_shrinker != NULL)
+     {
+@@ -1787,25 +1909,22 @@ static void nv_block_reserve_destroy(void)
+         nv_block_reserve_shrinker = NULL;
+     }
+ 
+-    // Stops the worker loop, its retries and new kicks
++    // Stops the worker loop, its retries, new kicks and growth
++    spin_lock(&nv_block_reserve_lock);
+     WRITE_ONCE(nv_block_reserve_target, 0);
++    spin_unlock(&nv_block_reserve_lock);
+     cancel_delayed_work_sync(&nv_block_reserve_work);
+ 
+-    while ((block = nv_block_reserve_pop(NV_TRUE, &cma)) != NULL)
+-    {
+-        if (cma)
+-            nv_block_cma_free(block);
+-        else
+-            __free_pages(block, NV_BLOCK_RESERVE_ORDER);
+-    }
++    nv_block_reserve_release(ULONG_MAX, 0);
+ }
+ 
+ /*
+  * /proc/driver/nvidia/sysmem: the header gives the OS pages allocated by the
+  * driver right now per caching type, the cap the uncached pools share and
+- * the OS pages in the pageblock reserve with its target and the part of
+- * them that came from CMA, then one line per page pool with the OS pages it
+- * holds. Read without the pool locks, so a value may lag one update behind.
++ * the OS pages in the pageblock reserve with its current target, the part
++ * of them that came from CMA and the most the target can grow to, then one
++ * line per page pool with the OS pages it holds. Read without the pool
++ * locks, so a value may lag one update behind.
+  */
+ void nv_show_sysmem(struct seq_file *s)
+ {
+@@ -1818,14 +1937,17 @@ void nv_show_sysmem(struct seq_file *s)
+ 
+     seq_printf(s, "# pool node order pages uncached_limit_pages=%lu "
+                "used_cached_pages=%ld used_wc_pages=%ld used_uc_pages=%ld "
+-               "reserve_pages=%lu reserve_target_pages=%lu reserve_cma_pages=%lu\n",
++               "reserve_pages=%lu reserve_target_pages=%lu reserve_cma_pages=%lu "
++               "reserve_max_pages=%lu\n",
+                NV_UNCACHED_POOL_SUPPORTED ? limit_pages : 0UL,
+                atomic_long_read(&nv_sysmem_used_pages[NV_SYSMEM_CACHED]),
+                atomic_long_read(&nv_sysmem_used_pages[NV_SYSMEM_WC]),
+                atomic_long_read(&nv_sysmem_used_pages[NV_SYSMEM_UC]),
+                READ_ONCE(nv_block_reserve_blocks) << NV_BLOCK_RESERVE_ORDER,
+                READ_ONCE(nv_block_reserve_target) << NV_BLOCK_RESERVE_ORDER,
+-               READ_ONCE(nv_block_reserve_cma_blocks) << NV_BLOCK_RESERVE_ORDER);
++               READ_ONCE(nv_block_reserve_cma_blocks) << NV_BLOCK_RESERVE_ORDER,
++               READ_ONCE(nv_block_reserve_target) != 0 ?
++                   nv_block_reserve_max << NV_BLOCK_RESERVE_ORDER : 0UL);
+ 
+     for_each_node_state(node_id, N_MEMORY)
+     {
+@@ -1897,12 +2019,12 @@ void nv_destroy_page_pools(void)
+ 
+     mutex_lock(&nv_page_pools_lock);
+ 
+-    nv_block_reserve_destroy();
+-
+-    // No new arming, then wait for a running trim
++    // No new arming, then wait for a running trim, which also shrinks the reserve
+     WRITE_ONCE(nv_mem_pool_trim_enabled, NV_FALSE);
+     cancel_delayed_work_sync(&nv_mem_pool_trim_work);
+ 
++    nv_block_reserve_destroy();
++
+     for_each_node_state(node_id, N_MEMORY)
+     {
+         for (order = 0; order <= NV_MAX_PAGE_ORDER; order++)
+@@ -2212,6 +2334,7 @@ static unsigned int nv_alloc_sysmem_blocks(
+                       __GFP_NORETRY | __GFP_NOWARN;
+     int nid = at->flags.node ? at->node_id : numa_mem_id();
+     NvBool buddy_empty = NV_FALSE;
++    NvBool reserve_short = NV_FALSE;
+     unsigned int reserve_pages = 0;
+     unsigned int cma_pages = 0;
+     unsigned int i = first;
+@@ -2235,6 +2358,10 @@ static unsigned int nv_alloc_sysmem_blocks(
+             page = nv_block_reserve_take(nid, block_gfp, &cma);
+             if (page != NULL)
+                 reserve_pages += 1U << order;
++
++            // Asked and came up empty, or left empty: grow the target
++            if (page == NULL || READ_ONCE(nv_block_reserve_blocks) == 0)
++                reserve_short = NV_TRUE;
+         }
+ 
+         if (page == NULL)
+@@ -2270,11 +2397,19 @@ static unsigned int nv_alloc_sysmem_blocks(
+                                (NvU64)(i - first) * PAGE_SIZE);
+ 
+     if (at->num_pages - i >= NV_SYSMEM_BLOCK_PAGES)
+-    {
+         os_vram_pressure_event(NV_VRAM_PRESSURE_SYSMEM_BLOCK_FALLBACK,
+                                (NvU64)(at->num_pages - i) * PAGE_SIZE);
++
++    //
++    // Once per allocation: each one grows the target by one step at most.
++    // Only a take or a reserve that could not serve one counts: a rest of
++    // less than a reserve block never asks it and must not grow it, but
++    // still starts the worker like any fallback.
++    //
++    if (reserve_pages != 0 || reserve_short)
++        nv_block_reserve_used(reserve_short);
++    else if (at->num_pages - i >= NV_SYSMEM_BLOCK_PAGES)
+         nv_block_reserve_kick();
+-    }
+ 
+     return i - first;
+ }
+diff --git a/kernel-open/nvidia/nvidia.Kbuild b/kernel-open/nvidia/nvidia.Kbuild
+index e13ad16f..0e3c0935 100644
+--- a/kernel-open/nvidia/nvidia.Kbuild
++++ b/kernel-open/nvidia/nvidia.Kbuild
+@@ -295,6 +295,7 @@ NV_CONFTEST_GENERIC_COMPILE_TESTS += vm_fault_t
+ NV_CONFTEST_GENERIC_COMPILE_TESTS += pci_class_multimedia_hd_audio
+ NV_CONFTEST_GENERIC_COMPILE_TESTS += vfio_pci_core_available
+ NV_CONFTEST_GENERIC_COMPILE_TESTS += cma_default_area
++NV_CONFTEST_GENERIC_COMPILE_TESTS += zone_cma_pages
+ NV_CONFTEST_GENERIC_COMPILE_TESTS += cmd_uphy_display_port_init
+ NV_CONFTEST_GENERIC_COMPILE_TESTS += cmd_uphy_display_port_off
+ NV_CONFTEST_GENERIC_COMPILE_TESTS += memory_failure_mf_sw_simulated_defined

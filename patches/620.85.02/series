@@ -173,3 +173,12 @@
 0173-nvidia-drm-check-sync_file_create-for-NULL.patch
 0174-nvidia-drm-keep-vblank-tracking-going-during-fixed-r.patch
 0175-nvidia-stop-walking-every-non-stall-event-in-the-ISR.patch
+0176-nvidia-allocate-large-order-0-sysmem-from-whole-page.patch
+0177-nvidia-set-the-caching-type-of-block-backed-sysmem-p.patch
+0178-nvidia-show-sysmem-use-and-page-pools-in-proc-driver.patch
+0179-nvidia-trim-idle-page-pools-back-to-the-buddy-alloca.patch
+0180-nvidia-keep-a-reserve-of-free-pageblocks-for-large-s.patch
+0181-nvidia-refill-the-pageblock-reserve-from-CMA-when-av.patch
+0182-nvidia-grow-the-pageblock-reserve-from-CMA-during-al.patch
+0183-nvidia-serve-2-4-MiB-block-tails-from-the-pageblock-.patch
+0184-nvidia-serve-small-order-0-sysmem-from-an-arena-of-p.patch

@@ -18,6 +18,7 @@ uptime.
 | `vm.watermark_boost_factor` | keep the default (15000) | reacts to pageblock stealing by unmovable allocations | reasoning only |
 | `vm.min_free_kbytes` | moderate (262144 here) | raising it further does not help: free pages are not the problem, contiguous ones are | observed |
 | `vm.defrag_mode` | 0 | 1 caused a compaction storm on this system | observed 2026-10-05 |
+| `cma=` (e.g. `cma=1G`) | optional, with the series (patches 181, 182) | the pageblock reserve of the series refills from the default CMA area when compaction cannot keep up, and grows during allocation bursts up to half of it. Needs a kernel with `CONFIG_CMA` and `CONFIG_DMA_CMA`. Outside the driver's use the area serves movable pages (page cache, anonymous memory), so it is not lost, but unmovable allocations cannot use it; blocks handed out from it are not charged to a memory cgroup | in use (1G); one game load, and a 46-minute session started on a fragmented system where CMA supplied 2.44 of 2.78 GiB of block allocations (see HISTORY 2026-12-15) |
 | `movablecore=` | do not use | the driver's sysmem is unmovable and cannot live in ZONE_MOVABLE; a movable zone shrinks the space it can use | reasoning only |
 | `init_on_alloc` | 0 is possible with the series | The driver zeroes its GPU system memory itself as long as `NVreg_InitializeSystemMemoryAllocations` stays at its default of 1, and the series zeroes the RM heap (`os_alloc_mem()`, patch 45). The nvidia-uvm and nvidia-modeset heaps are not covered; no bug from that is known | code reading, not yet run with 0 | code reading |
 
@@ -34,6 +35,8 @@ order 9 once Unmovable pageblocks are spread over the zone
 | `nvidia-drm.modeset=1`, `nvidia-drm.fbdev=1` | keep | required for Wayland compositors |
 | `nvidia_drm.vblank` | default | on by default with the series, off upstream; `1` enables the RG vblank callbacks under `nvkms_lock` (see `docs/driver-internals.md`), `0` turns them off |
 | `nvidia_drm.deadline_boost` | default | only exists with the series (patch 2); `0` turns the deadline boost off |
+| `nvidia.sysmem_block_reserve_mb` | default (128) | only exists with the series (patch 180): free pageblocks kept in reserve for large order-0 sysmem allocations, refilled in the background; charged to the caller's memory cgroup when taken, except blocks from CMA. `0` turns the reserve off. Single-node systems only. See `docs/driver-internals.md` |
+| `nvidia.sysmem_arena_mb` | default (256) | only exists with the series (patch 184): cap of the arena of pageblocks for order-0 sysmem allocations below a pageblock. The arena is not charged to a memory cgroup; this cap bounds it. `0` turns it off. Single-node systems only |
 | `NVreg_RegistryDwords="RmRoApiLock=0x27a"` | in use, no regressions so far | recommended by NVIDIA in egl-wayland issue 164: read API lock for alloc, CPU and DMA map/unmap, controls stay as by default. Allocations of sysmem then no longer block every other RM client. NVIDIA mentions known, unlikely alloc races. Append with `;` to an existing `RegistryDwords` value; check with `grep -i registry /proc/driver/nvidia/params`. See `analysis/2026-11-07-rm-ro-api-lock.md` |
 
 ## Games
@@ -72,6 +75,12 @@ If a tool protects the foreground game with dmem cgroups, it has to use
 - `tools/trace/nv-sysmem-pageattr.bt`: the page size attribute that the
   user space driver requests in its sysmem and vidmem allocation ioctls
   (default, 4KB, big, huge). Not run yet.
+- `/proc/driver/nvidia/sysmem` (series, no root): the driver's sysmem in
+  use by caching type, its page pools, the pageblock reserve and the
+  small-page arena. The `sysmem_*` counters in
+  `/proc/driver/nvidia/vram_pressure` show how often allocations took
+  whole pageblocks and how often they still fell back to single pages
+  (`sysmem_block_fallback`, `sysmem_block_tail`, `sysmem_arena_fallback`).
 - `tools/trace/page-owner-mixed.py` on a saved `page_owner` dump (kernel
   parameter `page_owner=on`): which allocations put non-movable pages into
   Movable pageblocks, by origin and minute since boot.

@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Mon, 14 Dec 2026 01:39:43 +0100
+Subject: [PATCH] nvidia: serve 2-4 MiB block tails from the pageblock reserve
+
+The reserve only serves rests of two pageblocks or more, its blocks are
+pairs. The rest of most block-sized allocations is one to two
+pageblocks, and when the buddy allocator has no free pageblock it went
+to single pages, counted as sysmem_block_fallback although the reserve
+was never asked and could not have served it.
+
+Such a tail now takes a buddy pair of the reserve, swaps it like
+nv_block_reserve_take() does, and allocates a single pageblock in its
+place. The buddy allocator splits the freed pair for that and keeps the
+other half free; order 9 is cached on the per-CPU lists, so the next
+tail on that CPU often finds it there. Allocating the smaller order
+leaves all splitting and refcount handling to the page allocator, no
+split_page() of the pair with half of it freed by hand. CMA pairs are
+not used: their pages must go back to the area as a whole. A served
+tail counts as sysmem_block_reserve.
+
+A tail without a buddy pair in the reserve falls back as before, now
+counted as the new event sysmem_block_tail in
+/proc/driver/nvidia/vram_pressure, so sysmem_block_fallback only shows
+rests the reserve could not serve. Such a tail does not grow the
+target: the worker refills a grown reserve from CMA, which serves no
+tails. A tail that leaves the reserve empty grows it like a take.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h    |  4 +-
+ kernel-open/nvidia/nv-procfs.c               |  1 +
+ kernel-open/nvidia/nv-vm.c                   | 77 ++++++++++++++++++--
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h |  4 +-
+ 4 files changed, 78 insertions(+), 8 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index ebd092f2..633ff458 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -60,7 +60,7 @@ typedef enum
+     NV_VRAM_PRESSURE_DMA_UNMAP_UNREGISTERED,
+     /* kernel: order-0 system memory taken as whole pageblocks. */
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK,
+-    /* kernel: order-0 system memory left to single pages for lack of free pageblocks. */
++    /* kernel: order-0 system memory left to single pages for lack of free pageblocks, rests of two pageblocks or more. */
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK_FALLBACK,
+     /* kernel: order-0 system memory taken from the reserve of free pageblocks. */
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE,
+@@ -68,6 +68,8 @@ typedef enum
+     NV_VRAM_PRESSURE_PAGE_POOL_TRIM,
+     /* kernel: order-0 system memory taken from reserve blocks that came from CMA. */
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK_CMA,
++    /* kernel: a rest of one to two pageblocks left to single pages, no buddy pair in the reserve. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_TAIL,
+     NV_VRAM_PRESSURE_EVENT_COUNT
+ } nv_vram_pressure_event_t;
+ 
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index a85d9cf4..a0648473 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -265,6 +265,7 @@ static const char * const nv_vram_pressure_names[NV_VRAM_PRESSURE_EVENT_COUNT] =
+     [NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE] = "sysmem_block_reserve",
+     [NV_VRAM_PRESSURE_PAGE_POOL_TRIM]      = "page_pool_trim",
+     [NV_VRAM_PRESSURE_SYSMEM_BLOCK_CMA]    = "sysmem_block_cma",
++    [NV_VRAM_PRESSURE_SYSMEM_BLOCK_TAIL]   = "sysmem_block_tail",
+ };
+ 
+ static int
+diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
+index ca6be0bf..2ee91589 100644
+--- a/kernel-open/nvidia/nv-vm.c
++++ b/kernel-open/nvidia/nv-vm.c
+@@ -1382,7 +1382,17 @@ nv_mem_pool_free_pages
+  * single pageblock would sit on a per-CPU list, which the watermark check
+  * of the allocation does not see, and the allocation would fail. If
+  * another block or none comes back, the caller falls back as without the
+- * reserve. Allocations with less than two pageblocks left do not use it.
++ * reserve.
++ *
++ * A rest of one to two pageblocks, the tail of most allocations, gets one
++ * pageblock out of a pair: a buddy pair is freed the same way, and a single
++ * pageblock is allocated in its place. The buddy allocator splits the pair
++ * for that and keeps the other half as a free pageblock, in its free lists
++ * or on the per-CPU list of the allocating CPU, which caches that order;
++ * the next tail on that CPU takes it from there. A CMA pair cannot be split
++ * this way: its pages must go back to the area as a whole. Without a buddy
++ * pair, the tail falls back to single pages, counted as
++ * NV_VRAM_PRESSURE_SYSMEM_BLOCK_TAIL instead of a fallback.
+  *
+  * Only on single-node systems, the reserve does not track nodes. The blocks
+  * count as NR_KERNEL_MISC_RECLAIMABLE like the pages in the page pools. The
+@@ -1729,6 +1739,41 @@ static struct page *nv_block_reserve_take(int nid, gfp_t gfp, NvBool *cma)
+     return page;
+ }
+ 
++/*
++ * Swap a buddy pair of the reserve for a single pageblock allocated with
++ * gfp, for the tail of an allocation, see above. Same rules as
++ * nv_block_reserve_take(). Returns NULL if the reserve holds no buddy pair
++ * or no pageblock came back.
++ */
++static struct page *nv_block_reserve_take_tail(int nid, gfp_t gfp)
++{
++    struct page *block = NULL;
++    struct page *page;
++
++    spin_lock(&nv_block_reserve_lock);
++    block = list_first_entry_or_null(&nv_block_reserve_list, struct page, lru);
++    if (block != NULL)
++    {
++        list_del(&block->lru);
++        nv_block_reserve_blocks--;
++    }
++    spin_unlock(&nv_block_reserve_lock);
++
++    if (block == NULL)
++        return NULL;
++
++    nv_block_reserve_mod_reclaimable(block, -1);
++
++    preempt_disable();
++    __free_pages(block, NV_BLOCK_RESERVE_ORDER);
++    page = alloc_pages_node(nid, gfp, NV_SYSMEM_BLOCK_ORDER);
++    preempt_enable();
++
++    nv_block_reserve_kick();
++
++    return page;
++}
++
+ // Gives up to nr blocks back while more than keep are left, CMA blocks first
+ static unsigned long nv_block_reserve_release(unsigned long nr, unsigned long keep)
+ {
+@@ -2322,7 +2367,8 @@ static NvBool nv_sysmem_blocks_usable(nv_alloc_t *at, unsigned int gfp_mask)
+  * Fill page_table[first..] with order-0 pages split from free pageblocks.
+  * Only takes blocks the buddy allocator has free right now: no direct reclaim
+  * or compaction, kswapd is woken instead. When there are none, takes pairs of
+- * pageblocks from the reserve. Returns the number of pages set.
++ * pageblocks from the reserve, or one pageblock of a pair for a rest of one
++ * to two pageblocks. Returns the number of pages set.
+  */
+ static unsigned int nv_alloc_sysmem_blocks(
+     nv_alloc_t *at,
+@@ -2363,6 +2409,21 @@ static unsigned int nv_alloc_sysmem_blocks(
+             if (page == NULL || READ_ONCE(nv_block_reserve_blocks) == 0)
+                 reserve_short = NV_TRUE;
+         }
++        else if (page == NULL)
++        {
++            page = nv_block_reserve_take_tail(nid, block_gfp);
++
++            //
++            // Only a reserve left empty grows the target: the worker refills
++            // a grown one from CMA, which serves no tails.
++            //
++            if (page != NULL)
++            {
++                reserve_pages += 1U << order;
++                if (READ_ONCE(nv_block_reserve_blocks) == 0)
++                    reserve_short = NV_TRUE;
++            }
++        }
+ 
+         if (page == NULL)
+             break;
+@@ -2396,15 +2457,19 @@ static unsigned int nv_alloc_sysmem_blocks(
+         os_vram_pressure_event(NV_VRAM_PRESSURE_SYSMEM_BLOCK,
+                                (NvU64)(i - first) * PAGE_SIZE);
+ 
+-    if (at->num_pages - i >= NV_SYSMEM_BLOCK_PAGES)
++    // A tail the reserve had no buddy pair for is no shortage of the reserve
++    if (at->num_pages - i >= NV_BLOCK_RESERVE_PAGES)
+         os_vram_pressure_event(NV_VRAM_PRESSURE_SYSMEM_BLOCK_FALLBACK,
+                                (NvU64)(at->num_pages - i) * PAGE_SIZE);
++    else if (at->num_pages - i >= NV_SYSMEM_BLOCK_PAGES)
++        os_vram_pressure_event(NV_VRAM_PRESSURE_SYSMEM_BLOCK_TAIL,
++                               (NvU64)(at->num_pages - i) * PAGE_SIZE);
+ 
+     //
+     // Once per allocation: each one grows the target by one step at most.
+-    // Only a take or a reserve that could not serve one counts: a rest of
+-    // less than a reserve block never asks it and must not grow it, but
+-    // still starts the worker like any fallback.
++    // Only a take or a reserve that could not serve one counts: a tail
++    // without a buddy pair must not grow it, but still starts the worker
++    // like any fallback.
+     //
+     if (reserve_pages != 0 || reserve_short)
+         nv_block_reserve_used(reserve_short);
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index ebd092f2..633ff458 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -60,7 +60,7 @@ typedef enum
+     NV_VRAM_PRESSURE_DMA_UNMAP_UNREGISTERED,
+     /* kernel: order-0 system memory taken as whole pageblocks. */
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK,
+-    /* kernel: order-0 system memory left to single pages for lack of free pageblocks. */
++    /* kernel: order-0 system memory left to single pages for lack of free pageblocks, rests of two pageblocks or more. */
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK_FALLBACK,
+     /* kernel: order-0 system memory taken from the reserve of free pageblocks. */
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE,
+@@ -68,6 +68,8 @@ typedef enum
+     NV_VRAM_PRESSURE_PAGE_POOL_TRIM,
+     /* kernel: order-0 system memory taken from reserve blocks that came from CMA. */
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK_CMA,
++    /* kernel: a rest of one to two pageblocks left to single pages, no buddy pair in the reserve. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_TAIL,
+     NV_VRAM_PRESSURE_EVENT_COUNT
+ } nv_vram_pressure_event_t;
+ 

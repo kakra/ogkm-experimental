@@ -5,7 +5,85 @@ numbers refer to `patches/<release>/README.md`.
 
 ## 620.85.02
 
-Fork branch `ogkm/620.85.02`, 175 patches on the upstream tag `620.85.02`.
+Fork branch `ogkm/620.85.02`, 184 patches on the upstream tag `620.85.02`.
+
+### 2026-12-15: order-0 sysmem from whole pageblocks, reserve and arena (184)
+
+Head `066a65be`. Patches 1 to 175 are unchanged; nine own patches follow
+the ISR event broadcast. They address the mixing of NVIDIA sysmem pages
+into Movable pageblocks measured in
+[analysis/2026-12-08-sysmem-pageblock-mixing.md](analysis/2026-12-08-sysmem-pageblock-mixing.md):
+order-0 sysmem now comes from whole pageblocks the driver takes or
+holds, so its unmovable pages stay together and their pageblocks become
+free again as a whole. Details, counters and the `sysmem` file are in
+[docs/driver-internals.md](docs/driver-internals.md), the module
+parameters and `cma=` in [docs/tuning.md](docs/tuning.md).
+
+- 176: an order-0 allocation of a pageblock or more first takes free
+  pageblocks (no direct reclaim or compaction) and splits them; the rest
+  falls back to single pages. Counters `sysmem_block`,
+  `sysmem_block_fallback`.
+- 177: the caching type of such pageblocks is set with one range call
+  per run, so uncached and write-combined allocations no longer split
+  the 2 MiB pages of the direct map for good (before:
+  `direct_map_level2_splits` 11806, no collapses, after a game session).
+- 178: new `/proc/driver/nvidia/sysmem`, a gauge of the sysmem the
+  driver holds by caching type and of its page pools; later patches add
+  the reserve and the arena to its header.
+- 179: page pools without demand for 60 s give pages back to the buddy
+  allocator over time, the pages alone in their pageblock first; before,
+  they only shrank under memory pressure. Counter `page_pool_trim`.
+- 180: a reserve of free pageblock pairs, refilled by a worker that may
+  reclaim and compact outside the allocating thread, serves patch 176
+  when the buddy allocator has no free pageblock. Module parameter
+  `sysmem_block_reserve_mb` (default 128, 0 disables); counter
+  `sysmem_block_reserve`.
+- 181: with `CONFIG_CMA`, `CONFIG_DMA_CMA` and a default CMA area
+  (`cma=`), the worker also takes blocks from CMA when compaction fails.
+  Counter `sysmem_block_cma`.
+- 182: with a CMA area, the reserve target grows during allocation
+  bursts, up to half of the CMA area, and shrinks again when idle.
+- 183: rests of one to two pageblocks take one pageblock of a reserve
+  pair; a rest without a pair counts as `sysmem_block_tail`.
+- 184: order-0 allocations below a pageblock, and the rest of larger
+  ones, come from an arena of whole pageblocks held by the driver;
+  empty blocks go back when idle or under memory pressure. Module
+  parameter `sysmem_arena_mb` (default 256, 0 disables); counters
+  `sysmem_arena`, `sysmem_arena_block`, `sysmem_arena_fallback`.
+
+The patches do not target frame rate or the allocation path itself
+(patches 42 and 43 cover that path, 72 to 77 failures and fail-fast);
+they aim at compaction and transparent huge pages for the rest of the
+system. The scope and the complementary kernel patches are in
+[docs/driver-internals.md](docs/driver-internals.md).
+
+The CMA blocks of the reserve and the arena are not charged to a memory
+cgroup (a module cannot charge pages it already holds); their size is
+capped by `sysmem_arena_mb` and half of the CMA area instead. Reserve
+and arena run on single-node systems only.
+
+All five modules build against Linux 7.3.8, also after each single
+patch. First reading on the RTX 3080 Ti (a build of the same code),
+4 minutes after boot with `cma=1G` and the default parameters: the
+arena held 86 MiB of pageblocks, 76 MiB of them uncached, with 80 MiB
+handed out; `sysmem_block` had taken 1.07 GiB in 226 allocations, and
+neither `sysmem_block_fallback` nor `sysmem_arena_fallback` had
+counted.
+
+Test results: Elite Dangerous for 46 minutes after 28 hours of uptime
+that included a nightly backup, with almost no free pageblocks at game
+start (3 free order-9 blocks in zone Normal). 87 large allocations
+(2.78 GiB) were served from whole pageblocks, 2.54 GiB of them from the
+reserve and 2.44 GiB of those from CMA; 31 allocations (1.59 GiB) fell
+back to single pages after the reserve ran empty. The arena served 247
+small allocations (41 MiB) and 213 (65 MiB) fell back. After the run,
+driver sysmem occupied 97 MiB in 7555 mixed Movable pageblocks, compared
+with 165 MiB in a run without the arena; the largest remaining mixer was
+btrfs metadata from the backup (295 MiB). The GPU process of Chrome
+allocates sysmem in 16-32 MiB chunks, so its mixed pages come from
+fallback under fragmentation rather than from small allocations. A
+larger `cma=` area or base reserve would cover more of such a start;
+this was not tested.
 
 ### 2026-12-08: NVIDIA sysmem pages in Movable pageblocks measured (175)
 
