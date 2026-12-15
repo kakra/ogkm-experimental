@@ -31,8 +31,10 @@ find "$OUT" -maxdepth 1 -name '*.patch' -delete
 
 # --zero-commit, --no-signature and --no-numbered keep re-exports free of
 # noise: a patch file only changes when the patch itself changes, not when
-# other patches are added or removed.
-git -C "$DRIVER" format-patch -q --zero-commit --no-signature --no-numbered \
+# other patches are added or removed. core.abbrev=8 keeps the index lines
+# stable when git would pick a longer default for the object count; raise it
+# only together with a full re-export.
+git -C "$DRIVER" -c core.abbrev=8 format-patch -q --zero-commit --no-signature --no-numbered \
 	-o "$OUT" "refs/tags/$RELEASE..HEAD"
 
 (cd "$OUT" && ls -1 -- *.patch) >"$OUT/series"
