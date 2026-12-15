@@ -1547,6 +1547,24 @@ void GpuView::buildDetails()
             else
                 series.insert(series.begin(), {tr("GPU memory"), m_vramStore, tr("GiB"), 2, false, 1.0, usage});
         }
+        if (memory && m_recorder->memory().hasDriverSysmem()) {
+            // The NVIDIA driver's system memory (ogkm series), after the
+            // VRAM figures: in use by caching type, and in its page pools.
+            const QString usage = tr("Usage");
+            const MemoryChannel &mem = m_recorder->memory();
+            const auto ram = std::find_if(series.begin(), series.end(),
+                                          [](const DetailView::Series &s) { return s.name == tr("RAM used"); });
+            series.insert(ram, {{tr("Driver sysmem, cached"), mem.driverCached(), tr("MiB"), 0, false, 1.0, usage},
+                                {tr("Driver sysmem, write-combined"), mem.driverWc(), tr("MiB"), 0, false, 1.0, usage},
+                                {tr("Driver sysmem, uncached"), mem.driverUc(), tr("MiB"), 0, false, 1.0, usage},
+                                {tr("NVIDIA page pools, cached"), mem.poolCached(), tr("MiB"), 0, false, 1.0, usage},
+                                {tr("NVIDIA page pools, uncached"), mem.poolUncached(), tr("MiB"), 0, false, 1.0,
+                                 usage},
+                                {tr("NVIDIA block reserve"), mem.blockReserve(), tr("MiB"), 0, false, 1.0, usage},
+                                {tr("NVIDIA small-page arena"), mem.arena(), tr("MiB"), 0, false, 1.0, usage},
+                                {tr("NVIDIA small-page arena, used"), mem.arenaUsed(), tr("MiB"), 0, false, 1.0,
+                                 usage}});
+        }
         const bool audio = a.card == m_audioCard;
         if (audio) {
             const AudioChannel &pw = m_recorder->audio();
@@ -2827,6 +2845,17 @@ QWidget *GpuView::buildMemoryPage(DetailView *detail)
         m_memoryTiles.back()->setWarnColor(Category::Warn);
         flow->addWidget(m_memoryTiles.back());
     }
+    if (m_recorder->memory().hasDriverSysmem()) {
+        m_sysmemTile = new KpiTile(
+            tr("Driver sysmem"),
+            tr("System memory the NVIDIA driver has allocated right now, cached, write-combined and uncached "
+               "together (/proc/driver/nvidia/sysmem of the ogkm series). Below, the freed pages its page "
+               "pools keep for reuse; the uncached pools share a cap (uncached_pool_max_mb). The details also "
+               "give the free pageblocks the driver keeps in reserve for large allocations "
+               "(sysmem_block_reserve_mb)."),
+            tiles);
+        flow->addWidget(m_sysmemTile);
+    }
     layout->addWidget(tiles);
     layout->addWidget(detail, 1);
     return page;
@@ -2916,6 +2945,39 @@ void GpuView::sampleMemory(int64_t now)
     m_memoryTiles[3]->setWarning(now, refaultsS >= kRefaultsPerSecond);
     m_memoryTiles[4]->setValue(number(psiS, 1), tr("%"),
                                tr("some; full %1 %").arg(number(smooth("mem-psi-full", 100 * pressure.full, now), 1)));
+    if (m_sysmemTile) {
+        const memstats::DriverSysmem &sys = m_recorder->memory().driverSysmem();
+        const auto pmib = [](uint64_t pages) { return number(memstats::pagesToMiB(pages), 0); };
+        if (!sys.ok) {
+            m_sysmemTile->setValue(QStringLiteral("–"), tr("MiB"), tr("file not readable"));
+            m_sysmemTile->setDetails(QString());
+            return;
+        }
+        m_sysmemTile->setValue(pmib(sys.usedCached + sys.usedWc + sys.usedUc), tr("MiB"),
+                               sys.uncachedLimit ? tr("pools %1 · uc %2/%3")
+                                                       .arg(pmib(sys.poolCached), pmib(sys.poolUncached),
+                                                            pmib(sys.uncachedLimit))
+                                                 : tr("pools %1").arg(pmib(sys.poolCached)));
+        // An older driver has no reserve figures, a disabled reserve a target
+        // of 0; the CMA part only shows while the reserve holds CMA blocks
+        QString reserve;
+        if (sys.reserveTarget)
+            reserve = sys.reserveCma ? tr("<p>Block reserve: %1 MiB of %2 MiB, %3 MiB of it from CMA.</p>")
+                                           .arg(pmib(sys.reserve), pmib(sys.reserveTarget), pmib(sys.reserveCma))
+                                     : tr("<p>Block reserve: %1 MiB of %2 MiB.</p>")
+                                           .arg(pmib(sys.reserve), pmib(sys.reserveTarget));
+        // An older driver or a disabled arena has a limit of 0
+        QString arena;
+        if (sys.arenaLimit)
+            arena = tr("<p>Small-page arena: %1 MiB used of %2 MiB, limit %3 MiB.</p>")
+                        .arg(pmib(sys.arenaUsed), pmib(sys.arena), pmib(sys.arenaLimit));
+        m_sysmemTile->setDetails(
+            tr("<p>In use: cached %1 MiB, write-combined %2 MiB, uncached %3 MiB.</p>"
+               "<p>Page pools: cached %4 MiB, uncached %5 MiB of %6 MiB.</p>")
+                .arg(pmib(sys.usedCached), pmib(sys.usedWc), pmib(sys.usedUc), pmib(sys.poolCached),
+                     pmib(sys.poolUncached), pmib(sys.uncachedLimit)) +
+            reserve + arena);
+    }
 }
 
 void GpuView::sampleCpu(int64_t now)

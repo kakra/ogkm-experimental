@@ -14,7 +14,9 @@ class SeriesStore;
 
 // The system's memory as gpuwatch records it, apart from what a window
 // shows: use from /proc/meminfo, faults and compaction from /proc/vmstat,
-// the free blocks from /proc/buddyinfo, and the memory pressure.
+// the free blocks from /proc/buddyinfo, the memory pressure, and the
+// NVIDIA driver's system memory and page pools where the driver has the
+// file.
 class MemoryChannel
 {
 public:
@@ -52,6 +54,11 @@ public:
     double compactRate() const { return m_compactRate; }
     double thpRate() const { return m_thpRate; }
     bool swapGrows() const { return m_swapGrows; }
+    // The NVIDIA driver's system memory (driver/nvidia/sysmem of the ogkm
+    // series): whether the file was there when the channel was made, and
+    // the latest reading, ok false if it failed.
+    bool hasDriverSysmem() const { return !m_sysmemPath.empty(); }
+    const memstats::DriverSysmem &driverSysmem() const { return m_sysmem; }
 
     // GiB
     SeriesStore *used() const { return m_used.get(); }
@@ -62,6 +69,18 @@ public:
     SeriesStore *swap() const { return m_swap.get(); }
     // Dirty and writeback, MiB
     SeriesStore *dirty() const { return m_dirty.get(); }
+    // The NVIDIA driver's system memory in use, by caching type, in its
+    // page pools, in its pageblock reserve and in its arena for small
+    // allocations (held, and of it handed out), MiB; NaN while the file
+    // can't be read
+    SeriesStore *driverCached() const { return m_driverCached.get(); }
+    SeriesStore *driverWc() const { return m_driverWc.get(); }
+    SeriesStore *driverUc() const { return m_driverUc.get(); }
+    SeriesStore *poolCached() const { return m_poolCached.get(); }
+    SeriesStore *poolUncached() const { return m_poolUncached.get(); }
+    SeriesStore *blockReserve() const { return m_blockReserve.get(); }
+    SeriesStore *arena() const { return m_arena.get(); }
+    SeriesStore *arenaUsed() const { return m_arenaUsed.get(); }
     // Per second
     SeriesStore *refaultStore() const { return m_refaultStore.get(); }
     SeriesStore *majorFaults() const { return m_majorFaults.get(); }
@@ -74,6 +93,8 @@ public:
 
 private:
     std::string m_proc;
+    std::string m_sysmemPath;
+    memstats::DriverSysmem m_sysmem;
     memstats::MemInfo m_info;
     memstats::VmStat m_lastVm;
     int64_t m_lastVmNs = 0;
@@ -96,5 +117,6 @@ private:
     };
     std::deque<Point> m_history;
     std::unique_ptr<SeriesStore> m_used, m_total, m_available, m_cache, m_free, m_swap, m_dirty, m_refaultStore,
-        m_majorFaults, m_compactStalls, m_thpFallbacks, m_fragStore, m_pressureSome, m_pressureFull;
+        m_majorFaults, m_compactStalls, m_thpFallbacks, m_fragStore, m_pressureSome, m_pressureFull, m_driverCached,
+        m_driverWc, m_driverUc, m_poolCached, m_poolUncached, m_blockReserve, m_arena, m_arenaUsed;
 };

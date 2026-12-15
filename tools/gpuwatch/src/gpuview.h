@@ -264,6 +264,7 @@ private:
     SeriesStore *m_vramStore = nullptr, *m_vramTotalStore = nullptr;
     std::vector<SensorCard *> m_memoryRefCards;     // hidden sources of the page's references
     std::vector<KpiTile *> m_memoryTiles;           // fragmentation, compaction, THP, refaults, pressure
+    KpiTile *m_sysmemTile = nullptr;                // the NVIDIA driver's sysmem, with the ogkm series
     // The overview's cards in their order, in two columns, three on a wide
     // window.
     void relayoutGrid();

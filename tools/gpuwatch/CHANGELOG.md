@@ -12,6 +12,21 @@ written, also covers everything gpuwatch had before.
 
 ## 2026-12-16
 
+### Added
+
+- With a driver that has `/proc/driver/nvidia/sysmem` (ogkm series), the
+  Memory page shows the NVIDIA driver's system memory as rows of the
+  Usage table after the VRAM figures, with their history: in use by
+  caching type (cached, write-combined, uncached), in its page pools
+  (cached, uncached), in its reserve of free pageblocks ("NVIDIA block
+  reserve") and in its arena for small allocations ("NVIDIA small-page
+  arena", held and used). A "Driver sysmem" tile shows the total in use
+  with the uncached pools against their cap; its details give the
+  reserve against its target, the reserve's part from CMA while there is
+  one, and the arena's used pages against what it holds and its limit.
+  Without the file nothing changes; a driver without the reserve or the
+  arena leaves those figures at 0.
+
 ### Changed
 
 - The `vram_pressure` counters of the ogkm series that record a success

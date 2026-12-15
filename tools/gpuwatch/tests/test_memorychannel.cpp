@@ -7,6 +7,7 @@
 #include <cmath>
 
 #include "memorychannel.h"
+#include "memstats.h"
 #include "seriesstore.h"
 
 namespace {
@@ -103,6 +104,41 @@ private slots:
         QCOMPARE(memory.fragmentation(), 100.0);
         QVERIFY(!memory.hugeBlocks());
         QCOMPARE(memory.level(), MemoryChannel::Level::Min);
+        // Without the ogkm series' file, no driver memory.
+        QVERIFY(!memory.hasDriverSysmem());
+        QVERIFY(memory.poolCached()->tier(0).empty());
+    }
+
+    void recordsTheDriverSysmem()
+    {
+        QTemporaryDir proc;
+        QVERIFY(proc.isValid());
+        const QString root = proc.path();
+        const QString file = root + QStringLiteral("/driver/nvidia/sysmem");
+        const double pageMiB = memstats::pagesToMiB(1);
+        writeFile(file, "# pool node order pages uncached_limit_pages=65536 used_cached_pages=2048 "
+                        "used_wc_pages=512 used_uc_pages=256 reserve_pages=8192 reserve_target_pages=32768 "
+                        "arena_pages=1536 arena_used_pages=300 arena_limit_pages=65536\n"
+                        "cached 0 0 1024\nuncached 0 0 128\narena_cached 0 9 1024\narena_uncached 0 9 512\n");
+        MemoryChannel memory(root.toStdString());
+        QVERIFY(memory.hasDriverSysmem());
+        memory.sample(kSecond, kSecond);
+        QVERIFY(memory.driverSysmem().ok);
+        QCOMPARE(memory.driverSysmem().uncachedLimit, uint64_t(65536));
+        QCOMPARE(memory.driverCached()->tier(0).back().last, 2048 * pageMiB);
+        QCOMPARE(memory.driverWc()->tier(0).back().last, 512 * pageMiB);
+        QCOMPARE(memory.driverUc()->tier(0).back().last, 256 * pageMiB);
+        QCOMPARE(memory.poolCached()->tier(0).back().last, 1024 * pageMiB);
+        QCOMPARE(memory.poolUncached()->tier(0).back().last, 128 * pageMiB);
+        QCOMPARE(memory.blockReserve()->tier(0).back().last, 8192 * pageMiB);
+        QCOMPARE(memory.arena()->tier(0).back().last, 1536 * pageMiB);
+        QCOMPARE(memory.arenaUsed()->tier(0).back().last, 300 * pageMiB);
+
+        // The module unloaded: the file is gone, the values are missing.
+        QVERIFY(QFile::remove(file));
+        memory.sample(2 * kSecond, kSecond);
+        QVERIFY(!memory.driverSysmem().ok);
+        QVERIFY(memory.driverCached()->tier(0).back().empty());     // a gap
     }
 };
 

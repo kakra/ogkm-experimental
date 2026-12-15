@@ -6,6 +6,8 @@
 #include <cstdlib>
 #include <sstream>
 
+#include <unistd.h>
+
 namespace memstats {
 
 MemInfo parseMemInfo(const std::string &text)
@@ -142,6 +144,72 @@ Watermarks parseZoneWatermarks(const std::string &text, const std::string &zone)
             w.high += value;
     }
     return w;
+}
+
+DriverSysmem parseDriverSysmem(const std::string &text)
+{
+    DriverSysmem p;
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        if (line.rfind('#', 0) == 0) {
+            // "key=value" words of the header
+            std::istringstream words(line);
+            std::string word;
+            while (words >> word) {
+                const size_t eq = word.find('=');
+                if (eq == std::string::npos)
+                    continue;
+                const std::string key = word.substr(0, eq);
+                const uint64_t value = std::strtoull(word.c_str() + eq + 1, nullptr, 10);
+                if (key == "uncached_limit_pages")
+                    p.uncachedLimit = value;
+                else if (key == "used_cached_pages")
+                    p.usedCached = value;
+                else if (key == "used_wc_pages")
+                    p.usedWc = value;
+                else if (key == "used_uc_pages")
+                    p.usedUc = value;
+                else if (key == "reserve_pages")
+                    p.reserve = value;
+                else if (key == "reserve_target_pages")
+                    p.reserveTarget = value;
+                else if (key == "reserve_cma_pages")
+                    p.reserveCma = value;
+                else if (key == "arena_pages")
+                    p.arena = value;
+                else if (key == "arena_used_pages")
+                    p.arenaUsed = value;
+                else if (key == "arena_limit_pages")
+                    p.arenaLimit = value;
+                else
+                    continue;
+                p.ok = true;
+            }
+            continue;
+        }
+        std::istringstream words(line);
+        std::string pool;
+        int node = 0;
+        unsigned order = 0;
+        uint64_t pages = 0;
+        if (!(words >> pool >> node >> order >> pages))
+            continue;
+        if (pool == "cached")
+            p.poolCached += pages;
+        else if (pool == "uncached")
+            p.poolUncached += pages;
+        else
+            continue;
+        p.ok = true;
+    }
+    return p;
+}
+
+double pagesToMiB(uint64_t pages)
+{
+    static const double pageMiB = double(sysconf(_SC_PAGESIZE)) / (1 << 20);
+    return double(pages) * pageMiB;
 }
 
 } // namespace memstats

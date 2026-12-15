@@ -22,9 +22,15 @@ MemoryChannel::MemoryChannel(const std::string &proc)
     : m_proc(proc)
 {
     m_pressureSource.setPath(proc + "/pressure/memory");
+    // Only a driver with the ogkm series has the file; without it the
+    // driver's memory is left out, as its counter files.
+    const std::string sysmem = proc + "/driver/nvidia/sysmem";
+    if (std::ifstream(sysmem))
+        m_sysmemPath = sysmem;
     for (auto *store : {&m_used, &m_total, &m_available, &m_cache, &m_free, &m_swap, &m_dirty, &m_refaultStore,
                         &m_majorFaults, &m_compactStalls, &m_thpFallbacks, &m_fragStore, &m_pressureSome,
-                        &m_pressureFull})
+                        &m_pressureFull, &m_driverCached, &m_driverWc, &m_driverUc, &m_poolCached,
+                        &m_poolUncached, &m_blockReserve, &m_arena, &m_arenaUsed})
         *store = std::make_unique<SeriesStore>();
 }
 
@@ -66,6 +72,19 @@ void MemoryChannel::sample(int64_t now, int64_t interval)
     m_pressureFull->add(now, 100 * m_pressure.full, interval);
     m_lastVm = vm;
     m_lastVmNs = now;
+
+    if (hasDriverSysmem()) {
+        m_sysmem = parseDriverSysmem(readFile(m_sysmemPath));
+        const auto mib = [&](uint64_t pages) { return m_sysmem.ok ? pagesToMiB(pages) : NAN; };
+        m_driverCached->add(now, mib(m_sysmem.usedCached), interval);
+        m_driverWc->add(now, mib(m_sysmem.usedWc), interval);
+        m_driverUc->add(now, mib(m_sysmem.usedUc), interval);
+        m_poolCached->add(now, mib(m_sysmem.poolCached), interval);
+        m_poolUncached->add(now, mib(m_sysmem.poolUncached), interval);
+        m_blockReserve->add(now, mib(m_sysmem.reserve), interval);
+        m_arena->add(now, mib(m_sysmem.arena), interval);
+        m_arenaUsed->add(now, mib(m_sysmem.arenaUsed), interval);
+    }
 
     m_history.push_back({now, m_info.swapUsed(), vm.compactStall, vm.thpFallback});
     while (m_history.size() > 1 && now - m_history.front().t > 10'000'000'000LL)

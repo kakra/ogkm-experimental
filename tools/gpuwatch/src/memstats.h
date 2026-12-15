@@ -70,4 +70,36 @@ struct Watermarks
 };
 Watermarks parseZoneWatermarks(const std::string &text, const std::string &zone = "Normal");
 
+// The NVIDIA driver's system memory (ogkm series, /proc/driver/nvidia/sysmem),
+// in OS pages: what it has allocated right now per caching type (cached,
+// write-combined, uncached) from the header, and the freed pages its page
+// pools keep for reuse, cached and uncached, summed over the nodes and
+// orders, with the cap of the uncached pools (0 without them), and the
+// free pageblocks it keeps in reserve for large allocations with their
+// target (0 without the reserve) and the part of them taken from CMA (0
+// without CMA or with an older driver), and the pageblocks of its arena
+// for small allocations, of them handed out, and its limit (0 with the
+// arena off or an older driver). The arena's lines per caching type are
+// not pools and are skipped. ok false if the text has neither the header
+// nor a pool line.
+//
+//   # pool node order pages uncached_limit_pages=65536 used_cached_pages=A used_wc_pages=B used_uc_pages=C
+//     reserve_pages=R reserve_target_pages=T reserve_cma_pages=M
+//     arena_pages=P arena_used_pages=U arena_limit_pages=L        (one line in the file)
+//   cached 0 0 1024
+//   uncached 0 0 512
+//   arena_cached 0 9 2048
+//   arena_uncached 0 9 512
+struct DriverSysmem
+{
+    uint64_t usedCached = 0, usedWc = 0, usedUc = 0;
+    uint64_t poolCached = 0, poolUncached = 0, uncachedLimit = 0;
+    uint64_t reserve = 0, reserveTarget = 0, reserveCma = 0;
+    uint64_t arena = 0, arenaUsed = 0, arenaLimit = 0;
+    bool ok = false;
+};
+DriverSysmem parseDriverSysmem(const std::string &text);
+// OS pages (of this system's page size) in MiB.
+double pagesToMiB(uint64_t pages);
+
 } // namespace memstats

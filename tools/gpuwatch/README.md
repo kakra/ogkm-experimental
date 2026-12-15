@@ -412,6 +412,17 @@ and memory pressure. As the warnings on the Frames page, a tile's colour
 stays at half strength for 5 s after the condition ended and then fades
 back over 2 s; red fades into yellow while that still holds.
 
+With the ogkm series, `/proc/driver/nvidia/sysmem` adds the NVIDIA
+driver's own system memory to the Memory page's Usage table: in use by
+caching type, in its page pools, in its reserve of free pageblocks and in
+its arena for small allocations (held and used). A "Driver sysmem" tile
+shows the total in use with the pools and the uncached cap; its details
+give the reserve against its target and its part from CMA, and the
+arena against its limit. The counters of `vram_pressure` that record a
+success of these paths (`sysmem_block`, `sysmem_arena` and their
+relatives, `page_pool_trim`) are listed on the Driver events page, but
+do not mark the VRAM pressure strip or light the VRAM LED.
+
 The system's fans come from all hwmon devices besides the GPU's, such as
 the board's Super I/O chip (`nct6798`, `it87`). Their channels have no
 fixed meaning, so a fan is named by its label or as "nct6798 fan2", never
@@ -953,6 +964,7 @@ What applies to other GPUs, from the code:
 | P-state, PCIe throughput, fans, video engines | Yes: NVML (AMD's fans from hwmon, its video engines from fdinfo). |
 | GPU name, driver version | Name from `pci.ids` for all GPUs; the NVIDIA name, minor, VBIOS and driver version from `/proc/driver/nvidia`. |
 | Driver events (`vram_pressure`, `fix_hits`) | Yes: counters of the ogkm series. |
+| Driver sysmem (`/proc/driver/nvidia/sysmem`) | Yes: gauge of the ogkm series. |
 | PCIe link badge | No: the PCI device's `current_link_speed` and `current_link_width`; integrated GPUs have no link. |
 
 ## Limitations

@@ -26,7 +26,8 @@ are not meant to be merged upstream as they are.
 
 [gpuwatch](tools/gpuwatch/README.md) is a live monitor that comes with the
 series: it charts the sensors the patched driver exposes through hwmon, the
-diagnostic counters `vram_pressure` and `fix_hits`, and NVML data such as
+diagnostic counters `vram_pressure` and `fix_hits`, the driver's own
+system memory (`/proc/driver/nvidia/sysmem`), and NVML data such as
 clock event reasons and PCIe traffic. See
 [tools/gpuwatch/README.md](tools/gpuwatch/README.md) for features, building
 and usage.

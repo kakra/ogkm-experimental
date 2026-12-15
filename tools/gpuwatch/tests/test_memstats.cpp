@@ -28,6 +28,44 @@ private slots:
         QVERIFY(std::abs(m.dirty - 8192.0 / 1048576) < 1e-12);
     }
 
+    void parsesDriverSysmem()
+    {
+        // Two nodes, several orders; a line that doesn't fit is skipped.
+        const auto d = parseDriverSysmem(
+            "# pool node order pages uncached_limit_pages=65536 used_cached_pages=1000 used_wc_pages=200 "
+            "used_uc_pages=30 reserve_pages=16384 reserve_target_pages=32768 reserve_cma_pages=2048 "
+            "arena_pages=2560 arena_used_pages=700 arena_limit_pages=65536\n"
+            "cached 0 0 1024\nuncached 0 0 512\ncached 0 4 64\nuncached 0 4 16\n"
+            "cached 1 0 8\nuncached 1 9 0\nbogus 0 0 99\ncached x\n"
+            "arena_cached 0 9 2048\narena_uncached 0 9 512\n");
+        QVERIFY(d.ok);
+        QCOMPARE(d.usedCached, uint64_t(1000));
+        QCOMPARE(d.usedWc, uint64_t(200));
+        QCOMPARE(d.usedUc, uint64_t(30));
+        QCOMPARE(d.uncachedLimit, uint64_t(65536));
+        QCOMPARE(d.reserve, uint64_t(16384));
+        QCOMPARE(d.reserveTarget, uint64_t(32768));
+        QCOMPARE(d.reserveCma, uint64_t(2048));
+        QCOMPARE(d.arena, uint64_t(2560));
+        QCOMPARE(d.arenaUsed, uint64_t(700));
+        QCOMPARE(d.arenaLimit, uint64_t(65536));
+        // The arena's lines are no pools.
+        QCOMPARE(d.poolCached, uint64_t(1024 + 64 + 8));
+        QCOMPARE(d.poolUncached, uint64_t(512 + 16));
+
+        // An older header with only the pools, and pool lines without a header.
+        const auto old = parseDriverSysmem("# pool node order pages uncached_limit_pages=0\n");
+        QVERIFY(old.ok);
+        QCOMPARE(old.usedCached + old.usedWc + old.usedUc, uint64_t(0));
+        QCOMPARE(old.reserve + old.reserveTarget + old.reserveCma, uint64_t(0));
+        QCOMPARE(old.arena + old.arenaUsed + old.arenaLimit, uint64_t(0));
+        QCOMPARE(parseDriverSysmem("cached 0 0 4\n").poolCached, uint64_t(4));
+
+        // A missing or empty file.
+        QVERIFY(!parseDriverSysmem("").ok);
+        QVERIFY(!parseDriverSysmem("# pool node order pages\n").ok);
+    }
+
     void parsesVmStat()
     {
         const auto v = parseVmStat("nr_free_pages 1\nworkingset_refault_file 150\npgmajfault 12\n"
