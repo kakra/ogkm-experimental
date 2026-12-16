@@ -38,6 +38,7 @@
 #include "systemfans.h"
 #include "theme.h"
 #include "threadcpu.h"
+#include "wallclock.h"
 
 class FrameClient;
 class FrameClients;
@@ -227,6 +228,7 @@ private:
         QLabel *idle = nullptr;     // the counters at 0
     };
     std::vector<EventTable> m_eventTables;
+    WallClock m_eventClock;         // for their "Last hit"
     void updateNvmlVideoClients();
     // Shows a card while what it shows is active and for half a minute
     // after; seenNs keeps when it last was (Video, Audio).

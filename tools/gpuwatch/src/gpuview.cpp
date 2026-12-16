@@ -2561,7 +2561,10 @@ void GpuView::updateDriverEvents(int64_t now)
 {
     if (m_eventTables.empty())
         return;
-    const QDateTime wall = QDateTime::currentDateTime();
+    // now is when this refresh started, before the sampling: the wall
+    // clock comes from its own pair of readings, kept stable over refreshes.
+    m_eventClock.sync();
+    const QDate today = QDate::currentDate();
     for (const EventTable &t : m_eventTables) {
         std::vector<QStringList> rows;
         QStringList idle;
@@ -2575,12 +2578,12 @@ void GpuView::updateDriverEvents(int64_t now)
             const auto &t0 = e->store.tier(0);
             for (auto it = t0.rbegin(); it != t0.rend() && now - it->end_ns < 10'000'000'000LL; ++it)
                 recent += it->sum;
-            // The driver's clock is CLOCK_MONOTONIC, as is now.
+            // The driver's clock is CLOCK_MONOTONIC.
             QString last = QStringLiteral("–");
             if (e->last_ns > 0) {
-                const QDateTime at = wall.addMSecs(-(now - int64_t(e->last_ns)) / 1'000'000);
-                last = QLocale().toString(at, at.date() == wall.date() ? QStringLiteral("HH:mm:ss")
-                                                                       : QStringLiteral("dd.MM. HH:mm:ss"));
+                const QDateTime at = QDateTime::fromMSecsSinceEpoch(m_eventClock.msecsSinceEpoch(int64_t(e->last_ns)));
+                last = QLocale().toString(at, at.date() == today ? QStringLiteral("HH:mm:ss")
+                                                                 : QStringLiteral("dd.MM. HH:mm:ss"));
             }
             rows.push_back({name, QString::number(e->count),
                             recent > 0 ? QStringLiteral("+%1").arg(recent, 0, 'f', 0) : QStringLiteral("–"),
@@ -3329,9 +3332,10 @@ QString GpuView::ledToolTip(int item) const
         }
         std::sort(hit.begin(), hit.end(), [](auto *a, auto *b) { return a->last_ns > b->last_ns; });
         QString latest;
-        const QDateTime wall = QDateTime::currentDateTime();
+        WallClock clock;
+        clock.sync();
         for (size_t i = 0; i < hit.size() && i < 3; ++i) {
-            const QDateTime at = wall.addMSecs(-(now - int64_t(hit[i]->last_ns)) / 1'000'000);
+            const QDateTime at = QDateTime::fromMSecsSinceEpoch(clock.msecsSinceEpoch(int64_t(hit[i]->last_ns)));
             latest += tr("\n%1: last at %2, %3 in total")
                           .arg(QString::fromStdString(hit[i]->name), QLocale().toString(at, QStringLiteral("HH:mm:ss")))
                           .arg(hit[i]->count);

@@ -37,6 +37,18 @@ written, also covers everything gpuwatch had before.
   figures leave them out; the Driver events table still lists them.
   `sysmem_block_fallback` and `sysmem_arena_fallback` stay fallbacks.
 
+### Fixed
+
+- The "Last hit" times of the Driver events tables (`fix_hits`,
+  `vram_pressure`) and of the LED tooltips no longer jump a second
+  forward and back between refreshes. They were converted to the time of
+  day with the monotonic time taken at the start of the refresh and the
+  wall clock read after the sampling, so the varying time of the
+  sampling shifted every hit; a hit near a second boundary showed the
+  next second on some refreshes. The offset between the clocks now comes
+  from a pair of readings taken back to back and is kept while it moves
+  by less than 100 ms; a clock change or a suspend is taken over at once.
+
 ## 2026-12-12
 
 ### Added
