@@ -76,6 +76,7 @@
 #include "windowframe.h"
 #include "seriesstore.h"
 #include "theme.h"
+#include "tintedicon.h"
 
 namespace {
 
@@ -877,28 +878,11 @@ QIcon GpuView::tinted(const QIcon &icon, bool checkable) const
     // The icon theme's monochrome icons in our colours, so they read on a
     // dark palette too: for a checkable button in the text colour when off
     // and in the accent colour when on, as AccentStyle draws the header's.
-    if (icon.isNull())
-        return icon;
-    const Theme theme = Theme::fromPalette(palette());
-    const qreal dpr = devicePixelRatioF();
-    QIcon result;
-    auto add = [&](const QColor &color, QIcon::State state) {
-        for (int size : {16, 20, 22, 24, 32}) {
-            QPixmap pm = icon.pixmap(QSize(size, size), dpr);
-            QPainter p(&pm);
-            p.setCompositionMode(QPainter::CompositionMode_SourceIn);
-            p.fillRect(pm.rect(), color);
-            p.end();
-            result.addPixmap(pm, QIcon::Normal, state);
-        }
-    };
-    if (checkable) {
-        add(palette().color(QPalette::ButtonText), QIcon::Off);
-        add(theme.color(Category::Accent), QIcon::On);
-    } else {
-        add(palette().color(QPalette::ButtonText), QIcon::Off);
-    }
-    return result;
+    // Tinted at the size and device pixel ratio they are drawn at, which
+    // can change after this (tintedicon.h).
+    const QColor text = palette().color(QPalette::ButtonText);
+    const QColor on = checkable ? Theme::fromPalette(palette()).color(Category::Accent) : text;
+    return tintedIcon(icon, text, on, palette().color(QPalette::Disabled, QPalette::ButtonText));
 }
 
 void GpuView::takeScreenshot(bool ask)

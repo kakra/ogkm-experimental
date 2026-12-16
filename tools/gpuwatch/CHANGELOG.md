@@ -29,6 +29,17 @@ written, also covers everything gpuwatch had before.
 
 ### Fixed
 
+- The screenshot button keeps its camera icon: after a while it could
+  show a filled frame instead. The header's theme icons were tinted once
+  into pixmaps at the device pixel ratio of that moment, at 16 to 32 px;
+  Breeze's camera-photo is a monochrome outline up to 22 px and a
+  full-colour camera from 24 px on, which the tint turned into a filled
+  block. They were tinted again on every palette change, at the ratio
+  the window had then; tinted at a ratio of 1, the 20 px icon at a scale
+  of 1.25 (25 px) took the 32 px pixmap, which was that block. The icons
+  are now tinted when they are drawn, at their size and ratio, from the
+  same artwork the untinted icon has there. This applies to every tinted
+  icon of the header and the settings page.
 - The bottleneck verdict takes the driver's utilization and clock from
   the GPU the application renders on, as its layer reports, instead of
   the busiest GPU. Where that is not known (an older layer, or two GPUs

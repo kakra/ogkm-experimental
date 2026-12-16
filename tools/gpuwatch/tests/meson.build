@@ -91,6 +91,16 @@ test('theme',
     dependencies : [qt6_widgets_test_dep, core_dep]),
   env : ['QT_QPA_PLATFORM=offscreen'])
 
+# Theme icons tinted in our colours, against a small icon theme laid
+# out as Breeze's, offscreen.
+src = files('test_tintedicon.cpp')
+test('tintedicon',
+  executable('test_tintedicon',
+    src, '../src/tintedicon.cpp',
+    qt6.compile_moc(sources : src, dependencies : qt6_widgets_test_dep),
+    dependencies : [qt6_widgets_test_dep, core_dep]),
+  env : ['QT_QPA_PLATFORM=offscreen'])
+
 # A process table's alignment, row colours and tints, offscreen.
 src = files('test_processtable.cpp')
 test('processtable',
