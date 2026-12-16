@@ -54,6 +54,11 @@ public:
         // closed, energyMissing says why, in place of the figure.
         const EnergyCounter *energy = nullptr;
         QString energyMissing = QString();
+        // Groups with the same stack share one table, each under its
+        // heading, one below the other, with the windows' header once at
+        // the top and their figures in the same columns. Empty: the
+        // group has a table of its own.
+        QString stack = QString();
     };
 
     DetailView(SensorCard *overview, std::vector<Series> series, QWidget *parent = nullptr);
@@ -77,6 +82,11 @@ public:
     // Shows or hides the table of a group of series, and its series in
     // the crosshair's tooltip.
     void setGroupShown(const QString &group, bool shown);
+    // Makes the heading of a group a switch that folds its rows away and
+    // back; the choice stays for the next run.
+    void setGroupCollapsible(const QString &group);
+    // Whether the rows of a collapsible group are folded away.
+    bool isGroupCollapsed(const QString &group) const;
 
     // A widget left of the table, at its top, e.g. a list that belongs
     // to the page; the table's height then holds the page's layout while
@@ -144,8 +154,26 @@ private:
     // The chips while more than one option shows; the name of the shown one.
     void updateChips();
     void showReferenceName();
-    std::vector<std::pair<QString, QWidget *>> m_groupTables;
-    std::vector<QString> m_hiddenGroups;
+    // A group's widgets in its table: the heading (none without a
+    // name) and the rows' names and cells.
+    struct Group
+    {
+        QString name;
+        QWidget *table = nullptr;
+        QGridLayout *grid = nullptr;
+        QWidget *heading = nullptr;
+        std::vector<QWidget *> rows;
+        bool shown = true;
+        bool collapsed = false;
+    };
+    std::vector<Group> m_groups;
+    QWidget *m_tables = nullptr;
+    // Shows the group's heading and rows for its state, and its table
+    // while any of its groups shows.
+    void applyGroup(Group &group);
+    // Whether series s is in a hidden or folded group, so not listed in
+    // the crosshair's tooltip.
+    bool groupOff(const Series &s) const;
     StateStrip *m_strip = nullptr;
     QWidget *m_refPanel = nullptr;
     QLabel *m_refName = nullptr;

@@ -410,10 +410,16 @@ the tooltip),
 compaction stalls and THP fallbacks per second (yellow above 0), refaults
 and memory pressure. As the warnings on the Frames page, a tile's colour
 stays at half strength for 5 s after the condition ended and then fades
-back over 2 s; red fades into yellow while that still holds.
+back over 2 s; red fades into yellow while that still holds. Below the
+charts, one table lists the memory's use in three groups, System, GPU
+and NVIDIA driver, with their figures in the same columns, and a second
+one beside it how the memory holds up ("Pressure & health"). The NVIDIA
+driver's group folds away with a click on its heading; gpuwatch keeps
+that for the next start. The totals of RAM and video memory are in the
+Memory card's header, not in the table.
 
 With the ogkm series, `/proc/driver/nvidia/sysmem` adds the NVIDIA
-driver's own system memory to the Memory page's Usage table: in use by
+driver's own system memory to the Memory page's NVIDIA driver group: in use by
 caching type, in its page pools, in its reserve of free pageblocks and in
 its arena for small allocations (held and used). A "Driver sysmem" tile
 shows the total in use with the pools and the uncached cap; its details

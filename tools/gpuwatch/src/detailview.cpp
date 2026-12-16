@@ -233,15 +233,37 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
     QFont heading = font();
     heading.setBold(true);
     const QColor muted = Theme::fromPalette(palette()).muted;
+    // The tables in the order of their first group; the groups of a
+    // stack in one table.
     std::vector<QString> groups;
     for (const auto &s : m_series) {
         if (std::find(groups.begin(), groups.end(), s.group) == groups.end())
             groups.push_back(s.group);
     }
+    auto stackOf = [&](const QString &group) {
+        for (const Series &s : m_series) {
+            if (s.group == group)
+                return s.stack;
+        }
+        return QString();
+    };
+    std::vector<std::vector<QString>> tableGroups;
+    std::vector<QString> stacks;    // per table, empty for a group alone
+    for (const QString &group : groups) {
+        const QString stack = stackOf(group);
+        const auto it = stack.isEmpty() ? stacks.end() : std::find(stacks.begin(), stacks.end(), stack);
+        if (it == stacks.end()) {
+            tableGroups.push_back({group});
+            stacks.push_back(stack);
+        } else {
+            tableGroups[size_t(it - stacks.begin())].push_back(group);
+        }
+    }
     auto *tables = new Tables(this);
+    m_tables = tables;
     m_cells.resize(m_series.size());
     m_energyCells.assign(m_series.size(), nullptr);
-    for (const QString &group : groups) {
+    for (const std::vector<QString> &members : tableGroups) {
         auto *table = new QWidget(tables);
         auto *grid = new QGridLayout(table);
         grid->setContentsMargins(14, 4, 14, 4);
@@ -258,64 +280,86 @@ DetailView::DetailView(SensorCard *overview, std::vector<Series> series, QWidget
             m_mutedLabels.push_back(l);
             return l;
         };
+        auto inTable = [&](const Series &s) {
+            return std::find(members.begin(), members.end(), s.group) != members.end();
+        };
         // Powers: their energy since the start in a column after the
         // windows.
         const bool energy = std::any_of(m_series.begin(), m_series.end(), [&](const Series &s) {
-            return s.group == group && (s.energy || !s.energyMissing.isEmpty());
+            return inTable(s) && (s.energy || !s.energyMissing.isEmpty());
         });
+        const int span = energy ? 11 : 10;
         int row = 0;
-        if (!group.isEmpty()) {
-            auto *title = new QLabel(group, table);
-            title->setFont(heading);
-            grid->addWidget(title, row++, 0, 1, energy ? 11 : 10, Qt::AlignLeft);
-        }
-        const QString windows[] = {tr("10 s"), tr("1 min"), tr("15 min")};
-        for (int w = 0; w < 3; ++w)
-            grid->addWidget(mutedLabel(windows[w], Qt::AlignCenter), row, 1 + 3 * w, 1, 3);
-        if (energy)
-            grid->addWidget(mutedLabel(tr("since start"), Qt::AlignRight), row, 10);
-        ++row;
-        const QString columns[] = {tr("min"), tr("max"), tr("avg")};
-        for (int c = 0; c < 9; ++c)
-            grid->addWidget(mutedLabel(columns[c % 3], Qt::AlignRight), row, 1 + c);
-        if (energy) {
-            QLabel *l = mutedLabel(tr("energy"), Qt::AlignRight);
-            l->setToolTip(tr("The energy since gpuwatch started, summed from every sample; not wall power, "
-                             "only what the source measures"));
-            grid->addWidget(l, row, 10);
-        }
-        ++row;
-        for (size_t i = 0; i < m_series.size(); ++i) {
-            const auto &s = m_series[i];
-            if (s.group != group)
-                continue;
-            auto *name = new QLabel(s.counter ? tr("%1 (/s)").arg(s.name)
-                                              : QStringLiteral("%1 (%2)").arg(s.name, s.unit),
-                                    table);
-            name->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-            grid->addWidget(name, row, 0);
-            m_names[i] = name;
-            std::vector<QLabel *> cells;
-            for (int c = 0; c < 9; ++c) {
-                auto *cell = new FlashLabel(QStringLiteral("–"), table);
-                cell->setFont(figures);
-                cell->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-                grid->addWidget(cell, row, 1 + c);
-                cells.push_back(cell);
+        for (size_t g = 0; g < members.size(); ++g) {
+            const QString &group = members[g];
+            Group entry;
+            entry.name = group;
+            entry.table = table;
+            entry.grid = grid;
+            // A gap above the groups after the first.
+            if (g > 0)
+                grid->addItem(new QSpacerItem(0, 8), row++, 0);
+            if (!group.isEmpty()) {
+                auto *title = new QLabel(group, table);
+                title->setFont(heading);
+                grid->addWidget(title, row++, 0, 1, span, Qt::AlignLeft);
+                entry.heading = title;
             }
-            m_cells[i] = std::move(cells);
-            if (s.energy || !s.energyMissing.isEmpty()) {
-                auto *cell = new QLabel(s.energyMissing.isEmpty() ? QStringLiteral("–") : tr("not readable"), table);
-                cell->setFont(figures);
-                cell->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-                cell->setToolTip(s.energyMissing);
-                grid->addWidget(cell, row, 10);
-                m_energyCells[i] = cell;
+            // The windows' header once, under the first heading.
+            if (g == 0) {
+                const QString windows[] = {tr("10 s"), tr("1 min"), tr("15 min")};
+                for (int w = 0; w < 3; ++w)
+                    grid->addWidget(mutedLabel(windows[w], Qt::AlignCenter), row, 1 + 3 * w, 1, 3);
+                if (energy)
+                    grid->addWidget(mutedLabel(tr("since start"), Qt::AlignRight), row, 10);
+                ++row;
+                const QString columns[] = {tr("min"), tr("max"), tr("avg")};
+                for (int c = 0; c < 9; ++c)
+                    grid->addWidget(mutedLabel(columns[c % 3], Qt::AlignRight), row, 1 + c);
+                if (energy) {
+                    QLabel *l = mutedLabel(tr("energy"), Qt::AlignRight);
+                    l->setToolTip(tr("The energy since gpuwatch started, summed from every sample; not wall "
+                                     "power, only what the source measures"));
+                    grid->addWidget(l, row, 10);
+                }
+                ++row;
             }
-            ++row;
+            for (size_t i = 0; i < m_series.size(); ++i) {
+                const auto &s = m_series[i];
+                if (s.group != group)
+                    continue;
+                auto *name = new QLabel(s.counter ? tr("%1 (/s)").arg(s.name)
+                                                  : QStringLiteral("%1 (%2)").arg(s.name, s.unit),
+                                        table);
+                name->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                grid->addWidget(name, row, 0);
+                m_names[i] = name;
+                entry.rows.push_back(name);
+                std::vector<QLabel *> cells;
+                for (int c = 0; c < 9; ++c) {
+                    auto *cell = new FlashLabel(QStringLiteral("–"), table);
+                    cell->setFont(figures);
+                    cell->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                    grid->addWidget(cell, row, 1 + c);
+                    cells.push_back(cell);
+                    entry.rows.push_back(cell);
+                }
+                m_cells[i] = std::move(cells);
+                if (s.energy || !s.energyMissing.isEmpty()) {
+                    auto *cell = new QLabel(s.energyMissing.isEmpty() ? QStringLiteral("–") : tr("not readable"),
+                                            table);
+                    cell->setFont(figures);
+                    cell->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                    cell->setToolTip(s.energyMissing);
+                    grid->addWidget(cell, row, 10);
+                    m_energyCells[i] = cell;
+                    entry.rows.push_back(cell);
+                }
+                ++row;
+            }
+            m_groups.push_back(std::move(entry));
         }
         tables->add(table);
-        m_groupTables.emplace_back(group, table);
     }
     // A compact block: the names right next to the numbers, spare width
     // outside the tables.
@@ -404,7 +448,7 @@ QString DetailView::describe(double age) const
         return QStringLiteral("%1: %2 %3").arg(s.name, format(b->avg() * s.scale, s.decimals), s.unit);
     };
     for (const Series &s : m_series) {
-        if (std::find(m_hiddenGroups.begin(), m_hiddenGroups.end(), s.group) != m_hiddenGroups.end())
+        if (groupOff(s))
             continue;
         lines << value(s);
         // Which parts the events were, indented under it.
@@ -497,17 +541,77 @@ void DetailView::updateChips()
 
 void DetailView::setGroupShown(const QString &group, bool shown)
 {
-    for (const auto &[name, table] : m_groupTables) {
-        if (name == group) {
-            table->setVisible(shown);
-            static_cast<Tables *>(table->parentWidget())->refit();
+    for (Group &g : m_groups) {
+        if (g.name == group) {
+            g.shown = shown;
+            applyGroup(g);
         }
     }
-    const auto it = std::find(m_hiddenGroups.begin(), m_hiddenGroups.end(), group);
-    if (!shown && it == m_hiddenGroups.end())
-        m_hiddenGroups.push_back(group);
-    else if (shown && it != m_hiddenGroups.end())
-        m_hiddenGroups.erase(it);
+}
+
+void DetailView::setGroupCollapsible(const QString &group)
+{
+    const QString key = QStringLiteral("collapsed/%1/%2").arg(m_card->title(), group);
+    for (Group &g : m_groups) {
+        auto *label = qobject_cast<QLabel *>(g.heading);
+        if (g.name != group || !label)
+            continue;
+        // A flat switch in place of the heading, with an arrow that
+        // points down while the rows show.
+        auto *button = new QToolButton(g.table);
+        button->setObjectName(QStringLiteral("groupSwitch"));
+        button->setText(g.name);
+        button->setFont(label->font());
+        button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        button->setAutoRaise(true);
+        button->setCursor(Qt::PointingHandCursor);
+        delete g.grid->replaceWidget(label, button);  // the old layout item
+        delete label;
+        g.heading = button;
+        g.collapsed = QSettings().value(key, false).toBool();
+        const QString name = g.name;
+        connect(button, &QToolButton::clicked, this, [this, name, key]() {
+            for (Group &other : m_groups) {
+                if (other.name == name) {
+                    other.collapsed = !other.collapsed;
+                    QSettings().setValue(key, other.collapsed);
+                    applyGroup(other);
+                }
+            }
+            m_crosshair->refresh();
+        });
+        applyGroup(g);
+    }
+}
+
+bool DetailView::isGroupCollapsed(const QString &group) const
+{
+    return std::any_of(m_groups.begin(), m_groups.end(),
+                       [&](const Group &g) { return g.name == group && g.collapsed; });
+}
+
+void DetailView::applyGroup(Group &group)
+{
+    if (group.heading)
+        group.heading->setVisible(group.shown);
+    if (auto *button = qobject_cast<QToolButton *>(group.heading)) {
+        button->setArrowType(group.collapsed ? Qt::RightArrow : Qt::DownArrow);
+        button->setToolTip(group.collapsed ? tr("Show the rows of this group")
+                                           : tr("Fold the rows of this group away"));
+    }
+    for (QWidget *w : group.rows)
+        w->setVisible(group.shown && !group.collapsed);
+    // The table shows while any of its groups does.
+    const bool any = std::any_of(m_groups.begin(), m_groups.end(),
+                                 [&](const Group &g) { return g.table == group.table && g.shown; });
+    group.table->setVisible(any);
+    static_cast<Tables *>(m_tables)->refit();
+}
+
+bool DetailView::groupOff(const Series &s) const
+{
+    return std::any_of(m_groups.begin(), m_groups.end(),
+                       [&](const Group &g) { return g.name == s.group && (!g.shown || g.collapsed); });
 }
 
 void DetailView::setBesideTable(QWidget *widget)

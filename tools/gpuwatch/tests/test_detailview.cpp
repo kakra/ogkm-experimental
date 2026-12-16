@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
 #include <QApplication>
 #include <QLabel>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QTest>
+#include <QToolButton>
 
 #include <cmath>
+#include <memory>
 
 #include "chartwidget.h"
 #include "crosshair.h"
@@ -19,7 +23,119 @@ class TestDetailView : public QObject
 {
     Q_OBJECT
 
+private:
+    QTemporaryDir m_config;
+
+    static std::vector<QLabel *> labelsWithText(QWidget *root, const QString &text)
+    {
+        std::vector<QLabel *> found;
+        for (QLabel *l : root->findChildren<QLabel *>()) {
+            if (l->text() == text)
+                found.push_back(l);
+        }
+        return found;
+    }
+
 private slots:
+    // The settings in a directory of the test's own, not the user's.
+    void initTestCase()
+    {
+        QVERIFY(m_config.isValid());
+        QSettings::setPath(QSettings::NativeFormat, QSettings::UserScope, m_config.path());
+        QCoreApplication::setOrganizationName(QStringLiteral("gpuwatch-test"));
+        QCoreApplication::setApplicationName(QStringLiteral("test_detailview"));
+    }
+
+    // Groups of one stack share a table: the windows' header once, each
+    // group under its heading, the figures in the same columns; a group
+    // without a stack has a table of its own.
+    void stackedGroupsShareOneTable()
+    {
+        SeriesStore a, b, c;
+        SensorCard overview(QStringLiteral("Memory"), QString(), Category::Ram);
+        std::vector<DetailView::Series> series = {
+            {QStringLiteral("RAM used"), &a, QStringLiteral("GiB"), 1, false, 1.0, QStringLiteral("System")},
+            {QStringLiteral("VRAM used"), &b, QStringLiteral("GiB"), 2, false, 1.0, QStringLiteral("GPU")},
+            {QStringLiteral("Fragmentation"), &c, QStringLiteral("%"), 0, false, 1.0, QStringLiteral("Health")},
+        };
+        series[0].stack = series[1].stack = QStringLiteral("usage");
+        DetailView page(&overview, std::move(series));
+        page.resize(1400, 800);
+        page.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&page));
+
+        const auto ram = labelsWithText(&page, QStringLiteral("RAM used (GiB)"));
+        const auto vram = labelsWithText(&page, QStringLiteral("VRAM used (GiB)"));
+        const auto frag = labelsWithText(&page, QStringLiteral("Fragmentation (%)"));
+        QCOMPARE(ram.size(), size_t(1));
+        QCOMPARE(vram.size(), size_t(1));
+        QCOMPARE(frag.size(), size_t(1));
+        QCOMPARE(ram[0]->parentWidget(), vram[0]->parentWidget());
+        QVERIFY(frag[0]->parentWidget() != ram[0]->parentWidget());
+        // Two tables, two windows' headers.
+        QCOMPARE(labelsWithText(&page, QStringLiteral("10 s")).size(), size_t(2));
+        for (const QString &heading : {QStringLiteral("System"), QStringLiteral("GPU"), QStringLiteral("Health")})
+            QCOMPARE(labelsWithText(&page, heading).size(), size_t(1));
+        // The GPU's heading between the rows.
+        const QLabel *gpu = labelsWithText(&page, QStringLiteral("GPU")).front();
+        QVERIFY(gpu->y() > ram[0]->y());
+        QVERIFY(gpu->y() < vram[0]->y());
+        // The names end at the same x, so the figures share the columns.
+        QCOMPARE(ram[0]->geometry().right(), vram[0]->geometry().right());
+    }
+
+    // A collapsible group's heading is a switch: it folds the rows away
+    // and back, the table gets shorter, and the choice stays for the
+    // next page.
+    void collapsibleGroupFoldsAndStays()
+    {
+        SeriesStore a, b;
+        SensorCard overview(QStringLiteral("Folding"), QString(), Category::Ram);
+        auto make = [&]() {
+            std::vector<DetailView::Series> series = {
+                {QStringLiteral("RAM used"), &a, QStringLiteral("GiB"), 1, false, 1.0, QStringLiteral("System")},
+                {QStringLiteral("Arena"), &b, QStringLiteral("MiB"), 0, false, 1.0, QStringLiteral("Driver")},
+            };
+            for (auto &s : series)
+                s.stack = QStringLiteral("usage");
+            auto *page = new DetailView(&overview, std::move(series));
+            page->setGroupCollapsible(QStringLiteral("Driver"));
+            page->resize(1000, 700);
+            page->show();
+            return page;
+        };
+        std::unique_ptr<DetailView> page(make());
+        QVERIFY(QTest::qWaitForWindowExposed(page.get()));
+        QVERIFY(!page->isGroupCollapsed(QStringLiteral("Driver")));
+        auto *button = page->findChild<QToolButton *>(QStringLiteral("groupSwitch"));
+        QVERIFY(button);
+        QCOMPARE(button->text(), QStringLiteral("Driver"));
+        QCOMPARE(button->arrowType(), Qt::DownArrow);
+        QLabel *arena = labelsWithText(page.get(), QStringLiteral("Arena (MiB)")).front();
+        QWidget *table = arena->parentWidget();
+        QVERIFY(arena->isVisible());
+        QApplication::processEvents();
+        const int open = table->sizeHint().height();
+
+        button->click();
+        QApplication::processEvents();
+        QVERIFY(page->isGroupCollapsed(QStringLiteral("Driver")));
+        QVERIFY(!arena->isVisible());
+        QVERIFY(button->isVisible());
+        QCOMPARE(button->arrowType(), Qt::RightArrow);
+        QVERIFY(labelsWithText(page.get(), QStringLiteral("RAM used (GiB)")).front()->isVisible());
+        QVERIFY(table->sizeHint().height() < open);
+
+        // The next page starts folded.
+        page.reset(make());
+        QVERIFY(QTest::qWaitForWindowExposed(page.get()));
+        QVERIFY(page->isGroupCollapsed(QStringLiteral("Driver")));
+        QVERIFY(!labelsWithText(page.get(), QStringLiteral("Arena (MiB)")).front()->isVisible());
+        page->findChild<QToolButton *>(QStringLiteral("groupSwitch"))->click();
+        QVERIFY(!page->isGroupCollapsed(QStringLiteral("Driver")));
+        QVERIFY(labelsWithText(page.get(), QStringLiteral("Arena (MiB)")).front()->isVisible());
+    }
+
     // In the main chart's card, under the chart and as wide as it, so
     // the strip's time axis is the chart's; with its height before the
     // first refresh.

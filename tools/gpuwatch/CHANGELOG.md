@@ -10,6 +10,15 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+### Changed
+
+- The Memory page's Usage table is split into the groups System, GPU and
+  NVIDIA driver, stacked in one table with their figures in the same
+  columns, each under its heading. The NVIDIA driver's group folds away
+  with a click on its heading, and stays folded at the next start. The
+  rows VRAM total and RAM total are gone: they never change, and the
+  Memory card's header shows both.
+
 ## 2026-12-16
 
 ### Added

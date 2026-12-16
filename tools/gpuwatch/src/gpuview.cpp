@@ -1517,17 +1517,21 @@ void GpuView::buildDetails()
                 series.push_back({tr("Optical flow (OFA)"), ofa, tr("%"), 1});
         }
         const bool memory = a.card == m_memoryCard;
+        // The memory's use in three groups stacked in one table, beside
+        // how it holds up; the NVIDIA driver's group folds away. The
+        // totals are in the card's header.
+        const QString systemGroup = tr("System"), gpuGroup = tr("GPU"), driverGroup = tr("NVIDIA driver"),
+                      health = tr("Pressure & health");
+        const bool driverRows = memory && m_recorder->memory().hasDriverSysmem();
         if (memory) {
-            // Two tables: how the memory is used, and how it holds up.
-            const QString usage = tr("Usage"), health = tr("Pressure & health");
+            const QString system = systemGroup;
             series = {
-                {tr("RAM used"), m_recorder->memory().used(), tr("GiB"), 1, false, 1.0, usage},
-                {tr("RAM total"), m_recorder->memory().total(), tr("GiB"), 1, false, 1.0, usage},
-                {tr("Available"), m_recorder->memory().available(), tr("GiB"), 1, false, 1.0, usage},
-                {tr("Page cache"), m_recorder->memory().cache(), tr("GiB"), 1, false, 1.0, usage},
-                {tr("Dirty and writeback"), m_recorder->memory().dirty(), tr("MiB"), 0, false, 1.0, usage},
-                {tr("Free"), m_recorder->memory().free(), tr("GiB"), 1, false, 1.0, usage},
-                {tr("Swap used"), m_recorder->memory().swap(), tr("GiB"), 1, false, 1.0, usage},
+                {tr("RAM used"), m_recorder->memory().used(), tr("GiB"), 1, false, 1.0, system},
+                {tr("Available"), m_recorder->memory().available(), tr("GiB"), 1, false, 1.0, system},
+                {tr("Page cache"), m_recorder->memory().cache(), tr("GiB"), 1, false, 1.0, system},
+                {tr("Dirty and writeback"), m_recorder->memory().dirty(), tr("MiB"), 0, false, 1.0, system},
+                {tr("Free"), m_recorder->memory().free(), tr("GiB"), 1, false, 1.0, system},
+                {tr("Swap used"), m_recorder->memory().swap(), tr("GiB"), 1, false, 1.0, system},
                 {tr("Cache refaults"), m_recorder->memory().refaultStore(), tr("/s"), 0, false, 1.0, health},
                 {tr("Memory pressure, some"), m_recorder->memory().pressureSome(), tr("%"), 1, false, 1.0, health},
                 {tr("Memory pressure, full"), m_recorder->memory().pressureFull(), tr("%"), 1, false, 1.0, health},
@@ -1537,33 +1541,38 @@ void GpuView::buildDetails()
                 {tr("Fragmentation"), m_recorder->memory().fragmentationStore(), tr("%"), 0, false, 1.0, health},
             };
         }
+        // Before the health rows: after the system's, the GPU's, then the
+        // driver's.
+        auto beforeHealth = [&]() {
+            return std::find_if(series.begin(), series.end(),
+                                [&](const DetailView::Series &s) { return s.group == health; });
+        };
         if (memory && m_vramStore) {
-            const QString usage = tr("Usage");
-            // A GPU that shares the RAM (Intel) has its clients' memory
-            // and no total.
-            if (m_channel->has(GpuQuantity::VramTotal))
-                series.insert(series.begin(), {{tr("VRAM used"), m_vramStore, tr("GiB"), 2, false, 1.0, usage},
-                                               {tr("VRAM total"), m_vramTotalStore, tr("GiB"), 1, false, 1.0, usage}});
-            else
-                series.insert(series.begin(), {tr("GPU memory"), m_vramStore, tr("GiB"), 2, false, 1.0, usage});
+            // A GPU that shares the RAM (Intel) has its clients' memory.
+            const QString gpu = gpuGroup;
+            series.insert(beforeHealth(), {m_channel->has(GpuQuantity::VramTotal) ? tr("VRAM used") : tr("GPU memory"),
+                                           m_vramStore, tr("GiB"), 2, false, 1.0, gpu});
         }
-        if (memory && m_recorder->memory().hasDriverSysmem()) {
-            // The NVIDIA driver's system memory (ogkm series), after the
-            // VRAM figures: in use by caching type, and in its page pools.
-            const QString usage = tr("Usage");
+        if (driverRows) {
+            // The NVIDIA driver's system memory (ogkm series): in use by
+            // caching type, in its page pools, its reserve and its arena.
+            const QString driver = driverGroup;
             const MemoryChannel &mem = m_recorder->memory();
-            const auto ram = std::find_if(series.begin(), series.end(),
-                                          [](const DetailView::Series &s) { return s.name == tr("RAM used"); });
-            series.insert(ram, {{tr("Driver sysmem, cached"), mem.driverCached(), tr("MiB"), 0, false, 1.0, usage},
-                                {tr("Driver sysmem, write-combined"), mem.driverWc(), tr("MiB"), 0, false, 1.0, usage},
-                                {tr("Driver sysmem, uncached"), mem.driverUc(), tr("MiB"), 0, false, 1.0, usage},
-                                {tr("NVIDIA page pools, cached"), mem.poolCached(), tr("MiB"), 0, false, 1.0, usage},
-                                {tr("NVIDIA page pools, uncached"), mem.poolUncached(), tr("MiB"), 0, false, 1.0,
-                                 usage},
-                                {tr("NVIDIA block reserve"), mem.blockReserve(), tr("MiB"), 0, false, 1.0, usage},
-                                {tr("NVIDIA small-page arena"), mem.arena(), tr("MiB"), 0, false, 1.0, usage},
-                                {tr("NVIDIA small-page arena, used"), mem.arenaUsed(), tr("MiB"), 0, false, 1.0,
-                                 usage}});
+            series.insert(beforeHealth(),
+                          {{tr("Driver sysmem, cached"), mem.driverCached(), tr("MiB"), 0, false, 1.0, driver},
+                           {tr("Driver sysmem, write-combined"), mem.driverWc(), tr("MiB"), 0, false, 1.0, driver},
+                           {tr("Driver sysmem, uncached"), mem.driverUc(), tr("MiB"), 0, false, 1.0, driver},
+                           {tr("NVIDIA page pools, cached"), mem.poolCached(), tr("MiB"), 0, false, 1.0, driver},
+                           {tr("NVIDIA page pools, uncached"), mem.poolUncached(), tr("MiB"), 0, false, 1.0, driver},
+                           {tr("NVIDIA block reserve"), mem.blockReserve(), tr("MiB"), 0, false, 1.0, driver},
+                           {tr("NVIDIA small-page arena"), mem.arena(), tr("MiB"), 0, false, 1.0, driver},
+                           {tr("NVIDIA small-page arena, used"), mem.arenaUsed(), tr("MiB"), 0, false, 1.0, driver}});
+        }
+        if (memory) {
+            for (DetailView::Series &s : series) {
+                if (s.group != health)
+                    s.stack = QStringLiteral("usage");
+            }
         }
         const bool audio = a.card == m_audioCard;
         if (audio) {
@@ -1604,6 +1613,8 @@ void GpuView::buildDetails()
         }
         auto *detail = new DetailView(a.card, std::move(series), this);
         detail->card()->chart()->setShowAverage(m_showAverage);
+        if (driverRows)
+            detail->setGroupCollapsible(driverGroup);
         auto *scroll = new QScrollArea(this);
         scroll->setWidget(memory  ? buildMemoryPage(detail)
                           : video ? buildVideoPage(detail)
@@ -3763,7 +3774,6 @@ void GpuView::buildCards()
     // Memory: video memory used and RAM used (MemTotal - MemAvailable) on
     // one axis in GiB; the page cache and swap in the RAM's note. Without
     // video memory (no GPU, or one that shares the RAM) the RAM alone.
-    m_vramTotalStore = newStore();
     {
         const bool used = hasGpu(GpuQuantity::VramUsed);
         const bool total = hasGpu(GpuQuantity::VramTotal);
@@ -3804,7 +3814,6 @@ void GpuView::buildCards()
         card->chart()->setRange(0, 0, tr("GiB"), true);
         m_valueUpdaters.push_back([this, card, used, total]() {
             const double t = total ? gpuValue(GpuQuantity::VramTotal) : NAN;
-            m_vramTotalStore->add(m_sampleNs, t, kSampleMs * int64_t(1000000));
             const double top = std::max(std::isnan(t) ? 0.0 : t, std::isnan(m_recorder->memory().info().total) ? 0.0 : m_recorder->memory().info().total);
             if (top > 0)
                 card->chart()->setRange(0, top, tr("GiB"));
