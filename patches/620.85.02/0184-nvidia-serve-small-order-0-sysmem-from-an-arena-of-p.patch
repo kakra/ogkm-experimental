@@ -16,8 +16,11 @@ Serve these from an arena of whole pageblocks held by the driver. A
 block comes from the buddy allocator like on the block path (no direct
 reclaim), else as one pageblock of a buddy pair of the reserve, and is
 split into order-0 pages. A bitmap per block tracks its free pages, an
-xarray on the block's PFN finds the block of a freed page. Allocations
-take from the fullest block first, so that the others run empty. The
+xarray on the block's PFN finds the block of a freed page. The bitmap
+and the xarray node are allocated with GFP_NOWAIT: when memory is too
+short for them, the allocation falls back to single pages, which
+reclaim. Allocations take from the fullest block first, so that the
+others run empty. The
 pages of an arena allocation go back to their blocks on free, not to the
 page pools, and are cleared when they are handed out again. The arena
 sits below the pools: pages the pools hold go first, the arena serves
@@ -79,9 +82,9 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  kernel-open/common/inc/nv-linux.h            |   3 +
  kernel-open/common/inc/nv-vram-pressure.h    |   6 +
  kernel-open/nvidia/nv-procfs.c               |   3 +
- kernel-open/nvidia/nv-vm.c                   | 710 ++++++++++++++++++-
+ kernel-open/nvidia/nv-vm.c                   | 713 ++++++++++++++++++-
  src/common/sdk/nvidia/inc/nv-vram-pressure.h |   6 +
- 5 files changed, 719 insertions(+), 9 deletions(-)
+ 5 files changed, 722 insertions(+), 9 deletions(-)
 
 diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
 index ba643982..653e0900 100644
@@ -132,7 +135,7 @@ index a0648473..68201a16 100644
  
  static int
 diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
-index 2ee91589..eff77b29 100644
+index 769b7b52..6937a5e6 100644
 --- a/kernel-open/nvidia/nv-vm.c
 +++ b/kernel-open/nvidia/nv-vm.c
 @@ -782,7 +782,8 @@ nv_mem_pool_shrinker_scan
@@ -163,8 +166,8 @@ index 2ee91589..eff77b29 100644
      if (rearm && READ_ONCE(nv_mem_pool_trim_enabled))
          queue_delayed_work(system_unbound_wq, &nv_mem_pool_trim_work, NV_MEM_POOL_TRIM_PERIOD);
  }
-@@ -1963,13 +1968,637 @@ static void nv_block_reserve_destroy(void)
-     nv_block_reserve_release(ULONG_MAX, 0);
+@@ -2105,13 +2110,640 @@ static void nv_block_reserve_destroy(void)
+     nv_block_cma_destroy();
  }
  
 +/*
@@ -399,6 +402,8 @@ index 2ee91589..eff77b29 100644
 +/*
 + * Add a block of the given caching type, after nv_arena_grow_begin(). gfp
 + * must not allow direct reclaim and must not have __GFP_ACCOUNT, see above.
++ * The block's bitmap and the xarray node do not reclaim either: when memory
++ * is that short, the caller falls back to single pages, which reclaim.
 + */
 +static NvBool nv_arena_add_block(int nid, gfp_t gfp, NvBool uncached)
 +{
@@ -407,7 +412,8 @@ index 2ee91589..eff77b29 100644
 +    unsigned long flags;
 +    unsigned long index;
 +
-+    block = kzalloc(sizeof(*block) + 2 * NV_ARENA_MAP_LONGS * sizeof(unsigned long), NV_GFP_KERNEL);
++    block = kzalloc(sizeof(*block) + 2 * NV_ARENA_MAP_LONGS * sizeof(unsigned long),
++                    GFP_NOWAIT | __GFP_NOWARN);
 +    if (block == NULL)
 +        return NV_FALSE;
 +
@@ -420,7 +426,7 @@ index 2ee91589..eff77b29 100644
 +    split_page(page, NV_SYSMEM_BLOCK_ORDER);
 +
 +    index = page_to_pfn(page) >> NV_SYSMEM_BLOCK_ORDER;
-+    if (xa_err(xa_store(&nv_arena_xa, index, block, NV_GFP_KERNEL)) != 0)
++    if (xa_err(xa_store(&nv_arena_xa, index, block, GFP_NOWAIT | __GFP_NOWARN)) != 0)
 +        goto free_pages;
 +
 +    if (uncached &&
@@ -804,29 +810,29 @@ index 2ee91589..eff77b29 100644
   */
  void nv_show_sysmem(struct seq_file *s)
  {
-@@ -1983,7 +2612,8 @@ void nv_show_sysmem(struct seq_file *s)
+@@ -2125,7 +2757,8 @@ void nv_show_sysmem(struct seq_file *s)
      seq_printf(s, "# pool node order pages uncached_limit_pages=%lu "
                 "used_cached_pages=%ld used_wc_pages=%ld used_uc_pages=%ld "
                 "reserve_pages=%lu reserve_target_pages=%lu reserve_cma_pages=%lu "
--               "reserve_max_pages=%lu\n",
-+               "reserve_max_pages=%lu arena_pages=%lu arena_used_pages=%lu "
-+               "arena_limit_pages=%lu\n",
+-               "reserve_max_pages=%lu cma_held_pages=%lu cma_pending_pages=%lu\n",
++               "reserve_max_pages=%lu cma_held_pages=%lu cma_pending_pages=%lu "
++               "arena_pages=%lu arena_used_pages=%lu arena_limit_pages=%lu\n",
                 NV_UNCACHED_POOL_SUPPORTED ? limit_pages : 0UL,
                 atomic_long_read(&nv_sysmem_used_pages[NV_SYSMEM_CACHED]),
                 atomic_long_read(&nv_sysmem_used_pages[NV_SYSMEM_WC]),
-@@ -1992,7 +2622,10 @@ void nv_show_sysmem(struct seq_file *s)
-                READ_ONCE(nv_block_reserve_target) << NV_BLOCK_RESERVE_ORDER,
-                READ_ONCE(nv_block_reserve_cma_blocks) << NV_BLOCK_RESERVE_ORDER,
+@@ -2136,7 +2769,10 @@ void nv_show_sysmem(struct seq_file *s)
                 READ_ONCE(nv_block_reserve_target) != 0 ?
--                   nv_block_reserve_max << NV_BLOCK_RESERVE_ORDER : 0UL);
-+                   nv_block_reserve_max << NV_BLOCK_RESERVE_ORDER : 0UL,
+                    nv_block_reserve_max << NV_BLOCK_RESERVE_ORDER : 0UL,
+                nv_block_cma_held_pages(),
+-               nv_block_cma_pending_pages());
++               nv_block_cma_pending_pages(),
 +               (READ_ONCE(nv_arena_blocks[0]) + READ_ONCE(nv_arena_blocks[1])) << NV_SYSMEM_BLOCK_ORDER,
 +               READ_ONCE(nv_arena_used),
 +               READ_ONCE(nv_arena_limit) << NV_SYSMEM_BLOCK_ORDER);
  
      for_each_node_state(node_id, N_MEMORY)
      {
-@@ -2011,6 +2644,15 @@ void nv_show_sysmem(struct seq_file *s)
+@@ -2155,6 +2791,15 @@ void nv_show_sysmem(struct seq_file *s)
          }
      }
  
@@ -842,7 +848,7 @@ index 2ee91589..eff77b29 100644
      mutex_unlock(&nv_page_pools_lock);
  }
  
-@@ -2050,6 +2692,7 @@ done:
+@@ -2194,6 +2839,7 @@ done:
      if (rc == 0)
      {
          nv_block_reserve_init();
@@ -850,7 +856,7 @@ index 2ee91589..eff77b29 100644
          WRITE_ONCE(nv_mem_pool_trim_enabled, NV_TRUE);
      }
  
-@@ -2068,6 +2711,7 @@ void nv_destroy_page_pools(void)
+@@ -2212,6 +2858,7 @@ void nv_destroy_page_pools(void)
      WRITE_ONCE(nv_mem_pool_trim_enabled, NV_FALSE);
      cancel_delayed_work_sync(&nv_mem_pool_trim_work);
  
@@ -858,7 +864,7 @@ index 2ee91589..eff77b29 100644
      nv_block_reserve_destroy();
  
      for_each_node_state(node_id, N_MEMORY)
-@@ -2265,6 +2909,28 @@ static void nv_account_mm_free(nv_linux_mm_free_work_t *mm_work)
+@@ -2409,6 +3056,28 @@ static void nv_account_mm_free(nv_linux_mm_free_work_t *mm_work)
      queue_work(nv_percpu_wq, &mm_work->task);
  }
  
@@ -887,7 +893,7 @@ index 2ee91589..eff77b29 100644
  void
  nv_free_system_pages
  (
-@@ -2291,7 +2957,7 @@ nv_free_system_pages
+@@ -2435,7 +3104,7 @@ nv_free_system_pages
  
          page_pool = nv_mem_pool_get(likely_node_id, at->order);
  
@@ -896,7 +902,7 @@ index 2ee91589..eff77b29 100644
              uncached_pool = nv_mem_pool_get_uncached(likely_node_id, at->order);
      }
  
-@@ -2307,7 +2973,7 @@ nv_free_system_pages
+@@ -2451,7 +3120,7 @@ nv_free_system_pages
              return;
          }
  
@@ -905,7 +911,7 @@ index 2ee91589..eff77b29 100644
      }
  
      for (i = 0; i < num_pages; i++)
-@@ -2344,11 +3010,19 @@ nv_free_system_pages
+@@ -2488,11 +3157,19 @@ nv_free_system_pages
              if (at->flags.cma && nv_block_cma_owns(NV_GET_PAGE_STRUCT(page_ptr->phys_addr)))
                  continue;
  
@@ -925,7 +931,7 @@ index 2ee91589..eff77b29 100644
      }
  
      nv_printf(NV_DBG_MEMINFO,
-@@ -2540,6 +3214,24 @@ nv_alloc_system_pages
+@@ -2684,6 +3361,24 @@ nv_alloc_system_pages
              at->flags.pool = NV_FALSE;
          }
          i += num_block_pages;
@@ -950,7 +956,7 @@ index 2ee91589..eff77b29 100644
      }
  
      for (; i < num_pages; i++)
-@@ -2586,7 +3278,7 @@ nv_alloc_system_pages
+@@ -2730,7 +3425,7 @@ nv_alloc_system_pages
      {
          NvU32 first = num_uncached_pool_pages * os_pages_in_page;
  

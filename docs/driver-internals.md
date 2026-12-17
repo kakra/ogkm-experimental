@@ -195,13 +195,24 @@ the `sysmem` file described below):
   CMA area (`cma=` on the kernel command line, or `CONFIG_CMA_SIZE_MBYTES`),
   the worker takes blocks from that area with `cma_alloc()` when the buddy
   allocator has none. Such blocks are handed out uncharged: they are not
-  counted in any memory cgroup. Without CMA the counter stays 0.
+  counted in any memory cgroup. Without CMA the counter stays 0. A block
+  whose pages are still referenced elsewhere when it is freed (a pin or a
+  mapping that outlives the allocation) waits with the driver's
+  references, and a work item retries `cma_release()` every 30 s;
+  before, such a block was lost to the CMA area for good. Such a block
+  logs "release deferred" at the info level, only one whose entry could
+  not be stored logs "still in use, not released".
 - 182, "nvidia: grow the pageblock reserve from CMA during allocation
   bursts": with a CMA area, an allocation that asked the reserve and got
   nothing, or that leaves it empty, doubles the reserve target, up to half
   of the CMA pages on the node (`reserve_max_pages`). Above the base
   target the worker refills from CMA only; the trim work halves a grown
-  target again after 60 s without demand.
+  target again after 60 s without demand. All CMA blocks the driver
+  holds, in the reserve, handed out or waiting for release
+  (`cma_held_pages`), are limited to the same half of the CMA pages:
+  devices that use dma-direct (no IOMMU, or `iommu=pt`) take coherent
+  DMA buffers from the default CMA area first, and the driver should not
+  push them back into fragmented memory.
 - 183, "nvidia: serve 2-4 MiB block tails from the pageblock reserve":
   `sysmem_block_tail`. The reserve holds pairs of pageblocks, and a rest
   of one to two pageblocks now takes one pageblock out of a buddy pair,
@@ -272,6 +283,24 @@ instead, by `sysmem_arena_mb` and by half of the CMA area. A memory
 cgroup limit (`memory.max`) of a game therefore does not see up to that
 much of its sysmem.
 
+This is a choice, not an oversight. Charging pages that the driver
+already holds when it hands them out needs a memcg function for pages
+that are not on an LRU and change owner; the kernel exports none to
+modules (`__memcg_kmem_charge_page()` and its kin are internal, and
+`__GFP_ACCOUNT` charges only at allocation, to the allocating task). The
+pageblock path keeps charging where it can: a buddy block of the reserve
+is freed and allocated again with the caller's flags. Work on GPU memory
+accounting in memcg is under way upstream: Dave Airlie's series "drm/ttm/
+memcg/lru: enable memcg tracking for ttm and amdgpu driver" (2025, v4 in
+October 2025) converts the TTM page pools to `list_lru` and adds a
+memcg-aware pool and shrinker, with GPU page counters in memcg; the
+`list_lru` port and the counters are in mainline, the memcg charge part
+was still under review in the last postings seen (2026). Once the kernel
+offers a way to charge pool pages to a cgroup when they are handed out,
+the arena and the CMA blocks can use it; until then they stay bounded
+instead. For an upstream submission they must be opt-in and off by
+default, see [upstream-checklist.md](upstream-checklist.md).
+
 gpuwatch shows `sysmem_block`, `sysmem_block_reserve`, `sysmem_block_cma`,
 `sysmem_block_tail`, `page_pool_trim`, `sysmem_arena` and
 `sysmem_arena_block` only on their own (the Driver events table and the
@@ -306,7 +335,10 @@ type, the cap of the uncached pools (`uncached_pool_max_mb` in
 pages, 0 without uncached pools) and the OS pages in the pageblock
 reserve with its target (0 if the reserve is off) and the part of them
 taken from CMA (`reserve_cma_pages`, 0 without CMA) and the most the
-target can grow to (`reserve_max_pages`, 0 without the reserve), and
+target can grow to (`reserve_max_pages`, 0 without the reserve), the OS
+pages of all CMA blocks the driver holds, in the reserve, handed out or
+waiting for release (`cma_held_pages`), and of those freed but still
+referenced elsewhere (`cma_pending_pages`), and
 the OS pages the small-page arena holds, of them handed out, and its limit
 (`arena_pages`, `arena_used_pages`, `arena_limit_pages`, 0 if the arena
 is off); then one line per page pool with the freed OS pages it keeps
@@ -314,7 +346,7 @@ for reuse, and, while the arena is on, one line per caching type of the
 arena with the order of its blocks and the OS pages it holds:
 
 ```
-# pool node order pages uncached_limit_pages=65536 used_cached_pages=A used_wc_pages=B used_uc_pages=C reserve_pages=R reserve_target_pages=32768 reserve_cma_pages=M reserve_max_pages=131072 arena_pages=P arena_used_pages=U arena_limit_pages=65536
+# pool node order pages uncached_limit_pages=65536 used_cached_pages=A used_wc_pages=B used_uc_pages=C reserve_pages=R reserve_target_pages=32768 reserve_cma_pages=M reserve_max_pages=131072 cma_held_pages=H cma_pending_pages=0 arena_pages=P arena_used_pages=U arena_limit_pages=65536
 cached 0 0 1024
 uncached 0 0 512
 arena_cached 0 9 2048

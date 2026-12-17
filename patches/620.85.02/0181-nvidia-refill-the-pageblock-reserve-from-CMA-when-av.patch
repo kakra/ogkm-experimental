@@ -36,9 +36,15 @@ holds the CMA blocks the driver owns, in the reserve or handed out, and
 allocations that got one are marked. On free, their pages in such a block
 skip NV_FREE_PAGES, and each block is released afterwards. cma_release()
 needs the only reference to each page and otherwise keeps the whole block
-forever, so if a page still has another reference, the pages are put one
-by one instead: they go back as free CMA pages, and only that block is
-lost to cma_alloc().
+forever. If a page still has another reference (a pin or a mapping that
+outlives the allocation), the block keeps the driver's references and
+waits in an xarray of pending blocks; a work item retries the release
+every 30 seconds until the other references are gone. Putting the pages
+at once would lose the block to cma_alloc() for good. Only if the pending
+entry cannot be stored (GFP_ATOMIC, the free path may run with interrupts
+off) are the pages put one by one: they go back as free CMA pages once
+the others let go, and only that block is lost. Teardown releases what it
+can and puts the rest.
 
 Without CONFIG_CMA or CONFIG_DMA_CMA (conftest cma_default_area) or
 without a default CMA area, the reserve works as before.
@@ -56,12 +62,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  kernel-open/common/inc/nv-linux.h            |   1 +
  kernel-open/common/inc/nv-vram-pressure.h    |   2 +
- kernel-open/conftest.sh                      |  30 +++
+ kernel-open/conftest.sh                      |  30 ++
  kernel-open/nvidia/nv-procfs.c               |   1 +
- kernel-open/nvidia/nv-vm.c                   | 253 +++++++++++++++++--
+ kernel-open/nvidia/nv-vm.c                   | 359 +++++++++++++++++--
  kernel-open/nvidia/nvidia.Kbuild             |   1 +
  src/common/sdk/nvidia/inc/nv-vram-pressure.h |   2 +
- 7 files changed, 267 insertions(+), 23 deletions(-)
+ 7 files changed, 373 insertions(+), 23 deletions(-)
 
 diff --git a/kernel-open/common/inc/nv-linux.h b/kernel-open/common/inc/nv-linux.h
 index e40616a6..ba643982 100644
@@ -142,7 +148,7 @@ index 1d99a6d0..a85d9cf4 100644
  
  static int
 diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
-index ead5da2e..b1c6b55c 100644
+index ead5da2e..c9a7459b 100644
 --- a/kernel-open/nvidia/nv-vm.c
 +++ b/kernel-open/nvidia/nv-vm.c
 @@ -28,6 +28,14 @@
@@ -195,7 +201,7 @@ index ead5da2e..b1c6b55c 100644
  static unsigned long nv_block_reserve_target;   /* in blocks, 0 if disabled */
  static struct shrinker *nv_block_reserve_shrinker;
  #ifndef NV_SHRINKER_ALLOC_PRESENT
-@@ -1414,6 +1441,110 @@ static void nv_block_reserve_mod_reclaimable(struct page *block, long delta_bloc
+@@ -1414,6 +1441,214 @@ static void nv_block_reserve_mod_reclaimable(struct page *block, long delta_bloc
  #endif
  }
  
@@ -207,6 +213,18 @@ index ead5da2e..b1c6b55c 100644
 + * PFN >> NV_BLOCK_RESERVE_ORDER. The free path may run with interrupts off.
 + */
 +static DEFINE_XARRAY_FLAGS(nv_block_cma_xa, XA_FLAGS_LOCK_IRQ);
++
++/*
++ * Blocks freed while some of their pages had other references, by the same
++ * index, see nv_block_cma_free(). The driver keeps its references to them.
++ */
++static DEFINE_XARRAY_FLAGS(nv_block_cma_pending_xa, XA_FLAGS_LOCK_IRQ);
++static unsigned long nv_block_cma_pending_blocks;   /* under the lock of nv_block_cma_pending_xa */
++
++#define NV_BLOCK_CMA_PENDING_PERIOD (30 * HZ)
++
++static void nv_block_cma_pending_retry(struct work_struct *work);
++static DECLARE_DELAYED_WORK(nv_block_cma_pending_work, nv_block_cma_pending_retry);
 +
 +/*
 + * Zeroed here, as the take hands the block out without the swap that would
@@ -243,30 +261,28 @@ index ead5da2e..b1c6b55c 100644
 +    return xa_load(&nv_block_cma_xa, page_to_pfn(page) >> NV_BLOCK_RESERVE_ORDER) != NULL;
 +}
 +
-+/*
-+ * Give a block back to the CMA area. cma_release() needs the only reference
-+ * to each page; with any other left, it would keep the whole block forever.
-+ * Then put the pages instead: they go back to the buddy allocator as free
-+ * CMA pages, and only this block stays lost to cma_alloc().
-+ */
-+static void nv_block_cma_free(struct page *block)
++// cma_release() needs the only reference to each page
++static NvBool nv_block_cma_try_release(struct page *block)
 +{
-+    unsigned long flags;
 +    unsigned int i;
-+
-+    xa_lock_irqsave(&nv_block_cma_xa, flags);
-+    __xa_erase(&nv_block_cma_xa, page_to_pfn(block) >> NV_BLOCK_RESERVE_ORDER);
-+    xa_unlock_irqrestore(&nv_block_cma_xa, flags);
 +
 +    for (i = 0; i < NV_BLOCK_RESERVE_PAGES; i++)
 +    {
 +        if (page_ref_count(block + i) != 1)
-+            break;
++            return NV_FALSE;
 +    }
 +
-+    if (i == NV_BLOCK_RESERVE_PAGES &&
-+        cma_release(nv_block_cma, block, NV_BLOCK_RESERVE_PAGES))
-+        return;
++    return cma_release(nv_block_cma, block, NV_BLOCK_RESERVE_PAGES);
++}
++
++/*
++ * Put the pages of a block that cannot go back to the area: they go back to
++ * the buddy allocator as free CMA pages once the other references are gone,
++ * and only this block stays lost to cma_alloc().
++ */
++static void nv_block_cma_lose(struct page *block)
++{
++    unsigned int i;
 +
 +    nv_printf(NV_DBG_ERRORS,
 +              "NVRM: VM: %s: CMA block at pfn 0x%lx still in use, not released\n",
@@ -274,6 +290,99 @@ index ead5da2e..b1c6b55c 100644
 +
 +    for (i = 0; i < NV_BLOCK_RESERVE_PAGES; i++)
 +        put_page(block + i);
++}
++
++/*
++ * Give a block back to the CMA area. With another reference to one of its
++ * pages left (a pin or a mapping that outlives the allocation), the release
++ * is deferred: the block keeps the driver's references and waits in
++ * nv_block_cma_pending_xa, and a work item retries every
++ * NV_BLOCK_CMA_PENDING_PERIOD until the others are gone. Putting the pages
++ * at once would lose the block to cma_alloc() for good. Only if the pending
++ * entry cannot be stored (no memory in atomic context) is it lost.
++ */
++static void nv_block_cma_free(struct page *block)
++{
++    unsigned long index = page_to_pfn(block) >> NV_BLOCK_RESERVE_ORDER;
++    unsigned long flags;
++    int err;
++
++    xa_lock_irqsave(&nv_block_cma_xa, flags);
++    __xa_erase(&nv_block_cma_xa, index);
++    xa_unlock_irqrestore(&nv_block_cma_xa, flags);
++
++    if (nv_block_cma_try_release(block))
++        return;
++
++    xa_lock_irqsave(&nv_block_cma_pending_xa, flags);
++    err = xa_err(__xa_store(&nv_block_cma_pending_xa, index, xa_mk_value(0),
++                            GFP_ATOMIC | __GFP_NOWARN));
++    if (err == 0)
++        nv_block_cma_pending_blocks++;
++    xa_unlock_irqrestore(&nv_block_cma_pending_xa, flags);
++
++    if (err != 0)
++    {
++        nv_block_cma_lose(block);
++        return;
++    }
++
++    nv_printf(NV_DBG_INFO,
++              "NVRM: VM: %s: CMA block at pfn 0x%lx still in use, release deferred\n",
++              __FUNCTION__, page_to_pfn(block));
++
++    // Does nothing if already queued
++    queue_delayed_work(system_unbound_wq, &nv_block_cma_pending_work,
++                       NV_BLOCK_CMA_PENDING_PERIOD);
++}
++
++/*
++ * Release the pending blocks whose pages have no other references any more.
++ * With final, at teardown, the others are lost. Only this work and the
++ * teardown, after cancelling it, take entries out.
++ */
++static void nv_block_cma_pending_flush(NvBool final)
++{
++    NvBool left = NV_FALSE;
++    unsigned long index;
++    unsigned long flags;
++    void *entry;
++
++    xa_for_each(&nv_block_cma_pending_xa, index, entry)
++    {
++        struct page *block = pfn_to_page(index << NV_BLOCK_RESERVE_ORDER);
++        NvBool released = nv_block_cma_try_release(block);
++
++        if (!released && !final)
++        {
++            left = NV_TRUE;
++            continue;
++        }
++
++        xa_lock_irqsave(&nv_block_cma_pending_xa, flags);
++        __xa_erase(&nv_block_cma_pending_xa, index);
++        nv_block_cma_pending_blocks--;
++        xa_unlock_irqrestore(&nv_block_cma_pending_xa, flags);
++
++        if (!released)
++            nv_block_cma_lose(block);
++    }
++
++    if (left)
++        queue_delayed_work(system_unbound_wq, &nv_block_cma_pending_work,
++                           NV_BLOCK_CMA_PENDING_PERIOD);
++}
++
++static void nv_block_cma_pending_retry(struct work_struct *work)
++{
++    nv_block_cma_pending_flush(NV_FALSE);
++}
++
++// After the last free: no allocation holds a CMA block any more
++static void nv_block_cma_destroy(void)
++{
++    cancel_delayed_work_sync(&nv_block_cma_pending_work);
++    nv_block_cma_pending_flush(NV_TRUE);
 +}
 +
 +// Release the CMA blocks among the first num_pages pages of at
@@ -301,12 +410,13 @@ index ead5da2e..b1c6b55c 100644
 +static inline void nv_block_cma_free(struct page *block) { }
 +static inline void nv_block_cma_free_pages(nv_alloc_t *at, unsigned int num_pages) { }
 +static inline void nv_block_cma_init(void) { }
++static inline void nv_block_cma_destroy(void) { }
 +#endif
 +
  // Runs the worker now, also if it waits for a retry
  static void nv_block_reserve_kick(void)
  {
-@@ -1426,10 +1557,24 @@ static void nv_block_reserve_refill(struct work_struct *work)
+@@ -1426,10 +1661,24 @@ static void nv_block_reserve_refill(struct work_struct *work)
  {
      const gfp_t gfp = GFP_KERNEL | __GFP_RETRY_MAYFAIL | __GFP_NOWARN | __GFP_NOMEMALLOC;
      NvBool added = NV_FALSE;
@@ -332,7 +442,7 @@ index ead5da2e..b1c6b55c 100644
  
          if (block == NULL)
          {
-@@ -1452,7 +1597,15 @@ static void nv_block_reserve_refill(struct work_struct *work)
+@@ -1452,7 +1701,15 @@ static void nv_block_reserve_refill(struct work_struct *work)
          nv_block_reserve_mod_reclaimable(block, 1);
  
          spin_lock(&nv_block_reserve_lock);
@@ -349,7 +459,7 @@ index ead5da2e..b1c6b55c 100644
          nv_block_reserve_blocks++;
          spin_unlock(&nv_block_reserve_lock);
  
-@@ -1462,16 +1615,27 @@ static void nv_block_reserve_refill(struct work_struct *work)
+@@ -1462,16 +1719,27 @@ static void nv_block_reserve_refill(struct work_struct *work)
      nv_block_reserve_retry_ms = 0;
  }
  
@@ -383,7 +493,7 @@ index ead5da2e..b1c6b55c 100644
      }
      spin_unlock(&nv_block_reserve_lock);
  
-@@ -1484,16 +1648,23 @@ static struct page *nv_block_reserve_pop(void)
+@@ -1484,16 +1752,23 @@ static struct page *nv_block_reserve_pop(void)
  /*
   * Swap a reserve block for one allocated with gfp, see above. gfp must not
   * allow direct reclaim. Returns NULL if the reserve is empty or no block
@@ -410,7 +520,7 @@ index ead5da2e..b1c6b55c 100644
      // Keep the window short in which another CPU could take the block
      preempt_disable();
      __free_pages(block, NV_BLOCK_RESERVE_ORDER);
-@@ -1533,12 +1704,16 @@ nv_block_reserve_shrinker_scan
+@@ -1533,12 +1808,16 @@ nv_block_reserve_shrinker_scan
  
      while (blocks_freed < sc->nr_to_scan)
      {
@@ -429,7 +539,7 @@ index ead5da2e..b1c6b55c 100644
          blocks_freed++;
      }
  
-@@ -1563,6 +1738,8 @@ static void nv_block_reserve_init(void)
+@@ -1563,6 +1842,8 @@ static void nv_block_reserve_init(void)
          num_online_nodes() > 1)
          return;
  
@@ -438,7 +548,7 @@ index ead5da2e..b1c6b55c 100644
  #ifdef NV_SHRINKER_ALLOC_PRESENT
      shrinker = shrinker_alloc(0, "nv-sysmem-block-reserve");
      if (shrinker == NULL)
-@@ -1597,6 +1774,7 @@ static void nv_block_reserve_init(void)
+@@ -1597,6 +1878,7 @@ static void nv_block_reserve_init(void)
  static void nv_block_reserve_destroy(void)
  {
      struct page *block;
@@ -446,7 +556,7 @@ index ead5da2e..b1c6b55c 100644
  
      // First, so that no scan queues the worker after the cancel below
      if (nv_block_reserve_shrinker != NULL)
-@@ -1613,16 +1791,21 @@ static void nv_block_reserve_destroy(void)
+@@ -1613,16 +1895,23 @@ static void nv_block_reserve_destroy(void)
      WRITE_ONCE(nv_block_reserve_target, 0);
      cancel_delayed_work_sync(&nv_block_reserve_work);
  
@@ -459,6 +569,8 @@ index ead5da2e..b1c6b55c 100644
 +        else
 +            __free_pages(block, NV_BLOCK_RESERVE_ORDER);
 +    }
++
++    nv_block_cma_destroy();
  }
  
  /*
@@ -473,7 +585,7 @@ index ead5da2e..b1c6b55c 100644
   */
  void nv_show_sysmem(struct seq_file *s)
  {
-@@ -1635,13 +1818,14 @@ void nv_show_sysmem(struct seq_file *s)
+@@ -1635,13 +1924,14 @@ void nv_show_sysmem(struct seq_file *s)
  
      seq_printf(s, "# pool node order pages uncached_limit_pages=%lu "
                 "used_cached_pages=%ld used_wc_pages=%ld used_uc_pages=%ld "
@@ -490,7 +602,7 @@ index ead5da2e..b1c6b55c 100644
  
      for_each_node_state(node_id, N_MEMORY)
      {
-@@ -1989,8 +2173,15 @@ nv_free_system_pages
+@@ -1989,8 +2279,15 @@ nv_free_system_pages
                  break;
              }
  
@@ -506,7 +618,7 @@ index ead5da2e..b1c6b55c 100644
      }
  
      nv_printf(NV_DBG_MEMINFO,
-@@ -2022,12 +2213,14 @@ static unsigned int nv_alloc_sysmem_blocks(
+@@ -2022,12 +2319,14 @@ static unsigned int nv_alloc_sysmem_blocks(
      int nid = at->flags.node ? at->node_id : numa_mem_id();
      NvBool buddy_empty = NV_FALSE;
      unsigned int reserve_pages = 0;
@@ -521,7 +633,7 @@ index ead5da2e..b1c6b55c 100644
          unsigned int j;
  
          if (!buddy_empty)
-@@ -2039,7 +2232,7 @@ static unsigned int nv_alloc_sysmem_blocks(
+@@ -2039,7 +2338,7 @@ static unsigned int nv_alloc_sysmem_blocks(
          if (page == NULL && at->num_pages - i >= NV_BLOCK_RESERVE_PAGES)
          {
              order = NV_BLOCK_RESERVE_ORDER;
@@ -530,7 +642,7 @@ index ead5da2e..b1c6b55c 100644
              if (page != NULL)
                  reserve_pages += 1U << order;
          }
-@@ -2047,12 +2240,26 @@ static unsigned int nv_alloc_sysmem_blocks(
+@@ -2047,12 +2346,26 @@ static unsigned int nv_alloc_sysmem_blocks(
          if (page == NULL)
              break;
  

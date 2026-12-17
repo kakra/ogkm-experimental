@@ -69,7 +69,7 @@ index a85d9cf4..a0648473 100644
  
  static int
 diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
-index ca6be0bf..2ee91589 100644
+index a2655894..769b7b52 100644
 --- a/kernel-open/nvidia/nv-vm.c
 +++ b/kernel-open/nvidia/nv-vm.c
 @@ -1382,7 +1382,17 @@ nv_mem_pool_free_pages
@@ -91,7 +91,7 @@ index ca6be0bf..2ee91589 100644
   *
   * Only on single-node systems, the reserve does not track nodes. The blocks
   * count as NR_KERNEL_MISC_RECLAIMABLE like the pages in the page pools. The
-@@ -1729,6 +1739,41 @@ static struct page *nv_block_reserve_take(int nid, gfp_t gfp, NvBool *cma)
+@@ -1865,6 +1875,41 @@ static struct page *nv_block_reserve_take(int nid, gfp_t gfp, NvBool *cma)
      return page;
  }
  
@@ -133,7 +133,7 @@ index ca6be0bf..2ee91589 100644
  // Gives up to nr blocks back while more than keep are left, CMA blocks first
  static unsigned long nv_block_reserve_release(unsigned long nr, unsigned long keep)
  {
-@@ -2322,7 +2367,8 @@ static NvBool nv_sysmem_blocks_usable(nv_alloc_t *at, unsigned int gfp_mask)
+@@ -2466,7 +2511,8 @@ static NvBool nv_sysmem_blocks_usable(nv_alloc_t *at, unsigned int gfp_mask)
   * Fill page_table[first..] with order-0 pages split from free pageblocks.
   * Only takes blocks the buddy allocator has free right now: no direct reclaim
   * or compaction, kswapd is woken instead. When there are none, takes pairs of
@@ -143,7 +143,7 @@ index ca6be0bf..2ee91589 100644
   */
  static unsigned int nv_alloc_sysmem_blocks(
      nv_alloc_t *at,
-@@ -2363,6 +2409,21 @@ static unsigned int nv_alloc_sysmem_blocks(
+@@ -2507,6 +2553,21 @@ static unsigned int nv_alloc_sysmem_blocks(
              if (page == NULL || READ_ONCE(nv_block_reserve_blocks) == 0)
                  reserve_short = NV_TRUE;
          }
@@ -165,7 +165,7 @@ index ca6be0bf..2ee91589 100644
  
          if (page == NULL)
              break;
-@@ -2396,15 +2457,19 @@ static unsigned int nv_alloc_sysmem_blocks(
+@@ -2540,15 +2601,19 @@ static unsigned int nv_alloc_sysmem_blocks(
          os_vram_pressure_event(NV_VRAM_PRESSURE_SYSMEM_BLOCK,
                                 (NvU64)(i - first) * PAGE_SIZE);
  

@@ -7,6 +7,30 @@ numbers refer to `patches/<release>/README.md`.
 
 Fork branch `ogkm/620.85.02`, 184 patches on the upstream tag `620.85.02`.
 
+### 2026-12-17: review fixes in the CMA reserve and the arena (184)
+
+Head `1603c3fd`. Three findings of a review, folded into the patches they
+belong to; the series still has 184 patches.
+
+- 181: a CMA block whose pages are still referenced elsewhere when it is
+  freed is no longer lost to the CMA area for good: it waits with the
+  driver's references, and a work item retries the release every 30 s.
+  None was lost on the [test system](docs/system.md) so far (no "not
+  released" in the log), so this is for systems where a pin outlives
+  the allocation.
+- 182: the reserve target was limited to half of the CMA area, but the
+  blocks it had handed out were not counted, and the driver could hold
+  all of it (on the test system about 318 MiB of 1 GiB at the time).
+  The CMA blocks the driver holds are now limited to half of the area,
+  so that devices using dma-direct (`iommu=pt`) still find coherent
+  buffers there. New header fields `cma_held_pages` and
+  `cma_pending_pages` in `/proc/driver/nvidia/sysmem`.
+- 184: the arena allocates a block's bitmap and its xarray node with
+  `GFP_NOWAIT`, as the pageblock itself, instead of `GFP_KERNEL`.
+
+Builds with `tools/check-series.sh --build` on 7.3.9; not yet installed
+and booted.
+
 ### 2026-12-15: order-0 sysmem from whole pageblocks, reserve and arena (184)
 
 Head `066a65be`. Patches 1 to 175 are unchanged; nine own patches follow

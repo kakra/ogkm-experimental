@@ -38,16 +38,28 @@ work. The shrinker and teardown give blocks back as before; teardown now
 stops the trim work before it sets the target to 0 and frees the
 reserve.
 
+The target only bounds the reserve, not the CMA blocks the reserve has
+handed out, so the driver could end up holding the whole CMA area.
+Devices that use dma-direct (no IOMMU, or iommu=pt) take their coherent
+allocations of more than a page from the default CMA area first and fall
+back to fragmented memory when it is empty. The driver therefore counts
+the blocks it holds from CMA, in the reserve, handed out or waiting for
+release, and cma_alloc() is not asked for more than half of the CMA pages
+of the node. Without zone_cma_pages() the size is unknown and there is no
+limit, as before.
+
 The header of /proc/driver/nvidia/sysmem gains reserve_max_pages=N, the
 most reserve_target_pages can grow to, in OS pages (0 without the
-reserve). reserve_target_pages shows the current target.
+reserve), cma_held_pages=N, the pages of the CMA blocks the driver holds,
+and cma_pending_pages=N, those of them freed but still referenced
+elsewhere. reserve_target_pages shows the current target.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
  kernel-open/conftest.sh          |  20 +++
- kernel-open/nvidia/nv-vm.c       | 227 ++++++++++++++++++++++++-------
+ kernel-open/nvidia/nv-vm.c       | 271 +++++++++++++++++++++++++------
  kernel-open/nvidia/nvidia.Kbuild |   1 +
- 3 files changed, 202 insertions(+), 46 deletions(-)
+ 3 files changed, 243 insertions(+), 49 deletions(-)
 
 diff --git a/kernel-open/conftest.sh b/kernel-open/conftest.sh
 index e3975195..5323b8ef 100755
@@ -81,7 +93,7 @@ index e3975195..5323b8ef 100755
              #
              # Determine if vfio_alloc_device() function is present or not.
 diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
-index b1c6b55c..ca6be0bf 100644
+index c9a7459b..a2655894 100644
 --- a/kernel-open/nvidia/nv-vm.c
 +++ b/kernel-open/nvidia/nv-vm.c
 @@ -781,7 +781,8 @@ nv_mem_pool_shrinker_scan
@@ -112,7 +124,7 @@ index b1c6b55c..ca6be0bf 100644
      if (rearm && READ_ONCE(nv_mem_pool_trim_enabled))
          queue_delayed_work(system_unbound_wq, &nv_mem_pool_trim_work, NV_MEM_POOL_TRIM_PERIOD);
  }
-@@ -1403,6 +1408,25 @@ nv_mem_pool_free_pages
+@@ -1403,6 +1408,29 @@ nv_mem_pool_free_pages
   * with such blocks is marked, and on free its pages that lie in a block
   * the driver got from CMA (nv_block_cma_xa) skip NV_FREE_PAGES and are
   * released per block afterwards.
@@ -124,7 +136,11 @@ index b1c6b55c..ca6be0bf 100644
 + * refilled them. With a CMA area, the target therefore grows during a
 + * burst: an allocation the reserve could not serve, or that leaves it
 + * empty, doubles it, up to half of the CMA pages of the node (all its CMA
-+ * areas; the size of the default area alone is not exported). A rest of
++ * areas; the size of the default area alone is not exported). The blocks
++ * the driver holds from CMA, in the reserve and handed out, are limited to
++ * the same half: devices that use dma-direct (no IOMMU, or iommu=pt) take
++ * their coherent allocations from the default CMA area first, and fall
++ * back to fragmented memory when the driver holds all of it. A rest of
 + * less than a reserve block never asks the reserve and does not grow it.
 + * Above the base target from sysmem_block_reserve_mb, the worker takes
 + * blocks from CMA only: a buddy block would be memory held for good, while
@@ -138,7 +154,7 @@ index b1c6b55c..ca6be0bf 100644
   */
  #define NV_BLOCK_RESERVE_ORDER (NV_SYSMEM_BLOCK_ORDER + 1)
  #define NV_BLOCK_RESERVE_PAGES (1U << NV_BLOCK_RESERVE_ORDER)
-@@ -1418,7 +1442,10 @@ static LIST_HEAD(nv_block_reserve_list);        /* blocks linked by page->lru */
+@@ -1418,7 +1446,10 @@ static LIST_HEAD(nv_block_reserve_list);        /* blocks linked by page->lru */
  static LIST_HEAD(nv_block_reserve_cma_list);    /* blocks from CMA, by page->lru */
  static unsigned long nv_block_reserve_blocks;   /* both lists, under nv_block_reserve_lock */
  static unsigned long nv_block_reserve_cma_blocks; /* the CMA list, under nv_block_reserve_lock */
@@ -150,7 +166,7 @@ index b1c6b55c..ca6be0bf 100644
  static struct shrinker *nv_block_reserve_shrinker;
  #ifndef NV_SHRINKER_ALLOC_PRESENT
  static struct shrinker nv_block_reserve_shrinker_storage;
-@@ -1427,6 +1454,7 @@ static struct shrinker nv_block_reserve_shrinker_storage;
+@@ -1427,6 +1458,7 @@ static struct shrinker nv_block_reserve_shrinker_storage;
  #define NV_BLOCK_RESERVE_RETRY_MIN_MS  5000
  #define NV_BLOCK_RESERVE_RETRY_MAX_MS  60000
  #define NV_BLOCK_RESERVE_SHRUNK_MS     NV_BLOCK_RESERVE_RETRY_MAX_MS
@@ -158,7 +174,62 @@ index b1c6b55c..ca6be0bf 100644
  
  static unsigned int nv_block_reserve_retry_ms;  /* only used by the worker */
  
-@@ -1537,7 +1565,29 @@ static void nv_block_cma_init(void)
+@@ -1450,6 +1482,13 @@ static struct cma *nv_block_cma;                /* default CMA area, NULL if non
+  */
+ static DEFINE_XARRAY_FLAGS(nv_block_cma_xa, XA_FLAGS_LOCK_IRQ);
+ 
++/*
++ * Blocks the driver holds from CMA: in the reserve, handed out or pending.
++ * nv_block_cma_alloc() takes no more than nv_block_cma_max of them.
++ */
++static atomic_long_t nv_block_cma_held = ATOMIC_LONG_INIT(0);
++static unsigned long nv_block_cma_max = ULONG_MAX;
++
+ /*
+  * Blocks freed while some of their pages had other references, by the same
+  * index, see nv_block_cma_free(). The driver keeps its references to them.
+@@ -1471,7 +1510,8 @@ static struct page *nv_block_cma_alloc(void)
+     struct page *block;
+     unsigned int i;
+ 
+-    if (nv_block_cma == NULL)
++    if (nv_block_cma == NULL ||
++        (unsigned long)atomic_long_read(&nv_block_cma_held) >= nv_block_cma_max)
+         return NULL;
+ 
+     block = cma_alloc(nv_block_cma, NV_BLOCK_RESERVE_PAGES, NV_BLOCK_RESERVE_ORDER, true);
+@@ -1489,6 +1529,8 @@ static struct page *nv_block_cma_alloc(void)
+         return NULL;
+     }
+ 
++    atomic_long_inc(&nv_block_cma_held);
++
+     return block;
+ }
+ 
+@@ -1508,7 +1550,11 @@ static NvBool nv_block_cma_try_release(struct page *block)
+             return NV_FALSE;
+     }
+ 
+-    return cma_release(nv_block_cma, block, NV_BLOCK_RESERVE_PAGES);
++    if (!cma_release(nv_block_cma, block, NV_BLOCK_RESERVE_PAGES))
++        return NV_FALSE;
++
++    atomic_long_dec(&nv_block_cma_held);
++    return NV_TRUE;
+ }
+ 
+ /*
+@@ -1526,6 +1572,8 @@ static void nv_block_cma_lose(struct page *block)
+ 
+     for (i = 0; i < NV_BLOCK_RESERVE_PAGES; i++)
+         put_page(block + i);
++
++    atomic_long_dec(&nv_block_cma_held);
+ }
+ 
+ /*
+@@ -1640,7 +1688,41 @@ static void nv_block_cma_init(void)
  {
      nv_block_cma = dev_get_cma_area(NULL);
  }
@@ -183,12 +254,24 @@ index b1c6b55c..ca6be0bf 100644
 +#endif
 +    return pages;
 +}
++
++static unsigned long nv_block_cma_held_pages(void)
++{
++    return (unsigned long)atomic_long_read(&nv_block_cma_held) << NV_BLOCK_RESERVE_ORDER;
++}
++
++static unsigned long nv_block_cma_pending_pages(void)
++{
++    return READ_ONCE(nv_block_cma_pending_blocks) << NV_BLOCK_RESERVE_ORDER;
++}
  #else
 +static inline unsigned long nv_block_cma_pages(void) { return 0; }
++static inline unsigned long nv_block_cma_held_pages(void) { return 0; }
++static inline unsigned long nv_block_cma_pending_pages(void) { return 0; }
  static inline struct page *nv_block_cma_alloc(void) { return NULL; }
  static inline NvBool nv_block_cma_owns(struct page *page) { return NV_FALSE; }
  static inline void nv_block_cma_free(struct page *block) { }
-@@ -1559,12 +1609,15 @@ static void nv_block_reserve_refill(struct work_struct *work)
+@@ -1663,12 +1745,15 @@ static void nv_block_reserve_refill(struct work_struct *work)
      NvBool added = NV_FALSE;
      NvBool buddy_failed = NV_FALSE;
  
@@ -206,7 +289,7 @@ index b1c6b55c..ca6be0bf 100644
          {
              block = alloc_pages(gfp, NV_BLOCK_RESERVE_ORDER);
              buddy_failed = (block == NULL);
-@@ -1615,15 +1668,15 @@ static void nv_block_reserve_refill(struct work_struct *work)
+@@ -1719,15 +1804,15 @@ static void nv_block_reserve_refill(struct work_struct *work)
      nv_block_reserve_retry_ms = 0;
  }
  
@@ -225,7 +308,7 @@ index b1c6b55c..ca6be0bf 100644
      {
          struct list_head *list = lists[i ^ (cma_first ? 1 : 0)];
  
-@@ -1653,7 +1706,7 @@ static struct page *nv_block_reserve_pop(NvBool cma_first, NvBool *cma)
+@@ -1757,7 +1842,7 @@ static struct page *nv_block_reserve_pop(NvBool cma_first, NvBool *cma)
   */
  static struct page *nv_block_reserve_take(int nid, gfp_t gfp, NvBool *cma)
  {
@@ -234,7 +317,7 @@ index b1c6b55c..ca6be0bf 100644
      struct page *page;
  
      if (block == NULL)
-@@ -1676,6 +1729,91 @@ static struct page *nv_block_reserve_take(int nid, gfp_t gfp, NvBool *cma)
+@@ -1780,6 +1865,91 @@ static struct page *nv_block_reserve_take(int nid, gfp_t gfp, NvBool *cma)
      return page;
  }
  
@@ -326,7 +409,7 @@ index b1c6b55c..ca6be0bf 100644
  static unsigned long
  nv_block_reserve_shrinker_count
  (
-@@ -1700,22 +1838,7 @@ nv_block_reserve_shrinker_scan
+@@ -1804,22 +1974,7 @@ nv_block_reserve_shrinker_scan
      struct shrink_control *sc
  )
  {
@@ -350,12 +433,17 @@ index b1c6b55c..ca6be0bf 100644
  
      if (blocks_freed == 0)
          return SHRINK_STOP;
-@@ -1766,16 +1889,15 @@ static void nv_block_reserve_init(void)
+@@ -1870,16 +2025,20 @@ static void nv_block_reserve_init(void)
  #endif
  
      nv_block_reserve_shrinker = shrinker;
 +    nv_block_reserve_base = target;
 +    nv_block_reserve_max = max(target, (nv_block_cma_pages() / 2) >> NV_BLOCK_RESERVE_ORDER);
++#if NV_BLOCK_RESERVE_CMA_SUPPORTED
++    // Unknown without zone_cma_pages(): then no limit, as before
++    if (nv_block_cma_pages() != 0)
++        nv_block_cma_max = (nv_block_cma_pages() / 2) >> NV_BLOCK_RESERVE_ORDER;
++#endif
      WRITE_ONCE(nv_block_reserve_target, target);
      nv_block_reserve_kick();
  }
@@ -370,7 +458,7 @@ index b1c6b55c..ca6be0bf 100644
      // First, so that no scan queues the worker after the cancel below
      if (nv_block_reserve_shrinker != NULL)
      {
-@@ -1787,25 +1909,22 @@ static void nv_block_reserve_destroy(void)
+@@ -1891,27 +2050,23 @@ static void nv_block_reserve_destroy(void)
          nv_block_reserve_shrinker = NULL;
      }
  
@@ -388,7 +476,9 @@ index b1c6b55c..ca6be0bf 100644
 -        else
 -            __free_pages(block, NV_BLOCK_RESERVE_ORDER);
 -    }
+-
 +    nv_block_reserve_release(ULONG_MAX, 0);
+     nv_block_cma_destroy();
  }
  
  /*
@@ -404,13 +494,13 @@ index b1c6b55c..ca6be0bf 100644
   */
  void nv_show_sysmem(struct seq_file *s)
  {
-@@ -1818,14 +1937,17 @@ void nv_show_sysmem(struct seq_file *s)
+@@ -1924,14 +2079,19 @@ void nv_show_sysmem(struct seq_file *s)
  
      seq_printf(s, "# pool node order pages uncached_limit_pages=%lu "
                 "used_cached_pages=%ld used_wc_pages=%ld used_uc_pages=%ld "
 -               "reserve_pages=%lu reserve_target_pages=%lu reserve_cma_pages=%lu\n",
 +               "reserve_pages=%lu reserve_target_pages=%lu reserve_cma_pages=%lu "
-+               "reserve_max_pages=%lu\n",
++               "reserve_max_pages=%lu cma_held_pages=%lu cma_pending_pages=%lu\n",
                 NV_UNCACHED_POOL_SUPPORTED ? limit_pages : 0UL,
                 atomic_long_read(&nv_sysmem_used_pages[NV_SYSMEM_CACHED]),
                 atomic_long_read(&nv_sysmem_used_pages[NV_SYSMEM_WC]),
@@ -420,11 +510,13 @@ index b1c6b55c..ca6be0bf 100644
 -               READ_ONCE(nv_block_reserve_cma_blocks) << NV_BLOCK_RESERVE_ORDER);
 +               READ_ONCE(nv_block_reserve_cma_blocks) << NV_BLOCK_RESERVE_ORDER,
 +               READ_ONCE(nv_block_reserve_target) != 0 ?
-+                   nv_block_reserve_max << NV_BLOCK_RESERVE_ORDER : 0UL);
++                   nv_block_reserve_max << NV_BLOCK_RESERVE_ORDER : 0UL,
++               nv_block_cma_held_pages(),
++               nv_block_cma_pending_pages());
  
      for_each_node_state(node_id, N_MEMORY)
      {
-@@ -1897,12 +2019,12 @@ void nv_destroy_page_pools(void)
+@@ -2003,12 +2163,12 @@ void nv_destroy_page_pools(void)
  
      mutex_lock(&nv_page_pools_lock);
  
@@ -440,7 +532,7 @@ index b1c6b55c..ca6be0bf 100644
      for_each_node_state(node_id, N_MEMORY)
      {
          for (order = 0; order <= NV_MAX_PAGE_ORDER; order++)
-@@ -2212,6 +2334,7 @@ static unsigned int nv_alloc_sysmem_blocks(
+@@ -2318,6 +2478,7 @@ static unsigned int nv_alloc_sysmem_blocks(
                        __GFP_NORETRY | __GFP_NOWARN;
      int nid = at->flags.node ? at->node_id : numa_mem_id();
      NvBool buddy_empty = NV_FALSE;
@@ -448,7 +540,7 @@ index b1c6b55c..ca6be0bf 100644
      unsigned int reserve_pages = 0;
      unsigned int cma_pages = 0;
      unsigned int i = first;
-@@ -2235,6 +2358,10 @@ static unsigned int nv_alloc_sysmem_blocks(
+@@ -2341,6 +2502,10 @@ static unsigned int nv_alloc_sysmem_blocks(
              page = nv_block_reserve_take(nid, block_gfp, &cma);
              if (page != NULL)
                  reserve_pages += 1U << order;
@@ -459,7 +551,7 @@ index b1c6b55c..ca6be0bf 100644
          }
  
          if (page == NULL)
-@@ -2270,11 +2397,19 @@ static unsigned int nv_alloc_sysmem_blocks(
+@@ -2376,11 +2541,19 @@ static unsigned int nv_alloc_sysmem_blocks(
                                 (NvU64)(i - first) * PAGE_SIZE);
  
      if (at->num_pages - i >= NV_SYSMEM_BLOCK_PAGES)
