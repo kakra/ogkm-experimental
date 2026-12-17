@@ -28,8 +28,9 @@ belong to; the series still has 184 patches.
 - 184: the arena allocates a block's bitmap and its xarray node with
   `GFP_NOWAIT`, as the pageblock itself, instead of `GFP_KERNEL`.
 
-Builds with `tools/check-series.sh --build` on 7.3.9; not yet installed
-and booted.
+Builds with `tools/check-series.sh --build` on 7.3.9. Installed and
+booted on the test system on 2026-12-17: the new header fields show, and
+no CMA block was deferred or lost; not yet run through a game.
 
 ### 2026-12-15: order-0 sysmem from whole pageblocks, reserve and arena (184)
 
