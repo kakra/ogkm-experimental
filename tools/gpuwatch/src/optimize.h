@@ -38,6 +38,10 @@ constexpr double kCapMatch = 0.05;
 // the frame time and below this utilization by its driver's count.
 constexpr double kHeadroomGpuShare = 0.60;
 constexpr double kHeadroomGpuUtil = 0.70;
+// Stalls with at least this many pages a second read back from swap
+// (1 MiB/s at 4 KiB) are the memory running short, else the disk; where
+// the rate is unknown, the longer of the memory and the I/O stall says.
+constexpr double kSwapInRam = 256;
 
 // --- over a window --------------------------------------------------------
 
@@ -90,6 +94,9 @@ struct Sample
     // system's), 0..1, and the major faults per second.
     double ioStall = NAN, memoryStall = NAN;
     double majorFaults = NAN;
+    // Pages per second read back from swap (FrameRecorder::Inputs), NaN
+    // unknown.
+    double swapIns = NAN;
     int frames = 0;                 // presented in the interval
     int spikes = 0;                 // of them at least kSpikeFactor × the median
 };
@@ -140,6 +147,7 @@ struct Figures
     double threadShare = NAN;
     double stallMedian = NAN;                       // 0..1
     double faultsMedian = NAN;                      // per second
+    double swapInsMedian = NAN;                     // pages per second
     double spikesPerMinute = NAN;
     double capFps = NAN;
     double jitterMedian = NAN;

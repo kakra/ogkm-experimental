@@ -198,6 +198,29 @@ private slots:
         QCOMPARE(sum.find(id::RamStalls)->figures.stallMedian, 0.3);
     }
 
+    void swapInsTellTheMemoryFromTheDisk()
+    {
+        // The rate decides over the stall shares where it is known.
+        std::vector<Sample> v;
+        append(v, 20, [](Sample &s) {
+            s.result.verdict = Verdict::Io;
+            s.memoryStall = 0.01;
+            s.ioStall = 0.3;
+            s.swapIns = 5000;
+        });
+        append(v, 20, [](Sample &s) {
+            s.result.verdict = Verdict::Io;
+            s.memoryStall = 0.3;
+            s.ioStall = 0.1;
+            s.swapIns = 10;
+        });
+        const Summary sum = analyze(v, display60());
+        QVERIFY(sum.find(id::RamStalls));
+        QCOMPARE(sum.find(id::RamStalls)->ns, 20 * kQuarter);
+        QCOMPARE(sum.find(id::RamStalls)->figures.swapInsMedian, 5000.0);
+        QCOMPARE(sum.find(id::IoStalls)->ns, 20 * kQuarter);
+    }
+
     void notesOfTheHardware()
     {
         std::vector<Sample> v;

@@ -27,8 +27,12 @@ that fell into that time.
 | `cpu-all` | the verdict is CPU · all cores (often shader compilation) |
 | `cpu-other` | the verdict is CPU · other load |
 | `cpu-throttled` | a CPU verdict while the CPU was throttled or at its power limit |
-| `ram-stalls` | the verdict is I/O / memory stalls and the memory stall is at least as long as the I/O stall |
-| `io-stalls` | the verdict is I/O / memory stalls and the I/O stall is the longer |
+| `ram-stalls` | the verdict is I/O / memory stalls with at least 256 pages a second (1 MiB/s) read back from swap; where that rate is unknown, with the memory stall at least as long as the I/O stall |
+| `io-stalls` | the verdict is I/O / memory stalls otherwise: files read from a slow disk |
+
+The swap-in rate is that of the application's cgroup where gpuwatch
+sees it (`memory.stat`: `workingset_refault_anon` and `zswpin`), else
+the system's (`/proc/vmstat`: `pswpin` and `zswpin`), read each sample.
 | `unsteady-cap` | the verdict is Unclear, the frames unsteady (P95 over 1.25 × median) and their median within 5 % of the frame time of the capped samples in the same window: a limiter that does not hold its value. The cap verdict itself needs steady frames. |
 
 Over a window only:

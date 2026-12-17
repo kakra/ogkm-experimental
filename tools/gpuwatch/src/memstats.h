@@ -36,9 +36,35 @@ struct VmStat
     uint64_t majorFaults = 0;       // pgmajfault
     uint64_t compactStall = 0;      // allocations that had to compact memory first
     uint64_t thpFallback = 0;       // thp_fault_fallback: no huge page for a fault
+    // Pages read back from swap: from a swap device (pswpin), from zswap
+    // (zswpin), and anonymous pages evicted lately and needed again
+    // (workingset_refault_anon). A cgroup's memory.stat has the same
+    // format, without pswpin.
+    uint64_t swapIn = 0, zswapIn = 0, refaultAnon = 0;
     bool ok = false;                // one of them found: the read worked
 };
 VmStat parseVmStat(const std::string &text);
+
+// Pages per second read back from swap, of a cgroup (memory.stat:
+// workingset_refault_anon and zswpin) or of the system (/proc/vmstat:
+// pswpin and zswpin): a game whose memory runs short reads its own pages
+// back, one whose disk is slow reads files.
+class SwapIns
+{
+public:
+    // file: a memory.stat (cgroup true) or /proc/vmstat; empty for none.
+    void setPath(std::string file, bool cgroup);
+    const std::string &path() const { return m_path; }
+    // The rate since the sample before; NaN on the first, without a file
+    // or where it cannot be read.
+    double sample(int64_t now_ns);
+
+private:
+    std::string m_path;
+    bool m_cgroup = false;
+    uint64_t m_last = 0;
+    int64_t m_lastNs = 0;
+};
 
 // Free blocks per order (2^order pages) of one zone in /proc/buddyinfo,
 // summed over the nodes; empty if the zone is missing.

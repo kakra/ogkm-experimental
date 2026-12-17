@@ -4,6 +4,7 @@
 #include <algorithm>
 
 #include <cstdlib>
+#include <fstream>
 #include <sstream>
 
 #include <unistd.h>
@@ -59,11 +60,45 @@ VmStat parseVmStat(const std::string &text)
             v.compactStall = value;
         else if (key == "thp_fault_fallback")
             v.thpFallback = value;
+        else if (key == "pswpin")
+            v.swapIn = value;
+        else if (key == "zswpin")
+            v.zswapIn = value;
+        else if (key == "workingset_refault_anon")
+            v.refaultAnon = value;
         else
             continue;
         v.ok = true;
     }
     return v;
+}
+
+void SwapIns::setPath(std::string file, bool cgroup)
+{
+    m_path = std::move(file);
+    m_cgroup = cgroup;
+    m_last = 0;
+    m_lastNs = 0;
+}
+
+double SwapIns::sample(int64_t now_ns)
+{
+    if (m_path.empty())
+        return NAN;
+    std::ifstream f(m_path);
+    std::stringstream text;
+    text << f.rdbuf();
+    const VmStat v = parseVmStat(text.str());
+    if (!f || !v.ok) {
+        m_lastNs = 0;
+        return NAN;
+    }
+    const uint64_t pages = v.zswapIn + (m_cgroup ? v.refaultAnon : v.swapIn);
+    const bool first = !m_lastNs || now_ns <= m_lastNs || pages < m_last;
+    const double rate = first ? NAN : double(pages - m_last) * 1e9 / double(now_ns - m_lastNs);
+    m_last = pages;
+    m_lastNs = now_ns;
+    return rate;
 }
 
 std::map<int, std::vector<uint64_t>> parseBuddyInfoNodes(const std::string &text, const std::string &zone)

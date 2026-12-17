@@ -4,6 +4,7 @@
 #include "bottleneck.h"
 #include "cpusensors.h"
 #include "frameclients.h"
+#include "memstats.h"
 #include "pressure.h"
 #include "seriesstore.h"
 #include "threadcpu.h"
@@ -108,6 +109,9 @@ public:
         double majorFaults = 0;     // per second, of all threads of the application
         bool cgroupSeen = false;    // the application's cgroup is in sight
         double stall = NAN;         // the larger of I/O and memory, %
+        // Pages per second read back from swap, of the application's
+        // cgroup where in sight, else of the system (memstats::SwapIns).
+        double swapIns = NAN;
         double gpuUtilization = NAN;    // of the GPU that renders, 0..1
         double vramShare = NAN;         // its video memory used, 0..1
         // VRAM allocations its driver refused in the last kVramRefusedNs,
@@ -154,6 +158,7 @@ private:
     ThreadCpu m_threadCpu;
     ThreadCpu::Result m_cpu;
     PressureSource m_ioCgroup, m_memoryCgroup, m_ioSystem, m_memorySystem, m_cpuCgroup, m_cpuSystem;
+    memstats::SwapIns m_swapIns;
     SystemCpu m_systemCpu;
     ::ProcessCpu m_processScan;
     std::vector<::ProcessCpu::Group> m_otherLoad;

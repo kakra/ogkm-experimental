@@ -94,7 +94,7 @@ std::string causeOf(const std::vector<const char *> &ids)
 Figures figuresOf(const std::string &fid, const std::vector<const Sample *> &held, int64_t heldNs)
 {
     Figures f;
-    std::vector<double> vram, gpuShare, util, busiest, stall, faults, jitter;
+    std::vector<double> vram, gpuShare, util, busiest, stall, faults, jitter, swapIns;
     double refused = 0;
     bool refusals = false;
     std::map<std::string, int> threads;
@@ -112,6 +112,7 @@ Figures figuresOf(const std::string &fid, const std::vector<const Sample *> &hel
                                    std::isnan(s->memoryStall) ? 0.0 : s->memoryStall);
         stall.push_back(std::isnan(s->ioStall) && std::isnan(s->memoryStall) ? NAN : st);
         faults.push_back(s->majorFaults);
+        swapIns.push_back(s->swapIns);
         jitter.push_back(s->jitter);
         if (!std::isnan(s->vramRefused)) {
             refused += s->vramRefused;
@@ -129,6 +130,7 @@ Figures figuresOf(const std::string &fid, const std::vector<const Sample *> &hel
     f.busiestMedian = median(busiest);
     f.stallMedian = median(stall);
     f.faultsMedian = median(faults);
+    f.swapInsMedian = median(swapIns);
     f.jitterMedian = median(jitter);
     if (fid == id::CpuThread && !threads.empty()) {
         const auto top = std::max_element(threads.begin(), threads.end(),
@@ -190,9 +192,12 @@ std::vector<const char *> sampleFindings(const Sample &s, double capMs)
     if (cpuVerdict(v) && (r.throttled || r.powerLimited))
         ids.push_back(id::CpuThrottled);
     if (v == Verdict::Io) {
-        // Memory stalls (reclaim, refaults, swap-in) at least as long as
-        // the I/O stalls: the memory runs short, not the disk is slow.
-        const bool memory = !std::isnan(s.memoryStall) && (std::isnan(s.ioStall) || s.memoryStall >= s.ioStall);
+        // Pages read back from swap: the memory runs short, not the disk
+        // is slow. Without the rate, memory stalls (reclaim, refaults) at
+        // least as long as the I/O stalls say the same.
+        const bool memory = !std::isnan(s.swapIns)
+                                ? s.swapIns >= kSwapInRam
+                                : !std::isnan(s.memoryStall) && (std::isnan(s.ioStall) || s.memoryStall >= s.ioStall);
         ids.push_back(memory ? id::RamStalls : id::IoStalls);
     }
     if (v == Verdict::Unclear && s.jitter > kUnsteadyJitter && !std::isnan(capMs)

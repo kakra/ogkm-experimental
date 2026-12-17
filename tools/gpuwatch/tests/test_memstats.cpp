@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+#include <QFile>
+#include <QTemporaryDir>
 #include <QTest>
 
 #include <cmath>
@@ -78,6 +80,38 @@ private slots:
         // A failed read: empty, or none of the counters.
         QVERIFY(!parseVmStat("").ok);
         QVERIFY(!parseVmStat("nr_free_pages 1\n").ok);
+    }
+
+    void countsSwapIns()
+    {
+        QTemporaryDir dir;
+        const QString stat = dir.filePath(QStringLiteral("memory.stat"));
+        auto write = [&](const char *text) {
+            QFile f(stat);
+            QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+            f.write(text);
+        };
+        // A cgroup: refaulted anonymous pages and zswap loads.
+        write("anon 1\nworkingset_refault_anon 100\nzswpin 50\nworkingset_refault_file 999\n");
+        SwapIns cgroup;
+        cgroup.setPath(stat.toStdString(), true);
+        QVERIFY(std::isnan(cgroup.sample(1'000'000'000)));
+        write("anon 1\nworkingset_refault_anon 300\nzswpin 150\nworkingset_refault_file 5000\n");
+        QCOMPARE(cgroup.sample(1'500'000'000), 600.0);
+        // The system: pswpin instead of the refaults.
+        write("pswpin 10\nzswpin 0\nworkingset_refault_anon 70\n");
+        SwapIns system;
+        system.setPath(stat.toStdString(), false);
+        system.sample(1'000'000'000);
+        // No time passed: no rate.
+        QVERIFY(std::isnan(system.sample(1'000'000'000)));
+        write("pswpin 20\nzswpin 5\nworkingset_refault_anon 900\n");
+        QCOMPARE(system.sample(2'000'000'000), 15.0);
+        // Gone: none.
+        QFile::remove(stat);
+        QVERIFY(std::isnan(system.sample(3'000'000'000)));
+        SwapIns none;
+        QVERIFY(std::isnan(none.sample(1)));
     }
 
     void parsesPerNode()

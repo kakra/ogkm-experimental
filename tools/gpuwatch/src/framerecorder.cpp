@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <unistd.h>
+
 FrameRecorder::FrameRecorder(const std::string &dir, const std::string &proc)
     : m_proc(proc)
     , m_clients(dir)
@@ -141,6 +143,10 @@ void FrameRecorder::restart()
     m_ioSystem.setPath(m_proc + "/pressure/io");
     m_memorySystem.setPath(m_proc + "/pressure/memory");
     m_cpuSystem.setPath(m_proc + "/pressure/cpu");
+    if (!cgroup.empty() && access((cgroup + "/memory.stat").c_str(), R_OK) == 0)
+        m_swapIns.setPath(cgroup + "/memory.stat", true);
+    else
+        m_swapIns.setPath(m_proc + "/vmstat", false);
     for (SeriesStore *store : {&m_gpuShare, &m_waitShare, &m_delay, &m_stall})
         *store = SeriesStore();
     for (SeriesStore &store : m_verdicts)
@@ -194,6 +200,7 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
     in.cpuCgroup = m_cpuCgroup.sample(now);
     in.cpuSystem = m_cpuSystem.sample(now);
     in.systemCores = m_systemCpu.sample();
+    in.swapIns = m_swapIns.sample(now);
     in.cores = m_systemCpu.cores();
     in.majorFaults = m_cpu.ok ? m_cpu.majorFaults : 0;
     in.cgroupSeen = !m_ioCgroup.path().empty();
