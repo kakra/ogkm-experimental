@@ -45,6 +45,13 @@ written, also covers everything gpuwatch had before.
 
 ### Changed
 
+- The README is short now: what gpuwatch is, a quick start and a
+  paragraph per topic with a link to its page under `docs/` (features,
+  data sources, clock event reasons, frame data, bottleneck, building,
+  usage, performance, compatibility and limitations). A new page states
+  gpuwatch's goals and scope, among them the systems it targets (one or
+  two GPUs, one NUMA node) and how it handles others.
+
 - The Memory page's Usage table is split into the groups System, GPU and
   NVIDIA driver, stacked in one table with their figures in the same
   columns, each under its heading. The NVIDIA driver's group folds away

@@ -8,7 +8,7 @@ sees the corrected value: gpuwatch, `sensors`, the desktop's system
 monitor and the board's own fan control.
 
 gpuwatch has no offset of its own for that reason. Its sensor file only
-names, hides and groups sensors (see [Data sources](../README.md#data-sources)).
+names, hides and groups sensors (see [Data sources](data-sources.md)).
 
 ## Offset or wrong type?
 

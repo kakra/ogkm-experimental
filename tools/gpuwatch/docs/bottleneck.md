@@ -1,0 +1,61 @@
+# Bottleneck
+
+The Bottleneck page (under Frames, with the same application choice) tells
+what limits the frame rate of the chosen application. Every sample it looks
+at the last second: the median frame time and its P95, the median wait of
+the presenting thread in acquire, present and fences, the median GPU time,
+and the busiest thread of the application with its run delay (time it was
+ready but waited for a core, from `schedstat`). The rules, in this order:
+
+| Verdict | Rule |
+|---|---|
+| GPU | The GPU was busy for at least 90 % of the frame time. Checked first: when the GPU works through the frame, the CPU side's waits are waits for it. Not where the GPU's highest clock is known (AMD, Intel), it ran below 80 % of it and its driver did not hold the clocks back (power, current, temperature): then it clocks down to a frame cap and the verdict is VSync / cap. The Steam Deck under a 40 fps cap was 86 % busy at 1040 of 1600 MHz. The threshold is a guess from that one measurement. |
+| I/O / memory stalls | The application's tasks stalled on I/O or memory for at least 10 % of the time (pressure stall information of its cgroup, `io.pressure` and `memory.pressure`), and the frames show it: the longest frame at least twice the median, or at least 50 major page faults a second. Before the cap rules, as stalls explain bad frames that a cap does not. Where the application's cgroup is out of sight (gpuwatch in another cgroup namespace, e.g. a container), the system's pressure (`/proc/pressure/`) stands in and the verdict gets a "?". |
+| VSync / cap | With vsync (FIFO), the presenting thread waits for at least 30 % of the frame time and the frames are steady (P95 at most 1.25 × median, no frame twice the median). Load beside it does not hold such frames back; when at least 4 threads of the application are busy (75 % of a core) or its tasks wait for cores, the verdict says "· CPU busy in background", e.g. during shader compilation that the game keeps up with. Also: steady frame times (P95 at most 1.1 × median) while the GPU stays below 75 % and no thread above 75 % of a core, e.g. a frame limiter in the game or in DXVK. |
+| CPU · all cores | The frames suffer (unsteady, or not at the cap), the application's tasks wait for a core for at least 20 % of the time (`cpu.pressure` of its cgroup), and the application itself used at least 60 % of the busy core time of the system (`/proc/stat`): it saturates all cores, e.g. shader compilation. With fewer cores the same load hits this sooner. |
+| CPU · *thread* | A thread of the application at 90 % of a core or more while the GPU stays below 75 %: one thread limits, the cores beside it have room. |
+| CPU · other load | As for all cores, but the busy core time is mostly other processes' (a build, a browser, a backup); without pressure information: the busiest thread waits for a core for at least 20 % of the time. Next to the verdict, the busiest other processes with the cores they used, grouped by name ("cc1plus ×12 5.2 cores"; kernel threads without their instance, "kworker"); the application and its child processes are left out. For that, gpuwatch reads the `stat` of every process once a second, only while this verdict holds. |
+| Unclear | None of these: sync stalls, shader compilation, I/O, a limiter that does not keep the frames steady, or a driver-bound application. |
+
+Where PipeWire had xruns in the last 10 s, a note beside the verdict
+says how many and of which nodes, orange-red if a driver's (the device
+ran dry), amber if only nodes it drives were late. It is not part of
+the verdict: an audio dropout while a game loads often comes with the
+frames' stall, but which caused which the rules cannot tell.
+
+Without GPU time (no measurement) the GPU rule cannot be checked and the
+verdict gets a "?". Threads of overlays and capture layers (MangoHud, obs-
+vkcapture, the Steam overlay, gpuwatch) are listed but never the busiest
+thread. The verdict shown is the most frequent of the last 2 s; one card
+charts the GPU share of the frame time and the busiest thread, with a thin
+bar of the verdicts over time under it (one colour each, older merged
+stretches stacked by their shares, the shares in its tooltip), a second card
+the waits (present wait and run delay), and a table lists the busiest
+threads, smoothed over 3 s and sorted lazily so rows only move when a thread
+stays ahead for 2 s; the thread that presents the frames has a light blue
+tint. The Core column names the CPU a thread last ran on, as P- or E-core
+on hybrid CPUs; a thread whose core was throttled for temperature is
+noted. A CPU verdict while the CPU throttles gets "· CPU throttled
+(thermal)", "(power limit)" or both: the package at its long or short term
+power limit (RAPL PL1/PL2, within 3 %) counts as the second reason; the
+verdict's tooltip gives the shares and the limits. Threads of the application at 90 % of a core or waiting
+20 % of the time for one show red, with their thread id; as all warnings on
+the Frames and Bottleneck pages, the colour stays at half strength for 5 s
+after the condition ended and then fades back over 2 s. A badge next to the
+application choice on the Frames page and on the Frames card of the overview
+shows the verdict; a click opens the page.
+
+The Waiting card also shows, in purple, the share of time the
+application's tasks stalled on I/O or memory, taken from the increase of
+the pressure totals per sample rather than the kernel's 10 s averages; its
+tooltip and the verdict's tooltip give the cgroup's and the system's values
+side by side. The thread table shows major page faults per second (reads
+from disk, e.g. of memory that was swapped out or of mapped files) and,
+where the kernel counts it (`sysctl kernel.task_delayacct=1`), the time
+each thread waited for block I/O.
+
+Limits: a thread that spins while it waits (some engines and drivers do)
+looks busy; with SMT two busy threads may share a core and both look below
+100 %; a GPU running at low clocks looks less busy than it would at full
+clocks, so with a limiter the GPU share is not what it would be without.
+The thresholds are constants in `src/bottleneck.h`.
