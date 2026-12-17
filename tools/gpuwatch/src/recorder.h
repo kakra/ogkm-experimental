@@ -4,6 +4,7 @@
 #include "audiochannel.h"
 #include "coolingchannel.h"
 #include "cpuchannel.h"
+#include "displayoutputs.h"
 #include "drivercounters.h"
 #include "fanchannel.h"
 #include "framerecorder.h"
@@ -57,6 +58,10 @@ public:
     DriverCounters &counters() { return m_counters; }
     const DriverCounters &counters() const { return m_counters; }
     const FrameRecorder &frames() const { return m_frames; }
+    // The display outputs' modes and VRR state; read once start() was
+    // called on it.
+    display::Outputs &display() { return m_display; }
+    const display::Outputs &display() const { return m_display; }
     // PipeWire's audio graph; empty until a source posts to it.
     AudioChannel &audio() { return m_audio; }
     const AudioChannel &audio() const { return m_audio; }
@@ -85,5 +90,6 @@ private:
     uint64_t m_vidmemFails = 0;
     bool m_haveVidmemFails = false;
     AudioChannel m_audio;
+    display::Outputs m_display;
     std::vector<std::unique_ptr<GpuChannel>> m_gpus;
 };

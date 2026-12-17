@@ -4310,6 +4310,8 @@ void GpuView::updateClients()
         QString tip = tr("Application: the Vulkan applications that presented with the gpuwatch layer");
         if (selected && !selected->swapchainText().empty())
             tip += QLatin1Char('\n') + tr("Swapchain: %1").arg(QString::fromStdString(selected->swapchainText()));
+        if (selected && !selected->ended)
+            tip += QLatin1Char('\n') + outputText(*selected);
         box->setToolTip(tip);
     }
     m_framesStack->setCurrentIndex(items.isEmpty() ? 0 : 1);
@@ -4494,6 +4496,17 @@ void GpuView::updateNotes()
                               tr("This page tells what limits the frame rate of a Vulkan application: the GPU, a "
                                  "thread on the CPU, vsync or a frame limiter. It needs the gpuwatch layer; see the "
                                  "Frames page."));
+}
+
+QString GpuView::outputText(const FrameClient &client) const
+{
+    const display::Snapshot outputs = m_recorder->display().latest();
+    const display::Match m = display::match(outputs, client.width, client.height);
+    if (m.index < 0)
+        return tr("Output: unknown (%1)").arg(QString::fromStdString(m.reason));
+    return tr("Output: %1 (%2)")
+        .arg(QString::fromStdString(display::describe(outputs.outputs[size_t(m.index)])),
+             QString::fromStdString(m.reason));
 }
 
 QComboBox *GpuView::newClientBox(QWidget *parent)

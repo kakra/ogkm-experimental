@@ -12,6 +12,14 @@ written, also covers everything gpuwatch had before.
 
 ### Added
 
+- gpuwatch reads the display outputs from DRM (libdrm, `/dev/dri/card*`
+  read-only, without becoming DRM master): each active output's mode,
+  its exact refresh rate, whether its monitor can do VRR and whether VRR
+  is on. It tells the output an application presents on (VRR on, else
+  the swapchain's size, else the only output) and names it in the
+  tooltip of the Frames page's application choice. Without libdrm or
+  read access the values stay unknown and the tooltip says why.
+
 - The Vulkan layer reports the colour space of a swapchain beside its
   size, present mode and format (frame data protocol version 2). The
   application choice of the Frames page names a colour space other than

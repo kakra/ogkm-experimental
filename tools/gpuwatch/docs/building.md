@@ -3,7 +3,8 @@
 Needs Qt 6 (Core, DBus, Gui, Widgets; Test for the tests), meson and ninja;
 the Vulkan headers for the layer (`-Dvulkan_layer=disabled` builds without
 it); libpipewire 0.3 for the audio graph (`-Dpipewire=disabled` builds
-without it). `-Dtests=false` leaves the tests out, e.g. for a package build. The
+without it); libdrm for the display outputs' refresh rate and VRR state
+(`-Dlibdrm=disabled` builds without it). `-Dtests=false` leaves the tests out, e.g. for a package build. The
 sidebar's test opens its window on Qt's `offscreen` platform, so the tests
 need no display.
 

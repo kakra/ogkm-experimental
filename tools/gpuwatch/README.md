@@ -15,8 +15,9 @@ targets in [Goals and scope](docs/goals.md).
 
 ## Quick start
 
-Needs Qt 6, meson and ninja; the Vulkan headers for the layer and
-libpipewire 0.3 for the audio page are optional.
+Needs Qt 6, meson and ninja; the Vulkan headers for the layer,
+libpipewire 0.3 for the audio page and libdrm for the display outputs
+are optional.
 
 ```sh
 cd tools/gpuwatch

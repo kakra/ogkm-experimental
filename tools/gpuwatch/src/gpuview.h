@@ -379,6 +379,9 @@ private:
     // Bottleneck page, kept in step.
     std::vector<QComboBox *> m_clientBoxes;
     QComboBox *newClientBox(QWidget *parent);
+    // "Output: DP-1, 2560×1440 at 165 Hz, VRR on (why that one)", or why
+    // the output an application presents on is not known.
+    QString outputText(const FrameClient &client) const;
     // Figures above the chart: 1 % and 0.1 % low, slowest frame, GPU time,
     // GPU max, busiest thread, application CPU, waiting for images.
     enum Kpi { Low1, Low01, Slowest, GpuTime, GpuMax, Busiest, ProcessCpu, Waiting };

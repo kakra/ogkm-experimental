@@ -309,6 +309,25 @@ B/Q, the graph's share of the quantum and the xruns since gpuwatch
 started, red for 10 s after an xrun. Long node names are shortened in
 the middle.
 
+The display outputs come from the kernel's DRM drivers, not from the
+compositor: every 2 s a thread of their own opens each `/dev/dri/card*`
+read-only and asks libdrm for the CRTCs and connectors (the connectors'
+current state, without probing the monitors). An output is a connected
+connector with an active CRTC; its refresh rate is computed from the
+mode's pixel clock and totals as the kernel does it, so 59.94 Hz is not
+rounded to 60. The connector property `vrr_capable` says whether the
+monitor can do VRR, the CRTC property `VRR_ENABLED` whether VRR is on
+now; KWin switches it on with its policy "automatic" only for a
+fullscreen game. gpuwatch does not become DRM master: where it would,
+on a card no compositor drives, it drops that at once. The cards belong
+to the group `video` on most systems, or the session's ACL gives access.
+
+The output an application presents on is, in this order: the one
+output with VRR on, the one whose mode has the swapchain's size, the
+only output there is; else it is unknown. The tooltip of the Frames
+page's application choice names the output with its refresh rate and
+VRR state and why it is that one, or why none could be told.
+
 Without a source, the parts that need it are left out and the rest works:
 
 - **No GPU source** (no GPU, a driver gpuwatch cannot read, or NVIDIA
@@ -321,3 +340,6 @@ Without a source, the parts that need it are left out and the rest works:
   fans and Video come from amdgpu instead.
 - **No PipeWire** (not built with libpipewire, not running, or without
   its profiler): no audio graph.
+- **No display outputs** (not built with libdrm, no read access to
+  `/dev/dri/card*`, or a driver without the VRR properties): refresh
+  rate and VRR stay unknown, never guessed; the tooltip says why.

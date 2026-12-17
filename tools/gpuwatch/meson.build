@@ -25,15 +25,21 @@ if pipewire_dep.found()
   pipewire_dep = declare_dependency(compile_args : '-DGPUWATCH_PIPEWIRE', dependencies : pipewire_dep)
 endif
 
+# The outputs' refresh rate and VRR state; without it they stay unknown.
+libdrm_dep = dependency('libdrm', required : get_option('libdrm'), include_type : 'system')
+if libdrm_dep.found()
+  libdrm_dep = declare_dependency(compile_args : '-DGPUWATCH_LIBDRM', dependencies : libdrm_dep)
+endif
+
 # Everything that does not need a window, so the tests can link it.
 core_lib = static_library('gpuwatch-core',
-  core_sources + files('src/activity.cpp', 'src/audiochannel.cpp', 'src/audioprofile.cpp', 'src/amdgpu.cpp', 'src/autopick.cpp', 'src/amdgpumetrics.cpp', 'src/bandfill.cpp', 'src/bottleneck.cpp', 'src/configlines.cpp', 'src/cooling.cpp', 'src/coolingchannel.cpp', 'src/cpuchannel.cpp', 'src/cpusensors.cpp', 'src/drivercounters.cpp', 'src/drmclients.cpp', 'src/efficiency.cpp', 'src/ema.cpp', 'src/fanchannel.cpp', 'src/frameclients.cpp',
+  core_sources + files('src/activity.cpp', 'src/audiochannel.cpp', 'src/audioprofile.cpp', 'src/amdgpu.cpp', 'src/autopick.cpp', 'src/amdgpumetrics.cpp', 'src/bandfill.cpp', 'src/bottleneck.cpp', 'src/configlines.cpp', 'src/cooling.cpp', 'src/coolingchannel.cpp', 'src/cpuchannel.cpp', 'src/cpusensors.cpp', 'src/displayoutputs.cpp', 'src/drivercounters.cpp', 'src/drmclients.cpp', 'src/efficiency.cpp', 'src/ema.cpp', 'src/fanchannel.cpp', 'src/frameclients.cpp',
         'src/framerecorder.cpp', 'src/framering.cpp', 'src/gpuchannel.cpp', 'src/gpudevices.cpp', 'src/gridcolumns.cpp', 'src/gpuinfo.cpp', 'src/gpuquantity.cpp', 'src/hwmon.cpp', 'src/intelgpu.cpp', 'src/labelmode.cpp', 'src/memorychannel.cpp', 'src/memstats.cpp', 'src/pagerefresh.cpp',
         'src/nvml.cpp', 'src/pcilink.cpp', 'src/pressure.cpp', 'src/proccounters.cpp', 'src/recorder.cpp',
         'src/seriesstore.cpp', 'src/settingsundo.cpp', 'src/statusfit.cpp', 'src/systemfans.cpp', 'src/thermalresistance.cpp', 'src/threadcpu.cpp', 'src/timeaxis.cpp', 'src/timerange.cpp', 'src/trend.cpp', 'src/videoranking.cpp', 'src/wallclock.cpp', 'src/windowplacement.cpp'),
   include_directories : include_directories('layer'),
-  dependencies : [dl_dep, pipewire_dep])
-core_dep = declare_dependency(link_with : core_lib, dependencies : [dl_dep, pipewire_dep],
+  dependencies : [dl_dep, pipewire_dep, libdrm_dep])
+core_dep = declare_dependency(link_with : core_lib, dependencies : [dl_dep, pipewire_dep, libdrm_dep],
   include_directories : include_directories('src', 'layer'))
 
 moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/gpuview.h', 'src/mainwindow.h', 'src/nvmlworker.h',
