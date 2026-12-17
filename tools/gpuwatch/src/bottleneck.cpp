@@ -50,15 +50,16 @@ Result rules(const Input &in)
         const double memory = cgroup ? in.memoryStall : in.systemMemoryStall;
         const double stall = std::max(std::isnan(io) ? 0.0 : io, std::isnan(memory) ? 0.0 : memory);
         const bool hit = (!std::isnan(in.spike) && in.spike >= kSpike)
-                         || (!std::isnan(in.majorFaults) && in.majorFaults >= kFaultBurst);
+                         || (!std::isnan(in.majorFaults) && in.majorFaults >= kFaultBurst)
+                         || in.frameMs >= kSlowFrameMs;
         if (stall >= kStallShare && hit) {
             r.verdict = Verdict::Io;
             r.systemWide = !cgroup;
             r.certain = cgroup;
             r.rule = cgroup ? "the application's tasks stall on I/O or memory for at least 10 % of the "
-                              "time, with frames twice the median or major page faults"
+                              "time, with frames twice the median, frames of 100 ms or more, or major page faults"
                             : "the system stalls on I/O or memory for at least 10 % of the time, with "
-                              "frames twice the median or major page faults";
+                              "frames twice the median, frames of 100 ms or more, or major page faults";
             return r;
         }
     }

@@ -29,6 +29,10 @@ written, also covers everything gpuwatch had before.
 
 ### Fixed
 
+- The I/O / memory stalls verdict also takes a median frame time of
+  100 ms or more as a sign that the stalls hit the frames. At a few
+  frames a second every frame is slow, so none was twice the median.
+
 - The I/O / memory stalls verdict counts the major page faults of all
   threads of the application, not only of the 16 busiest: a thread that
   waits for pages from disk uses little CPU time and was rarely among

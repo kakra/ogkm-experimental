@@ -59,6 +59,9 @@ constexpr double kStallShare = 0.10;
 // this many major page faults a second: the stalls hit the frames.
 constexpr double kSpike = 2.0;
 constexpr double kFaultBurst = 50.0;
+// … or with a median frame time this long: where every frame is slow (a
+// few frames a second while the game thrashes), none is twice the median.
+constexpr double kSlowFrameMs = 100.0;
 
 enum class Verdict { None, Cap, Gpu, Cpu, Contention, Unclear, Io, CpuAll };
 

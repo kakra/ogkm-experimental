@@ -226,6 +226,16 @@ private slots:
         in.ioStall = 0.0;
         in.memoryStall = 0.12;
         QCOMPARE(int(classify(in).verdict), int(Verdict::Io));
+        // So do slow frames, where each one is slow and none stands out
+        // (a few frames a second while the game thrashes).
+        in.majorFaults = 0;
+        QVERIFY(classify(in).verdict != Verdict::Io);
+        in.frameMs = 400;
+        in.blockedMs = 0;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Io));
+        in.frameMs = base().frameMs;
+        in.blockedMs = base().blockedMs;
+        in.majorFaults = 80;
         // Below 10 % no.
         in.memoryStall = 0.09;
         QVERIFY(classify(in).verdict != Verdict::Io);
