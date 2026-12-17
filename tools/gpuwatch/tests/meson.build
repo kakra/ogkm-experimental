@@ -19,6 +19,14 @@ if pipewire_dep.found()
       dependencies : [qt6_test_dep, core_dep]))
 endif
 
+# The catalog of the Optimize page, the file the resource is built from.
+src = files('test_catalog.cpp')
+test('catalog',
+  executable('test_catalog',
+    src, qt6.compile_moc(sources : src, dependencies : qt6_test_dep),
+    cpp_args : ['-DCATALOG_FILE="@0@"'.format(meson.project_source_root() / 'data' / 'optimize-catalog.json')],
+    dependencies : [qt6_test_dep, core_dep]))
+
 # The KWin script also runs in node against a stand-in for KWin's API,
 # where node is installed.
 node = find_program('node', 'nodejs', required : false)

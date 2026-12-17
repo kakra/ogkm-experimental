@@ -66,3 +66,46 @@ it held for half of the last 10 s and off once it held for less than
 headroom are on while the 60 s window has them.
 
 The thresholds are constants in `src/optimize.h`.
+
+## Options
+
+The options come from a catalog, `data/optimize-catalog.json`, built
+into gpuwatch as a resource. Each option has an ID, a text to lower the
+setting and one to raise it (either may be missing: anisotropic
+filtering is never lowered), what it takes load from (GPU, VRAM, CPU),
+its typical gain and visual cost in three steps each, whether it was
+tried on the test system, its source and the findings it helps.
+Options are sorted by gain against visual cost, so "much gain, hardly
+visible" comes first; untried ones come after the others and are
+marked. Hints (shader pre-caching, closing programs, cooling) follow the
+settings of their finding; hints without one are notes.
+
+Conditions (`when`) narrow an option down: the GPU's vendor and name,
+the swapchain's height, the frame rates of the window, findings that
+must or must not hold, no active frame cap. That is how the upscaler
+follows the GPU (DLSS on NVIDIA RTX, FSR or XeSS on older NVIDIA cards,
+FSR on AMD, XeSS on Intel Arc, from 1440p on, before lowering the
+render resolution), how frame generation is only suggested where the
+frames are GPU-bound, the base frame rate is nearly always 60 or more
+and the VRAM has room (and advised against while it is full), and how
+Reflex 2 only appears as a note on RTX cards from 70 fps without a cap.
+Frame generation and Reflex 2 could not be tried on the test system.
+
+**Raising.** Where there is room, the same catalog is read the other
+way: only options that take load from the resources with room alone,
+the most visible at the least cost first. With room in the VRAM only
+that is texture quality.
+
+**Frame cap.** The value is computed: a little below the frame rate the
+game holds nearly always (its 5th percentile), or one step below a cap
+that does not hold. Without VRR only a whole divisor of the refresh
+rate (144 Hz: 72, 48, 36), as other values come at uneven distances;
+with VRR a multiple of 5 at least 3 fps below the refresh rate, so VRR
+stays on. Never below 30; below 60 the page says that this is few for
+fast games. Without a known refresh rate as for 60 Hz.
+
+**Format and overlays.** The file has a format version (`format`);
+another version is not read. A second catalog of the same format can
+overlay the built-in one: options with the same ID replace it, new
+ones are added. That is meant for catalogs per game later, downloaded
+only on request.

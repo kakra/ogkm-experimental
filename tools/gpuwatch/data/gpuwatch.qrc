@@ -8,5 +8,6 @@
     <file alias="emblem-amd.png">assets/icon-red.png</file>
     <file alias="emblem-intel.png">assets/icon-blue.png</file>
     <file alias="emblem-nvidia.png">assets/icon-green.png</file>
+    <file alias="optimize/catalog.json">optimize-catalog.json</file>
   </qresource>
 </RCC>

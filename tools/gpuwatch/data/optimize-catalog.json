@@ -1,0 +1,576 @@
+{
+  "format": 1,
+  "name": "gpuwatch default",
+  "options": [
+    {
+      "id": "preset-lower",
+      "text": "Graphics preset one step lower",
+      "affects": [
+        "GPU",
+        "VRAM",
+        "CPU"
+      ],
+      "gain": 3,
+      "visual": 2,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": []
+    },
+    {
+      "id": "shadows",
+      "text": "Shadows from Ultra to High",
+      "raise": "Shadows from High to Ultra",
+      "affects": [
+        "GPU",
+        "VRAM"
+      ],
+      "gain": 2,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound",
+        "vram-full"
+      ]
+    },
+    {
+      "id": "shadow-resolution",
+      "text": "Shadow resolution or cascades lower",
+      "raise": "Shadow resolution or cascades higher",
+      "affects": [
+        "VRAM",
+        "GPU"
+      ],
+      "gain": 2,
+      "visual": 2,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "vram-full",
+        "gpu-bound"
+      ]
+    },
+    {
+      "id": "volumetrics",
+      "text": "Volumetric fog and clouds one step lower",
+      "raise": "Volumetric fog and clouds one step higher",
+      "affects": [
+        "GPU"
+      ],
+      "gain": 3,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound"
+      ]
+    },
+    {
+      "id": "upscaler-dlss",
+      "text": "DLSS Quality instead of native resolution",
+      "raise": "DLAA or native resolution instead of DLSS",
+      "affects": [
+        "GPU",
+        "VRAM"
+      ],
+      "gain": 3,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound",
+        "vram-full"
+      ],
+      "when": {
+        "vendor": "nvidia",
+        "gpuName": [
+          "RTX"
+        ],
+        "minHeight": 1440
+      }
+    },
+    {
+      "id": "upscaler-fsr-xess-nvidia",
+      "text": "FSR or XeSS Quality instead of native resolution",
+      "raise": "Native resolution instead of the upscaler",
+      "affects": [
+        "GPU",
+        "VRAM"
+      ],
+      "gain": 3,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound",
+        "vram-full"
+      ],
+      "when": {
+        "vendor": "nvidia",
+        "notGpuName": [
+          "RTX"
+        ],
+        "minHeight": 1440
+      }
+    },
+    {
+      "id": "upscaler-fsr",
+      "text": "FSR Quality instead of native resolution (FSR 4 on Radeon RX 9000), or XeSS",
+      "raise": "Native resolution or FSR native AA instead of the upscaler",
+      "affects": [
+        "GPU",
+        "VRAM"
+      ],
+      "gain": 3,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound",
+        "vram-full"
+      ],
+      "when": {
+        "vendor": "amd",
+        "minHeight": 1440
+      }
+    },
+    {
+      "id": "upscaler-xess",
+      "text": "XeSS Quality instead of native resolution",
+      "raise": "XeSS native AA or native resolution instead of the upscaler",
+      "affects": [
+        "GPU",
+        "VRAM"
+      ],
+      "gain": 3,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound",
+        "vram-full"
+      ],
+      "when": {
+        "vendor": "intel",
+        "gpuName": [
+          "Arc"
+        ],
+        "minHeight": 1440
+      }
+    },
+    {
+      "id": "upscaler-fsr-intel",
+      "text": "FSR Quality instead of native resolution",
+      "raise": "Native resolution instead of the upscaler",
+      "affects": [
+        "GPU",
+        "VRAM"
+      ],
+      "gain": 3,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound",
+        "vram-full"
+      ],
+      "when": {
+        "vendor": "intel",
+        "notGpuName": [
+          "Arc"
+        ],
+        "minHeight": 1440
+      }
+    },
+    {
+      "id": "upscaler-step",
+      "text": "Upscaler one step down (Quality to Balanced or Performance)",
+      "raise": "Upscaler one step up (Balanced to Quality)",
+      "affects": [
+        "GPU",
+        "VRAM"
+      ],
+      "gain": 3,
+      "visual": 2,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound"
+      ]
+    },
+    {
+      "id": "render-scale",
+      "text": "Render resolution or render scale lower (without an upscaler)",
+      "raise": "Render scale back to 100 %",
+      "affects": [
+        "GPU",
+        "VRAM"
+      ],
+      "gain": 3,
+      "visual": 3,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound",
+        "vram-full"
+      ]
+    },
+    {
+      "id": "raytracing",
+      "text": "Ray tracing off or one step lower",
+      "raise": "Ray tracing on or one step higher",
+      "affects": [
+        "GPU",
+        "VRAM",
+        "CPU"
+      ],
+      "gain": 3,
+      "visual": 2,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound",
+        "vram-full"
+      ]
+    },
+    {
+      "id": "ambient-occlusion",
+      "text": "Ambient occlusion from Ultra to High, or SSAO instead of HBAO+",
+      "raise": "Ambient occlusion one step higher",
+      "affects": [
+        "GPU"
+      ],
+      "gain": 2,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound"
+      ]
+    },
+    {
+      "id": "reflections",
+      "text": "Screen-space reflections lower",
+      "raise": "Screen-space reflections higher",
+      "affects": [
+        "GPU"
+      ],
+      "gain": 2,
+      "visual": 2,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound"
+      ]
+    },
+    {
+      "id": "msaa",
+      "text": "MSAA off, TAA or the upscaler's anti-aliasing instead",
+      "affects": [
+        "GPU",
+        "VRAM"
+      ],
+      "gain": 3,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound",
+        "vram-full"
+      ]
+    },
+    {
+      "id": "textures",
+      "text": "Texture quality one step lower",
+      "raise": "Texture quality one step higher",
+      "affects": [
+        "VRAM"
+      ],
+      "gain": 3,
+      "visual": 2,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "vram-full",
+        "ram-stalls"
+      ]
+    },
+    {
+      "id": "anisotropic",
+      "raise": "Anisotropic filtering at 16×",
+      "affects": [
+        "GPU"
+      ],
+      "gain": 1,
+      "visual": 3,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": []
+    },
+    {
+      "id": "frame-generation-off",
+      "text": "Frame generation off (it needs VRAM and adds latency)",
+      "affects": [
+        "VRAM"
+      ],
+      "gain": 2,
+      "visual": 1,
+      "verified": false,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "vram-full"
+      ]
+    },
+    {
+      "id": "frame-generation-on",
+      "text": "Frame generation on: the base frame rate stays above 60 fps",
+      "affects": [
+        "GPU"
+      ],
+      "gain": 3,
+      "visual": 1,
+      "verified": false,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound"
+      ],
+      "when": {
+        "minLowFps": 60,
+        "allFindings": [
+          "gpu-bound"
+        ],
+        "noFindings": [
+          "vram-full",
+          "vram-tight"
+        ]
+      }
+    },
+    {
+      "id": "view-distance",
+      "text": "View or LOD distance lower",
+      "raise": "View or LOD distance higher",
+      "affects": [
+        "CPU",
+        "GPU"
+      ],
+      "gain": 3,
+      "visual": 2,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "cpu-thread"
+      ]
+    },
+    {
+      "id": "vegetation",
+      "text": "Vegetation and grass density lower",
+      "raise": "Vegetation and grass density higher",
+      "affects": [
+        "CPU",
+        "GPU"
+      ],
+      "gain": 2,
+      "visual": 2,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "cpu-thread"
+      ]
+    },
+    {
+      "id": "crowds",
+      "text": "NPC, traffic and crowd density lower",
+      "raise": "NPC, traffic and crowd density higher",
+      "affects": [
+        "CPU"
+      ],
+      "gain": 3,
+      "visual": 2,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "cpu-thread"
+      ]
+    },
+    {
+      "id": "physics",
+      "text": "Physics, particle and destruction detail lower",
+      "raise": "Physics, particle and destruction detail higher",
+      "affects": [
+        "CPU"
+      ],
+      "gain": 2,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "cpu-thread"
+      ]
+    },
+    {
+      "id": "shadow-distance",
+      "text": "Shadow distance lower (fewer draw calls)",
+      "raise": "Shadow distance higher",
+      "affects": [
+        "CPU"
+      ],
+      "gain": 2,
+      "visual": 2,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "cpu-thread"
+      ]
+    },
+    {
+      "id": "post-effects",
+      "text": "Motion blur, depth of field and chromatic aberration off (often wanted anyway)",
+      "affects": [
+        "GPU"
+      ],
+      "gain": 1,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-bound"
+      ]
+    },
+    {
+      "id": "frame-cap",
+      "text": "Frame cap at {fps} fps: the game's limiter, else dxgi.maxFrameRate of DXVK/VKD3D-Proton or fps_limit of MangoHud",
+      "affects": [
+        "GPU",
+        "CPU"
+      ],
+      "gain": 2,
+      "visual": 1,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "stutter",
+        "unsteady-cap",
+        "gpu-power",
+        "gpu-thermal"
+      ],
+      "frameCap": true
+    },
+    {
+      "id": "cpu-thread-resolution",
+      "text": "Resolution and upscaler do not help here: settings that load the GPU cost no frames while one thread limits",
+      "note": true,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "cpu-thread"
+      ]
+    },
+    {
+      "id": "cpu-all-shaders",
+      "text": "Mostly shader compilation: let Steam pre-cache shaders; a scene compiles them the first time it is shown",
+      "note": true,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "cpu-all"
+      ]
+    },
+    {
+      "id": "cpu-other-close",
+      "text": "Close or pause the programs that take the CPU",
+      "note": true,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "cpu-other"
+      ]
+    },
+    {
+      "id": "ram-short",
+      "text": "Too little RAM for this combination: close large programs; VRAM that overflows lands in RAM",
+      "note": true,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "ram-stalls"
+      ]
+    },
+    {
+      "id": "io-disk",
+      "text": "Put the game on an SSD; a lower texture streaming pool reads less",
+      "note": true,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "io-stalls"
+      ]
+    },
+    {
+      "id": "vram-others",
+      "text": "Close programs that hold VRAM, or turn off hardware acceleration in the browser",
+      "note": true,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "vram-full",
+        "vram-tight"
+      ]
+    },
+    {
+      "id": "gpu-power-limit",
+      "text": "The GPU runs at its power limit: a frame cap or lower settings save power",
+      "note": true,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-power"
+      ]
+    },
+    {
+      "id": "gpu-cooling",
+      "text": "The GPU throttles for temperature: check dust and fan curve; a frame cap lowers power and heat",
+      "note": true,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "gpu-thermal"
+      ]
+    },
+    {
+      "id": "cpu-cooling",
+      "text": "The CPU throttles: check its cooling and power limits",
+      "note": true,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "cpu-throttled"
+      ]
+    },
+    {
+      "id": "stutter-shaders",
+      "text": "Spikes without a clear cause are often shader compilation: let Steam pre-cache shaders",
+      "note": true,
+      "verified": true,
+      "source": "experience over many games, not measured",
+      "findings": [
+        "stutter"
+      ]
+    },
+    {
+      "id": "reflex-2",
+      "text": "Reflex 2 Frame Warp (RTX, few games yet) is recommended from about 70 fps without a cap; it does not work together with DLSS frame generation, and how it behaves under Proton is not known",
+      "note": true,
+      "verified": false,
+      "source": "experience over many games, not measured",
+      "findings": [],
+      "when": {
+        "vendor": "nvidia",
+        "gpuName": [
+          "RTX"
+        ],
+        "minMedianFps": 70,
+        "noCap": true
+      }
+    }
+  ]
+}
