@@ -17,7 +17,7 @@ vkd3d-proton) after the 2.5 game update and after the reboot into the series
 
 The game hung on the GPU after the shader compile phase and was killed by
 hand. No vkd3d-proton error, no device lost, no segfault, no flip timeout. The
-first Xid on this system since the journal started (2026-09-14). Game
+first Xid on the [test system](../docs/system.md) since the journal started (2026-09-14). Game
 settings: DLSS Ultra Performance, ray tracing on (no path tracing), Reflex
 enabled + boost, no frame generation.
 

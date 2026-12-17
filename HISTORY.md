@@ -918,7 +918,7 @@ First export of the series as it ran on the test system since 2026-10-26.
 ### 2026-10-26: VA space partial unmaps, flip events, log cleanup (patches 4, 40, 41)
 
 - 40: upstream PR [#1483][pr-1483]. Built and installed; the `gpu_vaspace.c`
-  asserts it targets still appear on this system (`analysis/README.md`).
+  asserts it targets still appear on the test system (`analysis/README.md`).
 - 41: drop a duplicate newline from the infoframe log message (introduced in
   615.71.09).
 - 4: flips whose vblank started during applyModeSetConfig() were reported one
