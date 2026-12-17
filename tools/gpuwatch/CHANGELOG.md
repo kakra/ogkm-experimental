@@ -131,6 +131,11 @@ written, also covers everything gpuwatch had before.
   rows VRAM total and RAM total are gone: they never change, and the
   Memory card's header shows both.
 
+- The Vulkan layer's manifest declares API version 1.4: the loader no
+  longer warns that the layer is older than an application that asks
+  for Vulkan 1.4. The layer hooks only entry points that exist before
+  1.4 and passes everything else through.
+
 ## 2026-12-16
 
 ### Added
