@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #include "threadcpu.h"
 
+#include "bottleneck.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cctype>
@@ -266,7 +268,7 @@ ThreadCpu::Result ThreadCpu::sample()
     return r;
 }
 
-void ThreadRanking::update(int64_t now_ns, const std::vector<ThreadCpu::Use> &uses)
+void ThreadRanking::update(int64_t now_ns, const std::vector<ThreadCpu::Use> &uses, bool judged)
 {
     const double dt = m_last ? double(now_ns - m_last) / 1e9 : 0;
     m_last = now_ns;
@@ -296,6 +298,8 @@ void ThreadRanking::update(int64_t now_ns, const std::vector<ThreadCpu::Use> &us
         it->processor = u.processor;
         it->seen = now_ns;
     }
+    if (judged)
+        updateShare(dt, uses);
     m_rows.erase(std::remove_if(m_rows.begin(), m_rows.end(),
                                 [&](const Row &r) { return now_ns - r.seen > kGone; }),
                  m_rows.end());
@@ -314,6 +318,35 @@ void ThreadRanking::update(int64_t now_ns, const std::vector<ThreadCpu::Use> &us
             below.aheadSince = 0;
             std::swap(m_rows[i - 1], m_rows[i]);
         }
+    }
+}
+
+void ThreadRanking::updateShare(double dt, const std::vector<ThreadCpu::Use> &uses)
+{
+    // Which threads limit in this sample: the busiest own one if it holds
+    // a core, and those within the margin of it, each a part.
+    double top = -1;
+    for (const ThreadCpu::Use &u : uses) {
+        if (!u.foreign && u.cpu > top)
+            top = u.cpu;
+    }
+    std::vector<int> limiting;
+    if (top >= bottleneck::kThreadBusy) {
+        for (const ThreadCpu::Use &u : uses) {
+            if (!u.foreign && u.cpu >= top - kMargin)
+                limiting.push_back(u.tid);
+        }
+    }
+    // Every sample of equal weight, the older ones fading with kShareTau;
+    // the weight of all samples divides, so the first ones are not drawn
+    // towards 0 and a row that joined later counts the samples before it
+    // as ones it did not limit (it was not among the busiest then).
+    const double keep = std::exp(-dt / kShareTau);
+    m_shareWeight = m_shareWeight * keep + 1;
+    for (Row &r : m_rows) {
+        const bool limits = std::find(limiting.begin(), limiting.end(), r.tid) != limiting.end();
+        r.shareSum = r.shareSum * keep + (limits ? 1.0 / double(limiting.size()) : 0.0);
+        r.busiestShare = 100 * r.shareSum / m_shareWeight;
     }
 }
 

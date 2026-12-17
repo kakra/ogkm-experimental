@@ -47,7 +47,15 @@ threads, smoothed over 3 s and sorted lazily so rows only move when a thread
 stays ahead for 2 s; the thread that presents the frames has a light blue
 tint. The Core column names the CPU a thread last ran on, as P- or E-core
 on hybrid CPUs; a thread whose core was throttled for temperature is
-noted. A CPU verdict while the CPU throttles gets "· CPU throttled
+noted. The Busiest column gives the share of the last 30 s with frames
+(exponentially weighted, each sample the same weight) in which the thread
+was the busiest of the application at 90 % of a core or more, the rule of
+the verdict "CPU · *thread*"; threads within 5 points of it share such a
+sample, overlays get none, and samples in a gap without frames do not
+count. The column adds up to at most 100 %, the rest is the time no thread
+held a core. One thread with most of it is where the frames wait; a share
+spread over several threads means the limit moves between them, and
+speeding up one of them helps little. A CPU verdict while the CPU throttles gets "· CPU throttled
 (thermal)", "(power limit)" or both: the package at its long or short term
 power limit (RAPL PL1/PL2, within 3 %) counts as the second reason; the
 verdict's tooltip gives the shares and the limits. Threads of the application at 90 % of a core or waiting

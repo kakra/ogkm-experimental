@@ -4684,14 +4684,21 @@ void GpuView::buildBottleneckPage()
 
     // The busiest threads right now, in the style of the detail pages'
     // statistics, on the page under the cards.
-    m_threadTable = new ProcessTable({tr("Thread"), tr("TID"), tr("Core"), tr("CPU (% of a core)"), tr("Run delay (%)"),
-                                      tr("Major faults (/s)"), tr("I/O wait (%)"), QString()},
+    m_threadTable = new ProcessTable({tr("Thread"), tr("TID"), tr("Core"), tr("CPU (% of a core)"),
+                                      tr("Busiest (% of 30 s)"), tr("Run delay (%)"), tr("Major faults (/s)"),
+                                      tr("I/O wait (%)"), QString()},
                                      tr("The application's busiest threads, smoothed over 3 s. The thread that "
                                         "presents the frames is tinted blue; threads of the application that hold "
-                                        "a core or wait for one show red."),
+                                        "a core or wait for one show red.\n"
+                                        "Busiest: the share of the last 30 s with frames in which the thread was "
+                                        "the busiest of the application at 90 % of a core or more, so what "
+                                        "limited; threads within 5 points of it share the time, overlays get "
+                                        "none. The rest to 100 % is the time no thread held a core: one thread "
+                                        "with most of it is where the frames wait, a share spread over several "
+                                        "threads is a limit that moves between them."),
                                      content);
     m_threadTable->reserveRowTints();
-    m_threadTable->setColumnAlignment(7, Qt::AlignLeft);    // the notes
+    m_threadTable->setColumnAlignment(8, Qt::AlignLeft);    // the notes
     m_threadTable->setRows(std::vector<QStringList>(kTableRows));
     col->addWidget(m_threadTable);
     m_bottleneckStack->addWidget(content);
@@ -4887,7 +4894,7 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
         if (ended && r == 0)
             notes << tr("as the run ended");
         cells[r] = {QString::fromStdString(u->name), QString::number(u->tid), core, number(u->cpu, 1),
-                    number(u->delay, 1), number(u->majorFaults, 0), number(u->ioWait, 1),
+                    number(u->busiestShare, 0), number(u->delay, 1), number(u->majorFaults, 0), number(u->ioWait, 1),
                     notes.join(QStringLiteral(" · "))};
         m_threadTable->setRowTint(r, presents ? tint : QColor());
         if (ended) {
@@ -4917,5 +4924,5 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
         it = listed ? std::next(it) : m_threadGlow.erase(it);
     }
     // The I/O wait column only with delay accounting.
-    m_threadTable->setColumnVisible(6, m_frameRecorder->hasIoWait());
+    m_threadTable->setColumnVisible(7, m_frameRecorder->hasIoWait());
 }

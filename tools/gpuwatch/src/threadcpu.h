@@ -110,10 +110,19 @@ private:
 // few seconds, and rows that keep their places. A thread moves up past the
 // one above it only once it is ahead by kMargin points for kHold; new
 // threads join at the bottom, threads not seen for kGone leave.
+//
+// For each thread also its share of the samples in which it was what
+// limits: the busiest own thread at bottleneck::kThreadBusy or more of a
+// core (the rule of the verdict "CPU · thread"), over a
+// longer window (kShareTau), every sample of equal weight. Threads within
+// kMargin points of the busiest share such a sample; overlays never get
+// one. The shares add up to at most 100 %: the rest is the time no thread
+// of the application held a core.
 class ThreadRanking
 {
 public:
     static constexpr double kTau = 3.0;         // s, smoothing
+    static constexpr double kShareTau = 30.0;   // s, smoothing of the share
     static constexpr double kMargin = 5.0;      // percentage points
     static constexpr int64_t kHold = 2'000'000'000LL;
     static constexpr int64_t kGone = 2'000'000'000LL;
@@ -128,18 +137,32 @@ public:
         double ioWait = NAN;    // smoothed, %
         bool foreign = false;
         int processor = -1;     // the CPU it last ran on
+        // Share of the samples it was what limits, %, NaN before the
+        // first sample.
+        double busiestShare = NAN;
+        double shareSum = 0;    // its weighted samples, 0..1 each
         int64_t aheadSince = 0; // since when it is ahead of the row above
         int64_t seen = 0;
     };
 
-    void update(int64_t now_ns, const std::vector<ThreadCpu::Use> &uses);
-    void clear() { m_rows.clear(); m_last = 0; }
+    // judged: the sample counts for the shares (the application presented
+    // frames, outside a gap).
+    void update(int64_t now_ns, const std::vector<ThreadCpu::Use> &uses, bool judged = true);
+    void clear()
+    {
+        m_rows.clear();
+        m_last = 0;
+        m_shareWeight = 0;
+    }
     // Top to bottom.
     const std::vector<Row> &rows() const { return m_rows; }
 
 private:
+    void updateShare(double dt, const std::vector<ThreadCpu::Use> &uses);
+
     std::vector<Row> m_rows;
     int64_t m_last = 0;
+    double m_shareWeight = 0;   // the weight of all samples of the share
 };
 
 // The CPU time of the other processes of the system between two samples,

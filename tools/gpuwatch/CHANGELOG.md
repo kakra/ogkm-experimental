@@ -12,6 +12,12 @@ written, also covers everything gpuwatch had before.
 
 ### Added
 
+- The Bottleneck page's thread table has a Busiest column: the share of
+  the last 30 s with frames in which a thread was the busiest of the
+  application at 90 % of a core or more, so what limited the frames.
+  Threads within 5 points of it share the time, overlays get none, and
+  the rest to 100 % is the time no thread held a core. It shows whether
+  one thread limits throughout or the limit moves between threads.
 - The energy column of the detail tables says how much of the time since
   the first sample its sum covers, once that is below 99 %
   ("1.23 Wh · 96 %"), with a tooltip: the energy of gaps without samples

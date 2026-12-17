@@ -235,6 +235,81 @@ private slots:
         QCOMPARE(rank.rows().size(), size_t(2));
     }
 
+    void rankingBusiestShare()
+    {
+        auto use = [](int tid, const char *name, double cpu, bool foreign = false) {
+            ThreadCpu::Use u;
+            u.tid = tid;
+            u.name = name;
+            u.cpu = cpu;
+            u.foreign = foreign;
+            return u;
+        };
+        auto share = [](const ThreadRanking &rank, int tid) {
+            for (const auto &r : rank.rows()) {
+                if (r.tid == tid)
+                    return r.busiestShare;
+            }
+            return double(NAN);
+        };
+        const int64_t step = 250'000'000;
+
+        // Every sample of equal weight from the start: the first one does
+        // not decide alone.
+        ThreadRanking start;
+        start.update(step, {use(1, "render", 95), use(2, "worker", 20)});
+        QCOMPARE(share(start, 1), 100.0);
+        QCOMPARE(share(start, 2), 0.0);
+        start.update(2 * step, {use(1, "render", 20), use(2, "worker", 95)});
+        QVERIFY(std::abs(share(start, 1) - 50) < 1);
+        QVERIFY(std::abs(share(start, 2) - 50) < 1);
+
+        // Only samples in which a thread holds a core count; the others
+        // are time no thread limited.
+        ThreadRanking idle;
+        int64_t t = 0;
+        for (int i = 0; i < 8; ++i)
+            idle.update(t += step, {use(1, "render", 95)});
+        for (int i = 0; i < 8; ++i)
+            idle.update(t += step, {use(1, "render", 60)});
+        QVERIFY(share(idle, 1) > 40 && share(idle, 1) < 60);
+
+        // Within the margin of the busiest, threads share a sample; an
+        // overlay never gets one, however busy.
+        ThreadRanking tie;
+        t = 0;
+        for (int i = 0; i < 8; ++i)
+            tie.update(t += step, {use(1, "render", 95), use(2, "main", 92), use(3, "audio", 10),
+                                   use(4, "mangohud", 100, true)});
+        QCOMPARE(share(tie, 1), 50.0);
+        QCOMPARE(share(tie, 2), 50.0);
+        QCOMPARE(share(tie, 3), 0.0);
+        QCOMPARE(share(tie, 4), 0.0);
+
+        // Samples outside of frames (a gap) leave the shares as they are.
+        const double before = share(tie, 1);
+        for (int i = 0; i < 8; ++i)
+            tie.update(t += step, {use(1, "render", 10), use(2, "main", 100)}, false);
+        QCOMPARE(share(tie, 1), before);
+
+        // Older samples fade: after a move from render to main, main leads
+        // within about the window, and the shares add up to 100 %.
+        ThreadRanking moving;
+        t = 0;
+        for (int i = 0; i < 120; ++i)
+            moving.update(t += step, {use(1, "render", 98), use(2, "main", 50)});
+        QVERIFY(share(moving, 1) > 99);
+        for (int i = 0; i < 120; ++i)
+            moving.update(t += step, {use(1, "render", 50), use(2, "main", 98)});
+        QVERIFY(share(moving, 2) > share(moving, 1));
+        QVERIFY(std::abs(share(moving, 1) + share(moving, 2) - 100) < 1e-6);
+
+        // A new run starts over.
+        moving.clear();
+        moving.update(t += step, {use(1, "render", 98)});
+        QCOMPARE(share(moving, 1), 100.0);
+    }
+
     void parsesParentAndFlags()
     {
         TaskStat s;

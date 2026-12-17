@@ -259,7 +259,7 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
             m_processScan.reset();
             m_otherLoad.clear();
         }
-        m_ranking.update(now, m_cpu.top);
+        m_ranking.update(now, m_cpu.top, !in.gapNs);
     }
 
     // Shown: the most frequent verdict of the last 2 s, so one odd sample
