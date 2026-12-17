@@ -19,7 +19,9 @@ public:
     int pid = 0;
     uint64_t startTime = 0;
     std::string comm, exe, app, engine;
-    uint32_t width = 0, height = 0, format = 0, presentMode = 0;
+    // Of the swapchain it presents on now (a new one after a resize):
+    // image size, VkFormat, VkPresentModeKHR and VkColorSpaceKHR.
+    uint32_t width = 0, height = 0, format = 0, presentMode = 0, colorSpace = 0;
     int64_t firstSeenNs = 0;
     bool ended = false;     // its files are gone
     // The GPU its swapchain's device runs on, as the layer reports it;
@@ -52,8 +54,25 @@ public:
 
     // The name to show: the executable, else comm.
     std::string name() const;
-    // "<name> · DXVK · 2560×1440 · FIFO", the engine only if named.
+    // "<name> · DXVK · 2560×1440 · FIFO · HDR10", the engine only if
+    // named, the colour space only if it is not plain sRGB.
     std::string label() const;
+    // Its swapchain in full, for a tooltip: "2560×1440, FIFO (vsync),
+    // A2B10G10R10, HDR10"; empty before the layer reported one.
+    std::string swapchainText() const;
+    // "FIFO", "Mailbox", ...; null for a mode without a name here.
+    static const char *presentModeName(uint32_t mode);
+    // Whether a present mode waits for the display's refresh (vsync).
+    static bool vsyncMode(uint32_t mode) { return mode == 2 || mode == 3; }
+    // "HDR10", "scRGB", "Display P3", ...; null for sRGB (the default)
+    // and for colour spaces without a name here.
+    static const char *colorSpaceName(uint32_t colorSpace);
+    // Whether a colour space is one for HDR output (PQ, HLG, scRGB, linear
+    // BT.2020).
+    static bool hdrColorSpace(uint32_t colorSpace);
+    // "B8G8R8A8 sRGB", "A2B10G10R10", "RGBA16F" for the formats swapchains
+    // usually have, else "VkFormat <n>".
+    static std::string formatName(uint32_t format);
     int64_t lastFrameNs() const { return m_lastFrameNs; }
     // The thread that presented the latest frame, 0 before the first.
     int presentTid() const { return m_presentTid; }

@@ -223,7 +223,7 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
         i.blockedMs = w.blockedMs;
         i.gpuMs = w.gpuMs;
         i.gpuShare = w.gpuShare;
-        i.vsync = c->presentMode == 2 || c->presentMode == 3;     // FIFO, FIFO relaxed
+        i.vsync = FrameClient::vsyncMode(c->presentMode);
         i.spike = w.spike;
         i.ioStall = in.ioCgroup.some;
         i.memoryStall = in.memoryCgroup.some;

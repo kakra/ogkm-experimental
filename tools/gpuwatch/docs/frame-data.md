@@ -13,7 +13,17 @@ them. Per present it stores:
 - how long the present call took,
 - which thread presented.
 
-With the file, the layer reports the GPU the swapchain's device runs on:
+With the file, the layer reports the swapchain: its image size, present
+mode (FIFO is vsync), image format and colour space, which tells HDR
+output (HDR10, HLG, scRGB) from SDR. The application choice of the
+Frames page names size, mode and a colour space other than sRGB
+("2560×1440 · FIFO · HDR10"), its tooltip all four. A game that
+recreates its swapchain (a new window size, vsync switched) presents on
+a new one; the layer gives it a file at once, without the wait for 2 s
+and 120 presents below, and gpuwatch takes the values of the swapchain
+the frames come from.
+
+With the file, the layer also reports the GPU the swapchain's device runs on:
 the vendor and device ID of its physical device and, where the driver has
 `VK_EXT_pci_bus_info`, its PCI address. gpuwatch uses it to take the
 driver's figures of that GPU for the [Bottleneck](bottleneck.md) verdict.

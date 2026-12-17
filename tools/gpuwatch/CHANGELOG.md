@@ -12,6 +12,14 @@ written, also covers everything gpuwatch had before.
 
 ### Added
 
+- The Vulkan layer reports the colour space of a swapchain beside its
+  size, present mode and format (frame data protocol version 2). The
+  application choice of the Frames page names a colour space other than
+  sRGB ("HDR10"), its tooltip the whole swapchain. A recreated swapchain
+  (resize, vsync switched) gets its file at once, so the frames and
+  these values go on without a gap. Applications that run with the
+  layer of version 1 have to be restarted.
+
 - The bottleneck verdict notes "· VRAM full" while the video memory of
   the GPU the application renders on is full: with the ogkm series when
   the driver refused a VRAM allocation in the last 2 s, with other

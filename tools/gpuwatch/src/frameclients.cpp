@@ -30,22 +30,6 @@ std::string field(const char *s, size_t size)
     return std::string(s, strnlen(s, size));
 }
 
-const char *presentModeName(uint32_t mode)
-{
-    switch (mode) {
-    case 0:
-        return "Immediate";
-    case 1:
-        return "Mailbox";
-    case 2:
-        return "FIFO";
-    case 3:
-        return "FIFO relaxed";
-    default:
-        return nullptr;
-    }
-}
-
 double percentile(std::vector<float> &v, double p)
 {
     if (v.empty())
@@ -115,7 +99,116 @@ std::string FrameClient::label() const
         s += " · " + std::to_string(width) + "×" + std::to_string(height);
     if (const char *mode = presentModeName(presentMode))
         s += std::string(" · ") + mode;
+    if (const char *space = colorSpaceName(colorSpace))
+        s += std::string(" · ") + space;
     return s;
+}
+
+std::string FrameClient::swapchainText() const
+{
+    if (!width || !height)
+        return {};
+    std::string s = std::to_string(width) + "×" + std::to_string(height);
+    if (const char *mode = presentModeName(presentMode))
+        s += std::string(", ") + mode + (vsyncMode(presentMode) ? " (vsync)" : " (no vsync)");
+    s += ", " + formatName(format);
+    const char *space = colorSpaceName(colorSpace);
+    s += std::string(", ") + (space ? space : "sRGB");
+    s += hdrColorSpace(colorSpace) ? " (HDR)" : " (SDR)";
+    return s;
+}
+
+const char *FrameClient::presentModeName(uint32_t mode)
+{
+    switch (mode) {
+    case 0:
+        return "Immediate";
+    case 1:
+        return "Mailbox";
+    case 2:
+        return "FIFO";
+    case 3:
+        return "FIFO relaxed";
+    default:
+        return nullptr;
+    }
+}
+
+const char *FrameClient::colorSpaceName(uint32_t colorSpace)
+{
+    switch (colorSpace) {
+    case 1000104001:
+        return "Display P3";
+    case 1000104002:
+        return "scRGB";             // extended sRGB, linear
+    case 1000104003:
+        return "Display P3 linear";
+    case 1000104004:
+        return "DCI-P3";
+    case 1000104005:
+        return "BT.709 linear";
+    case 1000104006:
+        return "BT.709";
+    case 1000104007:
+        return "BT.2020 linear";
+    case 1000104008:
+        return "HDR10";             // BT.2020 with the PQ curve (ST 2084)
+    case 1000104009:
+        return "Dolby Vision";
+    case 1000104010:
+        return "HDR HLG";
+    case 1000104011:
+        return "Adobe RGB linear";
+    case 1000104012:
+        return "Adobe RGB";
+    case 1000104013:
+        return "pass-through";
+    case 1000104014:
+        return "extended sRGB";
+    case 1000213000:
+        return "display native";
+    default:
+        return nullptr;
+    }
+}
+
+bool FrameClient::hdrColorSpace(uint32_t colorSpace)
+{
+    switch (colorSpace) {
+    case 1000104002:    // scRGB
+    case 1000104007:    // BT.2020 linear
+    case 1000104008:    // HDR10
+    case 1000104009:    // Dolby Vision
+    case 1000104010:    // HLG
+    case 1000104014:    // extended sRGB
+        return true;
+    default:
+        return false;
+    }
+}
+
+std::string FrameClient::formatName(uint32_t format)
+{
+    switch (format) {
+    case 37:
+        return "R8G8B8A8";
+    case 43:
+        return "R8G8B8A8 sRGB";
+    case 44:
+        return "B8G8R8A8";
+    case 50:
+        return "B8G8R8A8 sRGB";
+    case 58:
+        return "A2R10G10B10";
+    case 64:
+        return "A2B10G10R10";
+    case 97:
+        return "RGBA16F";
+    case 122:
+        return "B10G11R11F";
+    default:
+        return "VkFormat " + std::to_string(format);
+    }
 }
 
 bool FrameClient::presenting(int64_t now_ns) const
@@ -504,6 +597,7 @@ void FrameClients::scan(int64_t now_ns)
                 s->client->height = h->height;
                 s->client->format = h->format;
                 s->client->presentMode = h->present_mode;
+                s->client->colorSpace = h->color_space;
                 s->client->device = FrameClient::deviceOf(*h);
             } else if (now_ns - s->openedNs > kInvalidAfterNs) {
                 close(*s, true);
@@ -574,7 +668,9 @@ void FrameClients::sample(int64_t now_ns, int64_t interval_ns)
         if (!primary->pending.empty()) {
             c->width = primary->header->width;
             c->height = primary->header->height;
+            c->format = primary->header->format;
             c->presentMode = primary->header->present_mode;
+            c->colorSpace = primary->header->color_space;
             c->device = FrameClient::deviceOf(*primary->header);
         }
         c->addFrames(now_ns, interval_ns, primary->pending, primary->prevPresentNs, primary->prevPresentSpentNs);

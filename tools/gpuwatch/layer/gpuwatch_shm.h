@@ -35,7 +35,7 @@
  * appended at the end of the header, which a bit in flags marks as
  * written, are no change: an older reader does not look at them, and a
  * newer reader finds the bit clear in an older writer's file. */
-#define GPUWATCH_SHM_VERSION 1u
+#define GPUWATCH_SHM_VERSION 2u
 /* flags: vendor_id and device_id are written */
 #define GPUWATCH_SHM_FLAG_DEVICE 0x1u
 /* flags: pci_domain to pci_function are written (VK_EXT_pci_bus_info) */
@@ -93,12 +93,14 @@ struct gpuwatch_shm_header {
 	uint32_t engine_version;
 	uint32_t api_version;
 	uint32_t swapchain_seq;
-	uint32_t width;
+	/* As the swapchain was created; a recreated swapchain (a new size, a
+	 * new present mode) gets a file of its own. */
+	uint32_t width;         /* imageExtent */
 	uint32_t height;
 	uint32_t format;        /* VkFormat */
 	uint32_t present_mode;  /* VkPresentModeKHR */
 	uint32_t image_count;
-	uint32_t reserved0;
+	uint32_t color_space;   /* VkColorSpaceKHR: HDR10, scRGB, ... */
 	/* Own cache lines: the writer stores write_index every frame, the
 	 * reader its heartbeat a few times a second. */
 	GPUWATCH_SHM_ALIGN64 uint64_t write_index;  /* records written, monotonic */
@@ -171,7 +173,7 @@ GPUWATCH_SHM_OFFSET(header, height, 292);
 GPUWATCH_SHM_OFFSET(header, format, 296);
 GPUWATCH_SHM_OFFSET(header, present_mode, 300);
 GPUWATCH_SHM_OFFSET(header, image_count, 304);
-GPUWATCH_SHM_OFFSET(header, reserved0, 308);
+GPUWATCH_SHM_OFFSET(header, color_space, 308);
 GPUWATCH_SHM_OFFSET(header, write_index, 320);
 GPUWATCH_SHM_OFFSET(header, reader_heartbeat_ns, 384);
 GPUWATCH_SHM_OFFSET(header, gpu_write_index, 448);

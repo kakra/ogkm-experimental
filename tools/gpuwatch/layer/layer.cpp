@@ -218,7 +218,7 @@ struct SwapchainData
     uint64_t checkedNs = 0;
     std::atomic<uint64_t> acquireNs{0};
     uint32_t seq = 0;
-    uint32_t width = 0, height = 0, format = 0, presentMode = 0, imageCount = 0;
+    uint32_t width = 0, height = 0, format = 0, presentMode = 0, imageCount = 0, colorSpace = 0;
     gpuwatch_shm_header *shm = nullptr;
     char path[64] = {};
 };
@@ -350,6 +350,7 @@ void openShm(SwapchainData &s)
     h->format = s.format;
     h->present_mode = s.presentMode;
     h->image_count = s.imageCount;
+    h->color_space = s.colorSpace;
     if (const DeviceData *d = s.device) {
         h->vendor_id = d->vendorId;
         h->device_id = d->deviceId;
@@ -586,6 +587,13 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         return result;
 
     std::lock_guard<std::mutex> guard(g_lock);
+    // A swapchain recreated from one with a file (a resize, a new present
+    // mode) gets its file at once: the application is known, and waiting
+    // would leave a gap in its frames.
+    const SwapchainData *old = pCreateInfo->oldSwapchain != VK_NULL_HANDLE
+                                   ? findSwapchain(d, pCreateInfo->oldSwapchain)
+                                   : nullptr;
+    const bool recording = old && old->state == SwapchainData::State::Recording;
     for (auto &s : g_swapchains) {
         if (s.handle.load(std::memory_order_relaxed))
             continue;
@@ -601,7 +609,10 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateSwapchainKHR(VkDevice device, const VkSwapc
         s.format = uint32_t(pCreateInfo->imageFormat);
         s.presentMode = uint32_t(pCreateInfo->presentMode);
         s.imageCount = pCreateInfo->minImageCount;
+        s.colorSpace = uint32_t(pCreateInfo->imageColorSpace);
         s.shm = nullptr;
+        if (recording && s.state == SwapchainData::State::Waiting && !g_forked.load(std::memory_order_relaxed))
+            openShm(s);
         s.handle.store(uint64_t(*pSwapchain), std::memory_order_release);
         break;
     }

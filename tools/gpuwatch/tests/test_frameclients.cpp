@@ -382,6 +382,48 @@ private slots:
         QCOMPARE(clients.activeCount(), 1);
     }
 
+    void aRecreatedSwapchainUpdatesItsSize()
+    {
+        QTemporaryDir dir;
+        FrameClients clients(dir.path().toStdString());
+        Writer first(dir.path(), self(), processStartTime(self()), 0, "Game.exe");
+        int64_t t = first.frames(kSecond, 10, 10'000'000);
+        clients.scan(t);
+        t = first.frames(t, 25, 10'000'000);
+        clients.sample(t, kSecond / 4);
+        const FrameClient &c = *clients.clients().front();
+        QCOMPARE(c.swapchainText(), std::string("2560×1440, FIFO (vsync), VkFormat 0, sRGB (SDR)"));
+        // Resized to 4K with HDR10 and without vsync: the new swapchain
+        // takes the frames, its file has the new values.
+        Writer second(dir.path(), self(), processStartTime(self()), 1, "Game.exe");
+        second.h->width = 3840;
+        second.h->height = 2160;
+        second.h->present_mode = 0;
+        second.h->format = 64;
+        second.h->color_space = 1000104008;
+        clients.scan(t);
+        t = second.frames(t, 25, 10'000'000);
+        clients.sample(t, kSecond / 4);
+        QCOMPARE(int(clients.clients().size()), 1);
+        QCOMPARE(c.label(), std::string("Game.exe · DXVK · 3840×2160 · Immediate · HDR10"));
+        QCOMPARE(c.swapchainText(), std::string("3840×2160, Immediate (no vsync), A2B10G10R10, HDR10 (HDR)"));
+    }
+
+    void namesSwapchainValues()
+    {
+        QCOMPARE(FrameClient::presentModeName(1), "Mailbox");
+        QVERIFY(!FrameClient::presentModeName(7));
+        QVERIFY(FrameClient::vsyncMode(3));
+        QVERIFY(!FrameClient::vsyncMode(1));
+        QVERIFY(!FrameClient::colorSpaceName(0));
+        QCOMPARE(FrameClient::colorSpaceName(1000104002), "scRGB");
+        QVERIFY(FrameClient::hdrColorSpace(1000104002));
+        QVERIFY(FrameClient::hdrColorSpace(1000104010));
+        QVERIFY(!FrameClient::hdrColorSpace(1000104001));   // Display P3: wide gamut, SDR
+        QCOMPARE(FrameClient::formatName(97), std::string("RGBA16F"));
+        QCOMPARE(FrameClient::formatName(5), std::string("VkFormat 5"));
+    }
+
     void removesTheFilesOfDeadProcesses()
     {
         QTemporaryDir dir;

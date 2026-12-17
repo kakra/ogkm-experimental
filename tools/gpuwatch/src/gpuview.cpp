@@ -4307,6 +4307,10 @@ void GpuView::updateClients()
         if (box->currentIndex() != current)
             box->setCurrentIndex(current);
         box->setEnabled(!items.isEmpty());
+        QString tip = tr("Application: the Vulkan applications that presented with the gpuwatch layer");
+        if (selected && !selected->swapchainText().empty())
+            tip += QLatin1Char('\n') + tr("Swapchain: %1").arg(QString::fromStdString(selected->swapchainText()));
+        box->setToolTip(tip);
     }
     m_framesStack->setCurrentIndex(items.isEmpty() ? 0 : 1);
     if (items.isEmpty())
