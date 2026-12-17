@@ -108,6 +108,13 @@ std::string FrameClient::swapchainText() const
 {
     if (!width || !height)
         return {};
+    std::string more;
+    for (const Other &o : others) {
+        more += "; also " + std::to_string(o.width) + "×" + std::to_string(o.height);
+        if (const char *mode = presentModeName(o.presentMode))
+            more += std::string(" ") + mode;
+        more += " at " + std::to_string(int(std::lround(o.fps))) + " fps, not counted";
+    }
     std::string s = std::to_string(width) + "×" + std::to_string(height);
     if (const char *mode = presentModeName(presentMode))
         s += std::string(", ") + mode + (vsyncMode(presentMode) ? " (vsync)" : " (no vsync)");
@@ -115,7 +122,7 @@ std::string FrameClient::swapchainText() const
     const char *space = colorSpaceName(colorSpace);
     s += std::string(", ") + (space ? space : "sRGB");
     s += hdrColorSpace(colorSpace) ? " (HDR)" : " (SDR)";
-    return s;
+    return s + more;
 }
 
 const char *FrameClient::presentModeName(uint32_t mode)
@@ -426,6 +433,9 @@ struct FrameClients::Swapchain
     int64_t prevPresentNs = 0;
     uint32_t prevPresentSpentNs = 0;   // in the first frame of the next sample
     std::vector<FrameRecord> pending;
+    // The presents of the last kMainWindowNs: (sample time, count).
+    std::deque<std::pair<int64_t, size_t>> recent;
+    size_t presents = 0;            // their sum
 };
 
 FrameClients::FrameClients(std::string dir)
@@ -641,6 +651,12 @@ void FrameClients::sample(int64_t now_ns, int64_t interval_ns)
             continue;
         __atomic_store_n(&s->rw->reader_heartbeat_ns, uint64_t(now_ns), __ATOMIC_RELAXED);
         m_lost += s->reader->read(s->pending);
+        s->recent.emplace_back(now_ns, s->pending.size());
+        s->presents += s->pending.size();
+        while (!s->recent.empty() && s->recent.front().first <= now_ns - kMainWindowNs) {
+            s->presents -= s->recent.front().second;
+            s->recent.pop_front();
+        }
         s->gpu.clear();
         m_lost += s->gpuReader->read(s->gpu);
         const uint64_t written = s->reader->cursor();
@@ -654,12 +670,23 @@ void FrameClients::sample(int64_t now_ns, int64_t interval_ns)
         // their last picture instead of running empty.
         if (c->ended)
             continue;
-        // One swapchain per client and interval: the one with the most
-        // frames, the newest of equals.
+        // One swapchain per client: the main one, with the most presents
+        // of the last kMainWindowNs; of equals the larger, then the
+        // newest. A launcher's or overlay's second swapchain stays aside.
         Swapchain *primary = nullptr;
+        auto area = [](const Swapchain *s) { return uint64_t(s->header->width) * s->header->height; };
+        c->others.clear();
         for (auto &s : m_swapchains) {
-            if (s->client == c.get() && (!primary || s->pending.size() >= primary->pending.size()))
+            if (s->client != c.get() || !s->header)
+                continue;
+            if (!primary || s->presents > primary->presents
+                || (s->presents == primary->presents && area(s.get()) >= area(primary)))
                 primary = s.get();
+        }
+        for (auto &s : m_swapchains) {
+            if (s->client == c.get() && s->header && s.get() != primary)
+                c->others.push_back({s->header->width, s->header->height, s->header->present_mode,
+                                     double(s->presents) * 1e9 / double(kMainWindowNs)});
         }
         if (!primary) {
             c->addGap(now_ns, interval_ns);

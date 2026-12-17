@@ -57,8 +57,18 @@ public:
     // "<name> · DXVK · 2560×1440 · FIFO · HDR10", the engine only if
     // named, the colour space only if it is not plain sRGB.
     std::string label() const;
+    // Its other swapchains, if it presents on several: their size, mode
+    // and presents per second. Only the main one counts (see
+    // FrameClients::kMainWindowNs).
+    struct Other
+    {
+        uint32_t width = 0, height = 0, presentMode = 0;
+        double fps = 0;
+    };
+    std::vector<Other> others;
     // Its swapchain in full, for a tooltip: "2560×1440, FIFO (vsync),
-    // A2B10G10R10, HDR10"; empty before the layer reported one.
+    // A2B10G10R10, HDR10", and the others not counted; empty before the
+    // layer reported one.
     std::string swapchainText() const;
     // "FIFO", "Mailbox", ...; null for a mode without a name here.
     static const char *presentModeName(uint32_t mode);
@@ -207,6 +217,10 @@ public:
     const std::vector<Incompatible> &incompatible() const { return m_incompatible; }
 
     static constexpr int kKeepEnded = 8;
+    // Of a client that presents on several swapchains, the one with the
+    // most presents in this time is the main one: its frames, size and
+    // present mode are the client's.
+    static constexpr int64_t kMainWindowNs = 1'000'000'000LL;
 
 private:
     struct Swapchain;

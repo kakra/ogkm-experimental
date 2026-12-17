@@ -406,7 +406,57 @@ private slots:
         clients.sample(t, kSecond / 4);
         QCOMPARE(int(clients.clients().size()), 1);
         QCOMPARE(c.label(), std::string("Game.exe · DXVK · 3840×2160 · Immediate · HDR10"));
-        QCOMPARE(c.swapchainText(), std::string("3840×2160, Immediate (no vsync), A2B10G10R10, HDR10 (HDR)"));
+        // The old one is still there: equal presents, the larger wins.
+        QCOMPARE(c.swapchainText(), std::string("3840×2160, Immediate (no vsync), A2B10G10R10, HDR10 (HDR); "
+                                                "also 2560×1440 FIFO at 25 fps, not counted"));
+    }
+
+    void theSwapchainWithTheMostPresentsIsTheMainOne()
+    {
+        QTemporaryDir dir;
+        FrameClients clients(dir.path().toStdString());
+        // A small second swapchain (a launcher overlay) beside the game's.
+        Writer game(dir.path(), self(), processStartTime(self()), 0, "Game.exe");
+        Writer small(dir.path(), self(), processStartTime(self()), 1, "Game.exe");
+        small.h->width = 640;
+        small.h->height = 360;
+        int64_t t = kSecond;
+        clients.scan(t);
+        for (int i = 0; i < 4; ++i) {
+            game.frames(t, 15, 16'666'667);
+            small.frames(t, 2, 125'000'000);
+            t += kSecond / 4;
+            clients.sample(t, kSecond / 4);
+        }
+        const FrameClient &c = *clients.clients().front();
+        QCOMPARE(c.width, 2560u);
+        QCOMPARE(int(c.others.size()), 1);
+        QCOMPARE(c.others.front().width, 640u);
+        QCOMPARE(c.others.front().fps, 8.0);
+        QVERIFY(c.swapchainText().find("also 640×360 FIFO at 8 fps, not counted") != std::string::npos);
+        // A frame of the small one more in one sample does not switch.
+        small.frames(t, 20, 1'000'000);
+        game.frames(t, 15, 16'666'667);
+        t += kSecond / 4;
+        clients.sample(t, kSecond / 4);
+        QCOMPARE(c.width, 2560u);
+    }
+
+    void ofEqualPresentsTheLargerIsTheMainOne()
+    {
+        QTemporaryDir dir;
+        FrameClients clients(dir.path().toStdString());
+        Writer big(dir.path(), self(), processStartTime(self()), 0, "Game.exe");
+        Writer small(dir.path(), self(), processStartTime(self()), 1, "Game.exe");
+        small.h->width = 1280;
+        small.h->height = 720;
+        int64_t t = kSecond;
+        clients.scan(t);
+        big.frames(t, 10, 20'000'000);
+        small.frames(t, 10, 20'000'000);
+        t += kSecond / 4;
+        clients.sample(t, kSecond / 4);
+        QCOMPARE(clients.clients().front()->width, 2560u);
     }
 
     void namesSwapchainValues()

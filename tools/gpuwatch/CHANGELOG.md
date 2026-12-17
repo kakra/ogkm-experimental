@@ -100,6 +100,12 @@ written, also covers everything gpuwatch had before.
 
 ### Changed
 
+- Of an application that presents on several swapchains, the main one
+  is the one with the most presents in the last second (of equals the
+  larger), not the one with the most frames in each sample: a second,
+  small swapchain no longer takes over for a sample. The tooltip of
+  the application choice lists the others as not counted.
+
 - The README is short now: what gpuwatch is, a quick start and a
   paragraph per topic with a link to its page under `docs/` (features,
   data sources, clock event reasons, frame data, bottleneck, building,

@@ -20,8 +20,16 @@ Frames page names size, mode and a colour space other than sRGB
 ("2560×1440 · FIFO · HDR10"), its tooltip all four. A game that
 recreates its swapchain (a new window size, vsync switched) presents on
 a new one; the layer gives it a file at once, without the wait for 2 s
-and 120 presents below, and gpuwatch takes the values of the swapchain
-the frames come from.
+and 120 presents below.
+
+An application that presents on several swapchains at once (a
+launcher's or an overlay's beside the game's) has one main swapchain:
+the one with the most presents in the last second, of equals the
+larger. Only its frames count, and its size, present mode and colour
+space drive the statistics, the bottleneck verdict, the output the
+application is matched to and the Optimize page; the tooltip of the
+application choice lists the others with their frame rates as not
+counted.
 
 With the file, the layer also reports the GPU the swapchain's device runs on:
 the vendor and device ID of its physical device and, where the driver has
