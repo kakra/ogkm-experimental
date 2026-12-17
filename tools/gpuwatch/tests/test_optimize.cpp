@@ -285,6 +285,36 @@ private slots:
         QVERIFY(f->impact == Impact::High);
     }
 
+    void eachSpikeCountsForOneFinding()
+    {
+        // GPU-bound 30 % of the time, with VRAM nearly full in 2 % of it,
+        // and all spikes in those 2 %: they are not also the GPU's.
+        std::vector<Sample> v;
+        append(v, 2, [](Sample &s) {
+            s.result.verdict = Verdict::Gpu;
+            s.vramShare = 0.93;
+            s.frameMs = 1000.0 / 45;
+            s.spikes = 3;
+        });
+        append(v, 28, [](Sample &s) {
+            s.result.verdict = Verdict::Gpu;
+            s.frameMs = 1000.0 / 45;
+        });
+        append(v, 70, [](Sample &) {});
+        const Summary sum = analyze(v, display60());
+        double total = 0;
+        for (const Finding &f : sum.findings)
+            if (f.id != id::Stutter && !std::isnan(f.spikeShare))
+                total += f.spikeShare;
+        QVERIFY(total <= 1.0);
+        const Finding *tight = sum.find(id::VramTight);
+        QVERIFY(tight);
+        QCOMPARE(tight->spikeShare, 1.0);
+        const Finding *gpu = sum.find(id::GpuBound);
+        QVERIFY(gpu);
+        QCOMPARE(gpu->spikeShare, 0.0);
+    }
+
     void fewSpikesSayNothing()
     {
         std::vector<Sample> v;

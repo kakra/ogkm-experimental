@@ -44,7 +44,16 @@ application's samples (see [Bottleneck](bottleneck.md)). Only time with
 frames counts: gaps and loading screens are left out. Each finding has
 a stable ID, the share of the time with frames it held, and the share
 of the spikes (frames at least twice the median of their 1 s window)
-that fell into that time.
+it explains.
+
+Each spike counts for one finding only, the most specific one that held
+in its sample, in this order: `vram-full`, `ram-stalls`, `io-stalls`,
+`cpu-all`, `cpu-other`, `cpu-thread`, `unsteady-cap`, `vram-tight`,
+`gpu-bound`. Nearly full VRAM comes before the GPU on the guess that a
+spike while the GPU is busy and its memory nearly full is an upload or
+an eviction rather than the load. Spikes in a sample where none of
+these held are unclear. So the spike shares of all findings add up to
+at most 100 %.
 
 | ID | Holds in a sample when |
 |---|---|
@@ -67,7 +76,7 @@ Over a window only:
 
 | ID | Holds when |
 |---|---|
-| `stutter` | at least one spike a minute (and 5 in the window); its figures put each spike down to the finding that held in its sample |
+| `stutter` | at least one spike a minute (and 5 in the window); its figures list the spikes by the finding they count for |
 | `headroom-gpu` | for at least 80 % of the time the frames were capped or CPU-bound with the GPU below 60 % of the frame time and below 70 % busy by its driver, and GPU-bound for less than 5 % |
 | `headroom-vram` | VRAM never above 80 % and no refusal in the window |
 

@@ -81,10 +81,14 @@ const std::vector<const char *> &sampleIds()
 }
 
 // The finding a spike is put down to: the most specific of its sample.
+// Nearly full VRAM comes before the GPU: a spike while the GPU is busy
+// and its memory nearly full is more likely an upload or an eviction
+// than the load (a guess, not measured).
 std::string causeOf(const std::vector<const char *> &ids)
 {
-    static const char *const order[] = {id::VramFull, id::RamStalls, id::IoStalls,    id::CpuAll,
-                                        id::CpuOther, id::CpuThread, id::UnsteadyCap, id::GpuBound};
+    static const char *const order[] = {id::VramFull,  id::RamStalls,   id::IoStalls,  id::CpuAll,
+                                        id::CpuOther,  id::CpuThread,   id::UnsteadyCap, id::VramTight,
+                                        id::GpuBound};
     for (const char *o : order)
         if (has(ids, o))
             return o;
@@ -249,7 +253,9 @@ Summary analyze(const std::vector<Sample> &samples, const Display &display)
         sum.targetFps = sum.capFps;
     sum.targetHeld = !std::isnan(sum.targetFps) && sum.medianFps >= kTargetHeld * sum.targetFps;
 
-    // Per sample what held, and the spikes by cause.
+    // Per sample what held, and the spikes by cause: each spike counts
+    // for one finding only, else every finding of a sample with spikes
+    // would explain all of them.
     std::map<std::string, std::vector<const Sample *>> held;
     std::map<std::string, int64_t> heldNs, heldSpikes;
     std::map<std::string, int> causes;
@@ -258,10 +264,12 @@ Summary analyze(const std::vector<Sample> &samples, const Display &display)
         for (const char *i : ids) {
             held[i].push_back(s);
             heldNs[i] += s->interval_ns;
-            heldSpikes[i] += s->spikes;
         }
-        if (s->spikes)
-            causes[causeOf(ids)] += s->spikes;
+        if (s->spikes) {
+            const std::string cause = causeOf(ids);
+            causes[cause] += s->spikes;
+            heldSpikes[cause] += s->spikes;
+        }
     }
 
     const bool enoughSpikes = sum.spikes >= kMinSpikes;
