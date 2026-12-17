@@ -29,6 +29,8 @@ written, also covers everything gpuwatch had before.
   its warning colours are those of the node worst off instead of the sum
   of all nodes, which hid a node without free blocks behind another with
   plenty; its details name the node. Single-node systems are unchanged.
+- The thermal resistance R weights each sample by the time it stands
+  for, so a stretch sampled more densely no longer counts more.
 - The window no longer stalls once a second while the fans and board
   temperatures are read: drive temperatures (NVMe, drivetemp) take 3 to
   15 ms each, up to 80 ms per second on a system with a few drives.

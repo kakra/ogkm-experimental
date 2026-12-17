@@ -142,6 +142,25 @@ private slots:
         t += ThermalResistance::kMaxGap + kStep;
         QVERIFY(std::isnan(r.add(t, 70, 25, 150, 200).resistance));
     }
+
+    // Half the window sampled four times a second, half every 2 s: both
+    // halves count the same, by their time, not by their samples.
+    void weightsSamplesByTheirTime()
+    {
+        ThermalResistance r;
+        ThermalResistance::Result last;
+        int64_t t = 0;
+        for (; t < ThermalResistance::kWindow; t += kStep)
+            r.add(t, 70, 25, 150, 200);
+        const int64_t end = t + ThermalResistance::kWindow / 2;
+        for (; t < end; t += kStep)
+            last = r.add(t, 70, 25, 150, 200);
+        const int64_t sparse = end + ThermalResistance::kWindow / 2;
+        for (t = end + 2 * kSecond; t <= sparse; t += 2 * kSecond)
+            last = r.add(t, 50, 25, 100, 200);
+        // ΔT 45 and 25 K, 150 and 100 W, half the time each: 35 / 125.
+        QVERIFY(std::abs(last.resistance - 35.0 / 125) < 0.002);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestThermalResistance)

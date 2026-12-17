@@ -7,7 +7,9 @@
 
 // The temperature rise of a part (CPU package, GPU) over the intake air,
 // ΔT = T - T_intake, and its thermal resistance to that air,
-// R = mean(ΔT) / mean(P) over the last kWindow, in K/W.
+// R = mean(ΔT) / mean(P) over the last kWindow, in K/W, both means
+// weighted by the time each sample stands for, so a stretch sampled more
+// densely (a late timer catching up) does not count more.
 //
 // R is only given for a full window whose mean power reaches kShowShare
 // of the part's limit, and kept until that mean falls below kHideShare:
@@ -44,6 +46,7 @@ private:
     {
         int64_t t;
         double rise, power;
+        double weight;  // s since the sample before; 0 for the first of a run
     };
     std::deque<Sample> m_window;
     int64_t m_since = -1;   // first sample of the window's run of readings
