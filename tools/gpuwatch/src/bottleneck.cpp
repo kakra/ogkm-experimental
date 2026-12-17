@@ -97,6 +97,14 @@ Result rules(const Input &in)
             return r;
         }
     }
+    // The GPU held at its power or a thermal limit, busy for most of the
+    // frame time: it limits, at the clocks it is allowed.
+    if (haveGpu && gpuShare >= kGpuNotBusy && (in.gpuPowerLimited || in.gpuThermalLimited)) {
+        r.verdict = Verdict::Gpu;
+        r.gpuUnattributed = !in.gpuAttributed;
+        r.rule = "GPU busy for at least 75 % of the frame time, its clocks held at a power or thermal limit";
+        return r;
+    }
     if (threadBusy && (!haveGpu || gpuShare < kGpuNotBusy)) {
         r.verdict = Verdict::Cpu;
         r.certain = haveGpu;
@@ -142,6 +150,8 @@ Result classify(const Input &in)
     const bool cpu = r.verdict == Verdict::Cpu || r.verdict == Verdict::CpuAll || r.verdict == Verdict::Contention;
     r.throttled = cpu && in.cpuThrottled;
     r.powerLimited = cpu && in.cpuPowerLimited;
+    r.gpuPowerLimited = r.verdict == Verdict::Gpu && in.gpuPowerLimited;
+    r.gpuThermalLimited = r.verdict == Verdict::Gpu && in.gpuThermalLimited;
     r.vramFull = r.verdict != Verdict::None
                  && (in.vramRefused > 0 || (in.vramRefused < 0 && in.vramShare >= kVramFull));
     return r;
@@ -160,6 +170,10 @@ std::string label(const Result &r)
         break;
     case Verdict::Gpu:
         s = "GPU";
+        if (r.gpuPowerLimited || r.gpuThermalLimited)
+            s += std::string(" · ") + (r.gpuPowerLimited ? "power" : "")
+                 + (r.gpuPowerLimited && r.gpuThermalLimited ? " and " : "")
+                 + (r.gpuThermalLimited ? "thermal" : "") + " limit";
         break;
     case Verdict::Cpu:
         s = r.thread.empty() ? "CPU" : "CPU · " + r.thread;

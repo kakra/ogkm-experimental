@@ -89,6 +89,9 @@ public:
     // Whether the latest reasons hold the clocks back: a power, current,
     // temperature or reliability limit, or a slowdown from outside.
     bool clockLimited() const;
+    // Whether the latest reasons include one of the group (the power or
+    // the thermal limits).
+    bool clockLimitedBy(ReasonGroup group) const;
     const Activity &reasonActivity(uint64_t bit) const;
     // PCIe traffic in MB/s, once NVML is Ok; the fans in %.
     SeriesStore *rxStore() const { return m_rxStore.get(); }

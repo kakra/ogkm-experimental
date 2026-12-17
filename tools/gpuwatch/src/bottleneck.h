@@ -16,7 +16,10 @@ constexpr double kGpuLimited = 0.90;
 // Radeon picks the lowest clock that keeps the cap (the Steam Deck at
 // 1040 of 1600 MHz with 86 % busy under a 40 fps cap).
 constexpr double kGpuClockHeadroom = 0.80;
-// Below this share the GPU is not what the frames wait for.
+// Below this share the GPU is not what the frames wait for. Between it
+// and kGpuLimited the GPU limits only where its driver holds its clocks
+// at the power or a thermal limit: it works slower than it could, and
+// the gaps between its submissions make the rest.
 constexpr double kGpuNotBusy = 0.75;
 // The GPU busy for at least this share of the time by its driver's count
 // (hwmon, NVML, all processes) limits the frames even where the layer
@@ -108,6 +111,9 @@ struct Input
     // (power, temperature, current).
     double gpuClockShare = NAN;
     bool gpuClockLimited = false;
+    // Which limits: its power limit (or the board's, or the power brake),
+    // a thermal one.
+    bool gpuPowerLimited = false, gpuThermalLimited = false;
     // Whether gpuUtilization and the clock are of the GPU the application
     // renders on; false when it is not known which one that is, and they
     // are of the busiest GPU.
@@ -133,6 +139,9 @@ struct Result
     // clocks were held down, so it did less than it could.
     bool throttled = false;
     bool powerLimited = false;      // the same for the CPU's power limit
+    // A GPU verdict while the GPU's clocks were held at its power or a
+    // thermal limit.
+    bool gpuPowerLimited = false, gpuThermalLimited = false;
     // The video memory is full: its driver refused allocations of it, or,
     // where it does not count them, it is kVramFull used. A note beside
     // any verdict but None.
@@ -144,7 +153,9 @@ Result classify(const Input &in);
 
 // Short text: "GPU", "CPU · dxvk-cs", "CPU · other load", "VSync / cap",
 // "I/O / memory stalls", "Unclear", with "?" where something could not be
-// checked, "· VRAM full" while the video memory is, and "· CPU throttled
+// checked, "· power limit", "· thermal limit" or "· power and thermal
+// limit" after a GPU verdict while its clocks were held there, "· VRAM
+// full" while the video memory is, and "· CPU throttled
 // (thermal)", "(power limit)" or both after a CPU verdict while the CPU
 // was held back.
 std::string label(const Result &r);

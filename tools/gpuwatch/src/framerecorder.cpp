@@ -239,6 +239,8 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
         i.cpuPowerLimited = cpu.powerLimited;
         i.gpuClockShare = gpu.share;
         i.gpuClockLimited = gpu.limited;
+        i.gpuPowerLimited = gpu.powerLimited;
+        i.gpuThermalLimited = gpu.thermalLimited;
         i.gpuUtilization = gpu.utilization;
         i.gpuAttributed = gpu.attributed;
         i.vramShare = in.vramShare;

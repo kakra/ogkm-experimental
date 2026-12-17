@@ -35,6 +35,12 @@ written, also covers everything gpuwatch had before.
 
 ### Fixed
 
+- A GPU busy for 75 to 90 % of the frame time while its driver holds the
+  clocks at the power limit or a thermal one is now the GPU verdict, not
+  Unclear: Horizon Zero Dawn at 4K under a power cap had no verdict for
+  minutes. A GPU verdict also names such a limit ("GPU · power limit",
+  "· thermal limit", "· power and thermal limit").
+
 - The I/O / memory stalls verdict also takes a median frame time of
   100 ms or more as a sign that the stalls hit the frames. At a few
   frames a second every frame is slow, so none was twice the median.

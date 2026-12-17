@@ -213,6 +213,16 @@ bool GpuChannel::clockLimited() const
            != 0;
 }
 
+bool GpuChannel::clockLimitedBy(ReasonGroup group) const
+{
+    for (int i = 0; i < kNvmlReasons; ++i) {
+        const uint64_t bit = uint64_t(1) << i;
+        if ((m_reasonsNow & bit) && reasonGroup(bit) == group)
+            return true;
+    }
+    return false;
+}
+
 void GpuChannel::addReasons(int64_t t_ns, bool have, uint64_t bits, int64_t interval_ns)
 {
     m_reasonsNow = have ? bits : 0;

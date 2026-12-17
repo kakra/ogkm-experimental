@@ -57,6 +57,10 @@ public:
         // it does not count them (only the ogkm series does).
         double vramShare = NAN;
         double vramRefused = NAN;
+        // Whether its driver holds the clocks at its power limit (or the
+        // board's, or the power brake), or at a thermal one.
+        bool powerLimited = false;
+        bool thermalLimited = false;
     };
     void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu, const GpuClock &gpu);
     void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu)

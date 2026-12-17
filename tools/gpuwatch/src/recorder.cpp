@@ -63,6 +63,8 @@ void Recorder::sample(int64_t now, int64_t interval)
         if (render ? g.get() == render : busy > busiest) {
             busiest = busy;
             clock = {g->clockShare(), g->clockLimited(), busy / 100, attributed};
+            clock.powerLimited = g->clockLimitedBy(ReasonGroup::Power);
+            clock.thermalLimited = g->clockLimitedBy(ReasonGroup::Thermal);
             const double used = g->value(GpuQuantity::VramUsed), total = g->value(GpuQuantity::VramTotal);
             if (total > 0)
                 clock.vramShare = used / total;

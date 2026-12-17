@@ -253,6 +253,43 @@ private slots:
         QCOMPARE(label(r), std::string("I/O / memory stalls?"));
     }
 
+    void gpuHeldAtItsPowerLimit()
+    {
+        // Horizon Zero Dawn at 4K under the power cap: the GPU busy 75 to
+        // 90 % of the frame time, no thread busy, no stalls. Without a
+        // limit no rule applies.
+        Input in = base();
+        in.gpuMs = 8.4;
+        in.jitter = 1.3;
+        in.vsync = false;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Unclear));
+        // Held at its power limit: the GPU.
+        in.gpuClockLimited = true;
+        in.gpuPowerLimited = true;
+        Result r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Gpu));
+        QCOMPARE(label(r), std::string("GPU · power limit"));
+        in.gpuThermalLimited = true;
+        QCOMPARE(label(classify(in)), std::string("GPU · power and thermal limit"));
+        in.gpuPowerLimited = false;
+        QCOMPARE(label(classify(in)), std::string("GPU · thermal limit"));
+        // A routine limit (the reliability voltage) is not enough.
+        in.gpuThermalLimited = false;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Unclear));
+        // Below 75 % the GPU waits for something else.
+        in.gpuPowerLimited = true;
+        in.gpuMs = 7.0;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Unclear));
+        // From 90 % on the GPU anyway, with its limit named.
+        in.gpuMs = 9.5;
+        QCOMPARE(label(classify(in)), std::string("GPU · power limit"));
+        // Stalls that hit the frames come first.
+        in.gpuMs = 8.4;
+        in.memoryStall = 0.3;
+        in.spike = 2.5;
+        QCOMPARE(int(classify(in).verdict), int(Verdict::Io));
+    }
+
     void notesFullVideoMemory()
     {
         // Thrashing with the VRAM overflowing into system memory: the note
