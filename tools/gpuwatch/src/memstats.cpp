@@ -59,6 +59,9 @@ VmStat parseVmStat(const std::string &text)
             v.compactStall = value;
         else if (key == "thp_fault_fallback")
             v.thpFallback = value;
+        else
+            continue;
+        v.ok = true;
     }
     return v;
 }

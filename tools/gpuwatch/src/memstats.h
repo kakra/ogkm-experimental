@@ -35,6 +35,7 @@ struct VmStat
     uint64_t majorFaults = 0;       // pgmajfault
     uint64_t compactStall = 0;      // allocations that had to compact memory first
     uint64_t thpFallback = 0;       // thp_fault_fallback: no huge page for a fault
+    bool ok = false;                // one of them found: the read worked
 };
 VmStat parseVmStat(const std::string &text);
 

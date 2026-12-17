@@ -140,6 +140,44 @@ private slots:
         QVERIFY(!memory.driverSysmem().ok);
         QVERIFY(memory.driverCached()->tier(0).back().empty());     // a gap
     }
+
+    // A failed read of vmstat gives no rates and does not become the base
+    // of the next ones: no rate wraps around below 0, none jumps from 0.
+    void survivesAFailedVmStatRead()
+    {
+        QTemporaryDir proc;
+        QVERIFY(proc.isValid());
+        const QString root = proc.path();
+        writeFile(root + QStringLiteral("/meminfo"), memInfo(33554432));
+        writeFile(root + QStringLiteral("/vmstat"), vmStat(10000, 10000));
+        MemoryChannel memory(root.toStdString());
+        memory.sample(kSecond, kSecond);
+        writeFile(root + QStringLiteral("/vmstat"), vmStat(10100, 10002));
+        memory.sample(2 * kSecond, kSecond);
+        QCOMPARE(memory.refaults(), 100.0);
+        QCOMPARE(memory.compactRate(), 2.0);
+
+        QVERIFY(QFile::remove(root + QStringLiteral("/vmstat")));
+        memory.sample(3 * kSecond, kSecond);
+        QVERIFY(std::isnan(memory.refaults()));
+        QVERIFY(std::isnan(memory.compactRate()));
+        QVERIFY(memory.compactStalls()->tier(0).back().empty());
+
+        // Back: rates against the last good reading, two seconds before.
+        writeFile(root + QStringLiteral("/vmstat"), vmStat(10300, 10006));
+        memory.sample(4 * kSecond, kSecond);
+        QCOMPARE(memory.refaults(), 100.0);
+        QCOMPARE(memory.compactRate(), 2.0);   // 6 stalls in 3 s of window
+
+        // A counter that went back starts the window anew.
+        writeFile(root + QStringLiteral("/vmstat"), vmStat(10400, 5));
+        memory.sample(5 * kSecond, kSecond);
+        QCOMPARE(memory.compactRate(), 0.0);
+        QVERIFY(memory.compactStalls()->tier(0).back().empty());
+        writeFile(root + QStringLiteral("/vmstat"), vmStat(10500, 8));
+        memory.sample(6 * kSecond, kSecond);
+        QCOMPARE(memory.compactRate(), 3.0);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestMemoryChannel)

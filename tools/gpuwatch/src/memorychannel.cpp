@@ -42,7 +42,9 @@ void MemoryChannel::sample(int64_t now, int64_t interval)
     m_info = parseMemInfo(readFile(m_proc + "/meminfo"));
     const VmStat vm = parseVmStat(readFile(m_proc + "/vmstat"));
     m_buddy = parseBuddyInfo(readFile(m_proc + "/buddyinfo"));
-    const double seconds = m_lastVmNs && now > m_lastVmNs ? double(now - m_lastVmNs) / 1e9 : 0;
+    // A failed read gives no rates and keeps the last good reading as the
+    // base, so the next good one does not count from 0.
+    const double seconds = vm.ok && m_lastVmNs && now > m_lastVmNs ? double(now - m_lastVmNs) / 1e9 : 0;
     auto rate = [&](uint64_t cur, uint64_t last) {
         return seconds > 0 && cur >= last ? double(cur - last) / seconds : NAN;
     };
@@ -70,8 +72,10 @@ void MemoryChannel::sample(int64_t now, int64_t interval)
     m_pressure = m_pressureSource.sample(now);
     m_pressureSome->add(now, 100 * m_pressure.some, interval);
     m_pressureFull->add(now, 100 * m_pressure.full, interval);
-    m_lastVm = vm;
-    m_lastVmNs = now;
+    if (vm.ok) {
+        m_lastVm = vm;
+        m_lastVmNs = now;
+    }
 
     if (hasDriverSysmem()) {
         m_sysmem = parseDriverSysmem(readFile(m_sysmemPath));
@@ -86,12 +90,26 @@ void MemoryChannel::sample(int64_t now, int64_t interval)
         m_arenaUsed->add(now, mib(m_sysmem.arenaUsed), interval);
     }
 
-    m_history.push_back({now, m_info.swapUsed(), vm.compactStall, vm.thpFallback});
+    // The 10 s rates from good readings only; a counter that went back
+    // (no kernel resets them, but a failed or partial read may look so)
+    // starts the window anew.
+    if (vm.ok) {
+        if (!m_history.empty()
+            && (vm.compactStall < m_history.back().compact || vm.thpFallback < m_history.back().thp))
+            m_history.clear();
+        m_history.push_back({now, m_info.swapUsed(), vm.compactStall, vm.thpFallback});
+    }
     while (m_history.size() > 1 && now - m_history.front().t > 10'000'000'000LL)
         m_history.pop_front();
+    if (m_history.empty()) {
+        m_compactRate = m_thpRate = NAN;
+        m_swapGrows = false;
+        return;
+    }
     const Point &first = m_history.front();
-    const double window = double(now - first.t) / 1e9;
-    m_compactRate = window > 0 ? double(vm.compactStall - first.compact) / window : 0;
-    m_thpRate = window > 0 ? double(vm.thpFallback - first.thp) / window : 0;
+    const Point &last = m_history.back();
+    const double window = double(last.t - first.t) / 1e9;
+    m_compactRate = !vm.ok ? NAN : window > 0 ? double(last.compact - first.compact) / window : 0;
+    m_thpRate = !vm.ok ? NAN : window > 0 ? double(last.thp - first.thp) / window : 0;
     m_swapGrows = m_info.swapUsed() > first.swap + 0.01;
 }

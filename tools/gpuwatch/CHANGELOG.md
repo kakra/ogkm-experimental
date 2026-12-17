@@ -16,6 +16,9 @@ written, also covers everything gpuwatch had before.
   temperatures are read: drive temperatures (NVMe, drivetemp) take 3 to
   15 ms each, up to 80 ms per second on a system with a few drives.
   They are now read in a thread of their own.
+- A failed read of `/proc/vmstat` no longer shows a huge rate of
+  compaction stalls or THP fallbacks for the next 10 s; the figures show
+  "–" for that sample and continue from the last good reading.
 
 ### Changed
 

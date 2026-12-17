@@ -74,6 +74,10 @@ private slots:
         QCOMPARE(v.majorFaults, uint64_t(12));
         QCOMPARE(v.compactStall, uint64_t(7));
         QCOMPARE(v.thpFallback, uint64_t(3));
+        QVERIFY(v.ok);
+        // A failed read: empty, or none of the counters.
+        QVERIFY(!parseVmStat("").ok);
+        QVERIFY(!parseVmStat("nr_free_pages 1\n").ok);
     }
 
     void parsesBuddyInfoAndRatesFragmentation()
