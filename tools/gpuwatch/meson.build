@@ -35,7 +35,7 @@ endif
 core_lib = static_library('gpuwatch-core',
   core_sources + files('src/activity.cpp', 'src/audiochannel.cpp', 'src/audioprofile.cpp', 'src/amdgpu.cpp', 'src/autopick.cpp', 'src/amdgpumetrics.cpp', 'src/bandfill.cpp', 'src/bottleneck.cpp', 'src/configlines.cpp', 'src/cooling.cpp', 'src/coolingchannel.cpp', 'src/cpuchannel.cpp', 'src/cpusensors.cpp', 'src/displayoutputs.cpp', 'src/drivercounters.cpp', 'src/drmclients.cpp', 'src/efficiency.cpp', 'src/ema.cpp', 'src/fanchannel.cpp', 'src/frameclients.cpp',
         'src/framerecorder.cpp', 'src/framering.cpp', 'src/gpuchannel.cpp', 'src/gpudevices.cpp', 'src/gridcolumns.cpp', 'src/gpuinfo.cpp', 'src/gpuquantity.cpp', 'src/hwmon.cpp', 'src/intelgpu.cpp', 'src/labelmode.cpp', 'src/memorychannel.cpp', 'src/memstats.cpp', 'src/pagerefresh.cpp',
-        'src/nvml.cpp', 'src/pcilink.cpp', 'src/pressure.cpp', 'src/proccounters.cpp', 'src/recorder.cpp',
+        'src/nvml.cpp', 'src/optimize.cpp', 'src/pcilink.cpp', 'src/pressure.cpp', 'src/proccounters.cpp', 'src/recorder.cpp',
         'src/seriesstore.cpp', 'src/settingsundo.cpp', 'src/statusfit.cpp', 'src/systemfans.cpp', 'src/thermalresistance.cpp', 'src/threadcpu.cpp', 'src/timeaxis.cpp', 'src/timerange.cpp', 'src/trend.cpp', 'src/videoranking.cpp', 'src/wallclock.cpp', 'src/windowplacement.cpp'),
   include_directories : include_directories('layer'),
   dependencies : [dl_dep, pipewire_dep, libdrm_dep])
