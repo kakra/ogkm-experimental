@@ -96,7 +96,7 @@ public:
         PressureSource::Share ioCgroup, memoryCgroup, ioSystem, memorySystem, cpuCgroup, cpuSystem;
         double systemCores = NAN;   // busy, of all
         int cores = 0;
-        double majorFaults = 0;     // per second, of the busiest threads
+        double majorFaults = 0;     // per second, of all threads of the application
         bool cgroupSeen = false;    // the application's cgroup is in sight
         double stall = NAN;         // the larger of I/O and memory, %
         double gpuUtilization = NAN;    // of the GPU that renders, 0..1

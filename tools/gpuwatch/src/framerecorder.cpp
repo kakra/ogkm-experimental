@@ -195,9 +195,7 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
     in.cpuSystem = m_cpuSystem.sample(now);
     in.systemCores = m_systemCpu.sample();
     in.cores = m_systemCpu.cores();
-    in.majorFaults = 0;
-    for (const auto &u : m_cpu.top)
-        in.majorFaults += u.majorFaults;
+    in.majorFaults = m_cpu.ok ? m_cpu.majorFaults : 0;
     in.cgroupSeen = !m_ioCgroup.path().empty();
     in.presenting = c && c->presenting(now);
     in.gapNs = c && c->gapSince(now) ? now - c->gapSince(now) : 0;

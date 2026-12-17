@@ -4758,7 +4758,7 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
             << tr("Cores busy: %1 by the application, %2 of %3 in all")
                    .arg(number(m_frameRecorder->cpu().ok ? m_frameRecorder->cpu().process : NAN, 1), number(systemCores, 1))
                    .arg(in.cores)
-            << tr("Major page faults: %1/s; longest frame %2 × the median")
+            << tr("Major page faults, all threads: %1/s; longest frame %2 × the median")
                    .arg(number(faults, 0), number(w.spike, 1));
         if (m_recorder->cpu().sensors().hasThrottle())
             tip << tr("CPU throttled for temperature: package %1 %, most throttled core %2 % of the time")

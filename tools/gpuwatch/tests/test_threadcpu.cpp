@@ -3,6 +3,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 
@@ -407,6 +408,52 @@ private slots:
         r = cpu.sample();
         QVERIFY(r.ok);
         QVERIFY2(r.busiest > 0 && r.busiest < 10, std::to_string(r.busiest).c_str());
+    }
+
+    void countsMajorFaultsOfAllThreads()
+    {
+        // A fake /proc: more busy threads than the list keeps, and one idle
+        // thread that waits for pages from disk.
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const std::string root = dir.path().toStdString();
+        auto writeText = [](const std::string &path, const std::string &text) {
+            FILE *f = fopen(path.c_str(), "w");
+            fputs(text.c_str(), f);
+            fclose(f);
+        };
+        // Field 12 is majflt, 22 the start time.
+        auto stat = [](int tid, const char *name, uint64_t majflt) {
+            return std::to_string(tid) + " (" + name + ") S 1 0 0 0 -1 0 0 0 " + std::to_string(majflt)
+                   + " 0 0 0 0 0 20 0 1 0 777\n";
+        };
+        QVERIFY(QDir().mkpath(QString::fromStdString(root + "/42/task")));
+        writeText(root + "/42/stat", stat(42, "game", 0));
+        const int busy = int(ThreadCpu::kTop) + 4;
+        auto write = [&](uint64_t run, uint64_t faults) {
+            for (int i = 0; i < busy; ++i) {
+                const std::string task = root + "/42/task/" + std::to_string(100 + i);
+                QDir().mkpath(QString::fromStdString(task));
+                writeText(task + "/stat", stat(100 + i, "worker", 0));
+                writeText(task + "/schedstat", std::to_string(run) + " 0 1\n");
+            }
+            const std::string task = root + "/42/task/200";
+            QDir().mkpath(QString::fromStdString(task));
+            writeText(task + "/stat", stat(200, "streamer", faults));
+            writeText(task + "/schedstat", "0 0 1\n");
+        };
+        ThreadCpu cpu(root);
+        cpu.reset(42, 777);
+        write(0, 0);
+        QVERIFY(!cpu.sample().ok);
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        write(200'000'000, 1000);
+        const auto r = cpu.sample();
+        QVERIFY(r.ok);
+        QCOMPARE(r.top.size(), ThreadCpu::kTop);
+        QVERIFY(std::none_of(r.top.begin(), r.top.end(), [](const auto &u) { return u.tid == 200; }));
+        // 1000 faults in a bit over 200 ms.
+        QVERIFY2(r.majorFaults > 2000 && r.majorFaults <= 5000, std::to_string(r.majorFaults).c_str());
     }
 
     void dropsAnotherProcessWithTheSamePid()

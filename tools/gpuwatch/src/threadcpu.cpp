@@ -250,6 +250,7 @@ ThreadCpu::Result ThreadCpu::sample()
         for (const Use &u : uses) {
             if (!u.foreign && u.cpu >= 75.0)
                 ++r.busyThreads;
+            r.majorFaults += u.majorFaults;
         }
         r.busiest = 0;
         for (const Use &u : uses) {

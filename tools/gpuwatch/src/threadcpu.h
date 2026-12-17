@@ -65,6 +65,9 @@ public:
         int busiestProcessor = -1;  // the CPU it last ran on, -1 unknown
         double process = NAN;       // cores
         int busyThreads = 0;        // own threads at 75 % of a core or more
+        // Per second, of all its threads: a thread that waits for pages
+        // from disk uses little CPU time and is rarely among top.
+        double majorFaults = 0;
         std::vector<Use> top;       // the busiest threads, own and foreign
     };
     static constexpr size_t kTop = 16;

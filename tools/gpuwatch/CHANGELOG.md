@@ -29,6 +29,12 @@ written, also covers everything gpuwatch had before.
 
 ### Fixed
 
+- The I/O / memory stalls verdict counts the major page faults of all
+  threads of the application, not only of the 16 busiest: a thread that
+  waits for pages from disk uses little CPU time and was rarely among
+  them, so a game thrashing its memory (100 000 faults a second
+  system-wide) showed 0 to 9 a second and got "Unclear".
+
 - The screenshot button keeps its camera icon: after a while it could
   show a filled frame instead. The header's theme icons were tinted once
   into pixmaps at the device pixel ratio of that moment, at 16 to 32 px;
