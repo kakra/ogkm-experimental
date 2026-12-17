@@ -41,7 +41,8 @@ void MemoryChannel::sample(int64_t now, int64_t interval)
     using namespace memstats;
     m_info = parseMemInfo(readFile(m_proc + "/meminfo"));
     const VmStat vm = parseVmStat(readFile(m_proc + "/vmstat"));
-    m_buddy = parseBuddyInfo(readFile(m_proc + "/buddyinfo"));
+    const auto buddies = parseBuddyInfoNodes(readFile(m_proc + "/buddyinfo"));
+    const auto watermarks = parseZoneWatermarksNodes(readFile(m_proc + "/zoneinfo"));
     // A failed read gives no rates and keeps the last good reading as the
     // base, so the next good one does not count from 0.
     const double seconds = vm.ok && m_lastVmNs && now > m_lastVmNs ? double(now - m_lastVmNs) / 1e9 : 0;
@@ -58,14 +59,38 @@ void MemoryChannel::sample(int64_t now, int64_t interval)
     m_swap->add(now, m_info.swapUsed(), interval);
     m_refaultStore->add(now, m_refaults, interval);
     m_majorFaults->add(now, rate(vm.majorFaults, m_lastVm.majorFaults), interval);
-    m_fragmentation = 100 - fragmentationHealth(m_buddy, kCostlyOrder);
-    m_hugeBlocks = freePagesFrom(m_buddy, kHealthyOrder) > 0;
-    m_costlyFree = freePagesFrom(m_buddy, kCostlyOrder);
-    m_watermarks = parseZoneWatermarks(readFile(m_proc + "/zoneinfo"));
-    m_level = !m_watermarks.ok || m_buddy.empty()                ? Level::Ok
-              : m_watermarks.free < m_watermarks.min || !m_costlyFree ? Level::Min
-              : m_watermarks.free < m_watermarks.low                 ? Level::Low
-                                                                     : Level::Ok;
+    // The node worst off: the highest level, then the most fragmented.
+    m_nodeCount = int(buddies.size());
+    m_buddy.clear();
+    m_watermarks = Watermarks();
+    m_fragmentation = NAN;
+    m_hugeBlocks = false;
+    m_costlyFree = 0;
+    m_level = Level::Ok;
+    bool none = true;
+    for (const auto &[node, blocks] : buddies) {
+        const auto it = watermarks.find(node);
+        const Watermarks marks = it != watermarks.end() ? it->second : Watermarks();
+        const uint64_t costlyFree = freePagesFrom(blocks, kCostlyOrder);
+        const double fragmentation = 100 - fragmentationHealth(blocks, kCostlyOrder);
+        const Level level = !marks.ok || blocks.empty()                ? Level::Ok
+                            : marks.free < marks.min || !costlyFree    ? Level::Min
+                            : marks.free < marks.low                   ? Level::Low
+                                                                       : Level::Ok;
+        const bool worse = level != m_level ? level > m_level
+                                            : !std::isnan(fragmentation)
+                                                  && (std::isnan(m_fragmentation) || fragmentation > m_fragmentation);
+        if (!none && !worse)
+            continue;
+        none = false;
+        m_node = node;
+        m_buddy = blocks;
+        m_watermarks = marks;
+        m_fragmentation = fragmentation;
+        m_hugeBlocks = freePagesFrom(blocks, kHealthyOrder) > 0;
+        m_costlyFree = costlyFree;
+        m_level = level;
+    }
     m_fragStore->add(now, m_fragmentation, interval);
     m_compactStalls->add(now, rate(vm.compactStall, m_lastVm.compactStall), interval);
     m_thpFallbacks->add(now, rate(vm.thpFallback, m_lastVm.thpFallback), interval);

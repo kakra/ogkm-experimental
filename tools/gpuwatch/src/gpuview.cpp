@@ -2836,7 +2836,9 @@ QWidget *GpuView::buildMemoryPage(DetailView *detail)
     const std::pair<QString, QString> health[] = {
         {tr("Fragmentation"),
          tr("The share of free memory in blocks smaller than 32 KiB (below order 3, the kernel's costly "
-            "order; Normal zone of /proc/buddyinfo). Up to 32 KiB the kernel tries hard to allocate, "
+            "order; Normal zone of /proc/buddyinfo, of the NUMA node worst off where there are several). "
+            "It is how free memory is split, not the chance of a given allocation. Up to 32 KiB the "
+            "kernel tries hard to allocate, "
             "with reclaim and compaction: driver and network buffers and kernel stacks live there. "
             "Yellow while the zone's free memory is below its low watermark (kswapd reclaims), red "
             "below min (allocations reclaim themselves) or without any free block of 32 KiB or "
@@ -2944,10 +2946,16 @@ void GpuView::sampleMemory(int64_t now)
                                  level == MemoryChannel::Level::Min ? Category::Critical : Category::Warn);
     const memstats::Watermarks &wm = m_recorder->memory().watermarks();
     const auto mib = [](uint64_t pages) { return number(double(pages) * 4096 / (1 << 20), 0); };
-    const QString marks = wm.ok ? tr("<p>Normal zone: %1 MiB free, %2 MiB of it in blocks of 32 KiB or more; "
-                                     "watermarks min %3, low %4, high %5 MiB.</p>")
-                                      .arg(mib(wm.free), mib(m_recorder->memory().costlyFreePages()), mib(wm.min),
-                                           mib(wm.low), mib(wm.high))
+    // With several NUMA nodes, the figures are the node's worst off.
+    const int nodes = m_recorder->memory().nodeCount();
+    const QString zone = nodes > 1 ? tr("Normal zone of node %1 (the worst off of %2 nodes)")
+                                         .arg(m_recorder->memory().node())
+                                         .arg(nodes)
+                                   : tr("Normal zone");
+    const QString marks = wm.ok ? tr("<p>%1: %2 MiB free, %3 MiB of it in blocks of 32 KiB or more; "
+                                     "watermarks min %4, low %5, high %6 MiB.</p>")
+                                      .arg(zone, mib(wm.free), mib(m_recorder->memory().costlyFreePages()),
+                                           mib(wm.min), mib(wm.low), mib(wm.high))
                                 : QString();
     m_memoryTiles[0]->setDetails(
         marks + tr("<p>Free memory per block size:</p><table cellspacing=\"2\" cellpadding=\"1\">%1</table>").arg(rows));

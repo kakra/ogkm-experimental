@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,10 @@ VmStat parseVmStat(const std::string &text);
 // Free blocks per order (2^order pages) of one zone in /proc/buddyinfo,
 // summed over the nodes; empty if the zone is missing.
 std::vector<uint64_t> parseBuddyInfo(const std::string &text, const std::string &zone = "Normal");
+// The same per NUMA node, by node number; nodes without the zone are
+// missing.
+std::map<int, std::vector<uint64_t>> parseBuddyInfoNodes(const std::string &text,
+                                                         const std::string &zone = "Normal");
 
 // The share of free memory in blocks of at least minOrder (9: 2 MiB, a
 // huge page, with 4 KiB pages), in %: low means free memory is in small
@@ -70,6 +75,8 @@ struct Watermarks
     bool ok = false;
 };
 Watermarks parseZoneWatermarks(const std::string &text, const std::string &zone = "Normal");
+// The same per NUMA node, by node number.
+std::map<int, Watermarks> parseZoneWatermarksNodes(const std::string &text, const std::string &zone = "Normal");
 
 // The NVIDIA driver's system memory (ogkm series, /proc/driver/nvidia/sysmem),
 // in OS pages: what it has allocated right now per caching type (cached,

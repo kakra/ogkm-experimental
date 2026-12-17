@@ -31,8 +31,15 @@ public:
     void sample(int64_t now_ns, int64_t interval_ns);
 
     // The latest readings (GiB in MemInfo), the free blocks per order.
+    // With more than one NUMA node, the free blocks, fragmentation(),
+    // level(), watermarks() and costlyFreePages() are those of the node
+    // worst off: an allocation that fails or falls back on one node does
+    // so even when another has plenty, and a sum would hide it.
     const memstats::MemInfo &info() const { return m_info; }
     const std::vector<uint64_t> &buddy() const { return m_buddy; }
+    // NUMA nodes with a Normal zone, and the one the figures above are of.
+    int nodeCount() const { return m_nodeCount; }
+    int node() const { return m_node; }
     // Cache refaults per second since the last sample, NaN on the first.
     double refaults() const { return m_refaults; }
     // Free memory not in blocks of the costly order (32 KiB) or more, %;
@@ -99,6 +106,7 @@ private:
     memstats::VmStat m_lastVm;
     int64_t m_lastVmNs = 0;
     std::vector<uint64_t> m_buddy;
+    int m_nodeCount = 0, m_node = 0;
     PressureSource m_pressureSource;
     PressureSource::Share m_pressure;
     double m_refaults = NAN, m_fragmentation = NAN;

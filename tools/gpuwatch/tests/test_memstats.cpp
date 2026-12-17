@@ -80,6 +80,30 @@ private slots:
         QVERIFY(!parseVmStat("nr_free_pages 1\n").ok);
     }
 
+    void parsesPerNode()
+    {
+        const char *buddy = "Node 0, zone      DMA      1      0      0\n"
+                            "Node 0, zone   Normal    100     50      2\n"
+                            "Node 1, zone   Normal     28      0      1\n";
+        const auto nodes = parseBuddyInfoNodes(buddy);
+        QCOMPARE(nodes.size(), size_t(2));
+        QCOMPARE(nodes.at(0), (std::vector<uint64_t>{100, 50, 2}));
+        QCOMPARE(nodes.at(1), (std::vector<uint64_t>{28, 0, 1}));
+        QCOMPARE(parseBuddyInfo(buddy), (std::vector<uint64_t>{128, 50, 3}));
+        const char *zones = "Node 0, zone   Normal\n  pages free     1200\n        min      600\n"
+                            "        low      700\n        high     800\n"
+                            "Node 1, zone   Normal\n  pages free     100\n        min      200\n"
+                            "        low      300\n        high     400\n";
+        const auto marks = parseZoneWatermarksNodes(zones);
+        QCOMPARE(marks.size(), size_t(2));
+        QCOMPARE(marks.at(1).free, uint64_t(100));
+        QCOMPARE(marks.at(1).min, uint64_t(200));
+        const Watermarks sum = parseZoneWatermarks(zones);
+        QVERIFY(sum.ok);
+        QCOMPARE(sum.free, uint64_t(1300));
+        QCOMPARE(sum.low, uint64_t(1000));
+    }
+
     void parsesBuddyInfoAndRatesFragmentation()
     {
         const char *text = "Node 0, zone      DMA      1      0      0      0      0      0      0      0      1      1      3 \n"

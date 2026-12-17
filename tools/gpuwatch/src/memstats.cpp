@@ -66,23 +66,36 @@ VmStat parseVmStat(const std::string &text)
     return v;
 }
 
-std::vector<uint64_t> parseBuddyInfo(const std::string &text, const std::string &zone)
+std::map<int, std::vector<uint64_t>> parseBuddyInfoNodes(const std::string &text, const std::string &zone)
 {
     // "Node 0, zone   Normal 140793 42878 ..."
-    std::vector<uint64_t> blocks;
+    std::map<int, std::vector<uint64_t>> nodes;
     std::istringstream lines(text);
     std::string line;
     while (std::getline(lines, line)) {
         std::istringstream in(line);
         std::string node, id, word, name;
-        if (!(in >> node >> id >> word >> name) || word != "zone" || name != zone)
+        if (!(in >> node >> id >> word >> name) || node != "Node" || word != "zone" || name != zone)
             continue;
+        std::vector<uint64_t> &blocks = nodes[std::atoi(id.c_str())];
         uint64_t count = 0;
         for (size_t order = 0; in >> count; ++order) {
             if (blocks.size() <= order)
                 blocks.push_back(0);
             blocks[order] += count;
         }
+    }
+    return nodes;
+}
+
+std::vector<uint64_t> parseBuddyInfo(const std::string &text, const std::string &zone)
+{
+    std::vector<uint64_t> blocks;
+    for (const auto &[node, counts] : parseBuddyInfoNodes(text, zone)) {
+        if (blocks.size() < counts.size())
+            blocks.resize(counts.size(), 0);
+        for (size_t order = 0; order < counts.size(); ++order)
+            blocks[order] += counts[order];
     }
     return blocks;
 }
@@ -107,46 +120,59 @@ uint64_t freePagesFrom(const std::vector<uint64_t> &blocks, int minOrder)
     return pages;
 }
 
-Watermarks parseZoneWatermarks(const std::string &text, const std::string &zone)
+std::map<int, Watermarks> parseZoneWatermarksNodes(const std::string &text, const std::string &zone)
 {
     // "Node 0, zone   Normal" heads a zone's block, whose lines include
     // "        min      62456", "low" and "high".
-    Watermarks w;
+    std::map<int, Watermarks> nodes;
     std::istringstream lines(text);
     std::string line;
-    bool in = false;
+    Watermarks *w = nullptr;
     while (std::getline(lines, line)) {
         std::istringstream words(line);
         std::string first, second, third, name;
         words >> first;
         if (first == "Node") {
             words >> second >> third >> name;
-            in = third == "zone" && name == zone;
-            if (in)
-                w.ok = true;
+            w = third == "zone" && name == zone ? &nodes[std::atoi(second.c_str())] : nullptr;
+            if (w)
+                w->ok = true;
             continue;
         }
-        if (!in)
+        if (!w)
             continue;
         if (first == "pages") {
             // "  pages free     2048"
             std::string what;
             uint64_t value = 0;
             if (words >> what >> value && what == "free")
-                w.free += value;
+                w->free += value;
             continue;
         }
         uint64_t value = 0;
         if (!(words >> value))
             continue;
         if (first == "min")
-            w.min += value;
+            w->min += value;
         else if (first == "low")
-            w.low += value;
+            w->low += value;
         else if (first == "high")
-            w.high += value;
+            w->high += value;
     }
-    return w;
+    return nodes;
+}
+
+Watermarks parseZoneWatermarks(const std::string &text, const std::string &zone)
+{
+    Watermarks sum;
+    for (const auto &[node, w] : parseZoneWatermarksNodes(text, zone)) {
+        sum.free += w.free;
+        sum.min += w.min;
+        sum.low += w.low;
+        sum.high += w.high;
+        sum.ok = true;
+    }
+    return sum;
 }
 
 DriverSysmem parseDriverSysmem(const std::string &text)

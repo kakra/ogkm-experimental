@@ -25,6 +25,10 @@ written, also covers everything gpuwatch had before.
   of the same model without a PCI address) it still uses the busiest
   GPU, but a verdict that rests on those figures counts as a guess and
   its tooltip says why.
+- On a system with more than one NUMA node, the Fragmentation tile and
+  its warning colours are those of the node worst off instead of the sum
+  of all nodes, which hid a node without free blocks behind another with
+  plenty; its details name the node. Single-node systems are unchanged.
 - The window no longer stalls once a second while the fans and board
   temperatures are read: drive temperatures (NVMe, drivetemp) take 3 to
   15 ms each, up to 80 ms per second on a system with a few drives.

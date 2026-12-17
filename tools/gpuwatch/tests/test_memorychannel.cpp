@@ -178,6 +178,48 @@ private slots:
         memory.sample(6 * kSecond, kSecond);
         QCOMPARE(memory.compactRate(), 3.0);
     }
+
+    // Two NUMA nodes: the figures are those of the node worst off, which
+    // the sum of both would hide (node 1 below min, node 0 with plenty).
+    void showsTheNodeWorstOff()
+    {
+        QTemporaryDir proc;
+        QVERIFY(proc.isValid());
+        const QString root = proc.path();
+        writeFile(root + QStringLiteral("/meminfo"), memInfo(33554432));
+        writeFile(root + QStringLiteral("/vmstat"), vmStat(0, 0));
+        writeFile(root + QStringLiteral("/buddyinfo"),
+                  "Node 0, zone   Normal   1024    0    0    0    0    0    0    0    0    0   10\n"
+                  "Node 1, zone   Normal   1024  512    0    0    0    0    0    0    0    0    0\n");
+        writeFile(root + QStringLiteral("/zoneinfo"),
+                  "Node 0, zone   Normal\n  pages free     11264\n        min      600\n        low      1500\n"
+                  "        high     2000\n"
+                  "Node 1, zone   Normal\n  pages free     2048\n        min      600\n        low      1500\n"
+                  "        high     2000\n");
+        MemoryChannel memory(root.toStdString());
+        memory.sample(kSecond, kSecond);
+        QCOMPARE(memory.nodeCount(), 2);
+        QCOMPARE(memory.node(), 1);
+        QCOMPARE(memory.level(), MemoryChannel::Level::Min);     // no block of 32 KiB on node 1
+        QCOMPARE(memory.fragmentation(), 100.0);
+        QVERIFY(!memory.hugeBlocks());
+        QCOMPARE(memory.watermarks().free, uint64_t(2048));
+        QCOMPARE(memory.buddy(), (std::vector<uint64_t>{1024, 512, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+
+        // Node 1 recovers: both Ok, node 1 still the more fragmented.
+        writeFile(root + QStringLiteral("/buddyinfo"),
+                  "Node 0, zone   Normal   1024    0    0    0    0    0    0    0    0    0   10\n"
+                  "Node 1, zone   Normal   1024  512    0    0    0    0    0    0    0    0    4\n");
+        writeFile(root + QStringLiteral("/zoneinfo"),
+                  "Node 0, zone   Normal\n  pages free     11264\n        min      600\n        low      1500\n"
+                  "        high     2000\n"
+                  "Node 1, zone   Normal\n  pages free     6144\n        min      600\n        low      1500\n"
+                  "        high     2000\n");
+        memory.sample(2 * kSecond, kSecond);
+        QCOMPARE(memory.level(), MemoryChannel::Level::Ok);
+        QCOMPARE(memory.node(), 1);
+        QVERIFY(memory.hugeBlocks());
+    }
 };
 
 QTEST_GUILESS_MAIN(TestMemoryChannel)
