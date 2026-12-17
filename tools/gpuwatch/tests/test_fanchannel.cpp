@@ -79,6 +79,35 @@ private slots:
         QCOMPARE(fans.celsius(), std::vector<double>{36});
         QCOMPARE(fans.tempStore(0)->tier(0).back().last, 36.0);
     }
+
+    // Started, the readings come from the thread: a sample takes only
+    // what it read since the last one, and tries again at the next
+    // sample if there is nothing new yet.
+    void readsInAThreadOnceStarted()
+    {
+        QTemporaryDir dir;
+        const std::string root = dir.path().toStdString();
+        mkdir((root + "/hwmon3").c_str(), 0755);
+        write(root + "/hwmon3/name", "nct6798\n");
+        write(root + "/hwmon3/fan1_input", "1200\n");
+        write(root + "/hwmon3/temp1_input", "35000\n");
+        FanChannel fans(root, "fan.nct6798.fan1 = CPU\n");
+        fans.start();
+        QVERIFY(fans.started());
+        fans.waitForReading();
+        QVERIFY(fans.sample(kInterval, kInterval, 50));
+        QCOMPARE(fans.rpm(), std::vector<double>{1200});
+        QCOMPARE(fans.celsius(), std::vector<double>{35});
+        QVERIFY(fans.fans().fans()[0].seen);
+        for (int i = 2; i <= 4; ++i)
+            QVERIFY(!fans.sample(i * kInterval, kInterval, 50));
+        // Due again; the thread reads once a second.
+        write(root + "/hwmon3/temp1_input", "37000\n");
+        fans.waitForReading();
+        QVERIFY(fans.sample(5 * kInterval, kInterval, 50));
+        QCOMPARE(fans.celsius(), std::vector<double>{37});
+        QCOMPARE(fans.tempStore(0)->tier(0).size(), size_t(2));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestFanChannel)

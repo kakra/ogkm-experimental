@@ -5,6 +5,10 @@
 #include <string>
 #include <vector>
 
+// The number in the first line of a sysfs file, NaN if it can't be
+// read or is empty.
+double readSensorValue(const std::string &path);
+
 // The fans of the system that hwmon devices other than the GPU's report
 // (Super I/O chips such as nct6798 or it87, laptops' embedded
 // controllers). Their channels have no fixed meaning: which header fan2
@@ -50,8 +54,14 @@ public:
     // ones anew; a fan seen turning stays seen.
     void applyConfig(const std::string &config);
     // Reads all fans, in rpm (NaN if unreadable); a fan seen turning
-    // for the first time makes the result true.
+    // for the first time makes the result true. Same as readInputs()
+    // and then update().
     bool read(std::vector<double> &rpm);
+    // The fanN_input files, in the order of fans().
+    std::vector<std::string> inputs() const;
+    // Readings of inputs(), read elsewhere: marks the fans seen turning,
+    // true if one shows for the first time.
+    bool update(const std::vector<double> &rpm);
 
 private:
     std::vector<Fan> m_fans;
@@ -85,7 +95,13 @@ public:
                                                                  "zenpower"});
     const std::vector<Sensor> &sensors() const { return m_sensors; }
     // In °C, NaN if unreadable; the first call decides which show.
+    // Same as reading inputs() and then update().
     void read(std::vector<double> &celsius);
+    // The tempN_input files, in the order of sensors(); in m°C.
+    std::vector<std::string> inputs() const;
+    // Readings of inputs() in °C, read elsewhere; the first call decides
+    // which show.
+    void update(const std::vector<double> &celsius);
 
 private:
     std::vector<Sensor> m_sensors;

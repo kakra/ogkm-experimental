@@ -66,6 +66,8 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
         QFile file(GpuView::sensorsConfigFile());
         m_sensorsConfig = file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
         m_recorder = std::make_unique<Recorder>(m_sensorsConfig.toStdString(), m_options.sysDir);
+        // Drive temperatures are slow to read, see FanChannel::start().
+        m_recorder->fans().start();
     }
     GpuChannel *shown = openGpus();
     m_recorder->counters().open(m_options.procDir);

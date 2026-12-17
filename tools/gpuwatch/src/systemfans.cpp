@@ -157,15 +157,32 @@ void SystemFans::applyConfig(const std::string &config)
     }
 }
 
+double readSensorValue(const std::string &path)
+{
+    const std::string text = readLine(path);
+    return text.empty() ? NAN : std::strtod(text.c_str(), nullptr);
+}
+
 bool SystemFans::read(std::vector<double> &rpm)
 {
-    rpm.assign(m_fans.size(), NAN);
+    rpm.clear();
+    for (const Fan &fan : m_fans)
+        rpm.push_back(readSensorValue(fan.input));
+    return update(rpm);
+}
+
+std::vector<std::string> SystemFans::inputs() const
+{
+    std::vector<std::string> paths;
+    for (const Fan &fan : m_fans)
+        paths.push_back(fan.input);
+    return paths;
+}
+
+bool SystemFans::update(const std::vector<double> &rpm)
+{
     bool appeared = false;
-    for (size_t i = 0; i < m_fans.size(); ++i) {
-        const std::string text = readLine(m_fans[i].input);
-        if (text.empty())
-            continue;
-        rpm[i] = std::strtod(text.c_str(), nullptr);
+    for (size_t i = 0; i < m_fans.size() && i < rpm.size(); ++i) {
         if (rpm[i] > 0 && !m_fans[i].seen) {
             m_fans[i].seen = true;
             appeared = appeared || !m_fans[i].hidden;
@@ -216,11 +233,23 @@ SystemTemps::SystemTemps(const std::string &root, const std::string &config, con
 
 void SystemTemps::read(std::vector<double> &celsius)
 {
-    celsius.assign(m_sensors.size(), NAN);
-    for (size_t i = 0; i < m_sensors.size(); ++i) {
-        const std::string text = readLine(m_sensors[i].input);
-        if (!text.empty())
-            celsius[i] = std::strtod(text.c_str(), nullptr) / 1000.0;
+    celsius.clear();
+    for (const Sensor &s : m_sensors)
+        celsius.push_back(readSensorValue(s.input) / 1000.0);
+    update(celsius);
+}
+
+std::vector<std::string> SystemTemps::inputs() const
+{
+    std::vector<std::string> paths;
+    for (const Sensor &s : m_sensors)
+        paths.push_back(s.input);
+    return paths;
+}
+
+void SystemTemps::update(const std::vector<double> &celsius)
+{
+    for (size_t i = 0; i < m_sensors.size() && i < celsius.size(); ++i) {
         if (!m_decided) {
             Sensor &s = m_sensors[i];
             s.visible = !s.hidden

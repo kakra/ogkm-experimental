@@ -10,6 +10,13 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+### Fixed
+
+- The window no longer stalls once a second while the fans and board
+  temperatures are read: drive temperatures (NVMe, drivetemp) take 3 to
+  15 ms each, up to 80 ms per second on a system with a few drives.
+  They are now read in a thread of their own.
+
 ### Changed
 
 - The Memory page's Usage table is split into the groups System, GPU and
