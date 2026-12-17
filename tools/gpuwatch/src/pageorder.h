@@ -6,7 +6,7 @@
 #include <vector>
 
 // The order of the sidebar's pages, in groups: what an application does
-// (Overview, Bottleneck, Frames), the GPU's pages, the system's.
+// (Overview, Bottleneck, Frames, Optimize), the GPU's pages, the system's.
 namespace pageorder {
 
 // The pages by name, a group each.

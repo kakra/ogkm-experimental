@@ -5,6 +5,7 @@
 #include "cpusensors.h"
 #include "frameclients.h"
 #include "memstats.h"
+#include "optimize.h"
 #include "pressure.h"
 #include "seriesstore.h"
 #include "threadcpu.h"
@@ -62,6 +63,8 @@ public:
         // board's, or the power brake), or at a thermal one.
         bool powerLimited = false;
         bool thermalLimited = false;
+        // Its video memory in bytes, 0 unknown.
+        uint64_t vramUsed = 0, vramTotal = 0;
     };
     void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu, const GpuClock &gpu);
     void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu)
@@ -127,6 +130,15 @@ public:
     const bottleneck::Result &shownVerdict() const { return m_shown; }
     // While the verdict is other load: the busiest other processes.
     const std::vector<::ProcessCpu::Group> &otherLoad() const { return m_otherLoad; }
+    // For the Optimize page: the output the chosen application presents
+    // on, set before each sample; its samples of the last kHistoryNs
+    // (summary) and the live view of the last minute. Both start anew
+    // with another application.
+    void setDisplay(const optimize::Display &display) { m_display = display; }
+    const optimize::Display &display() const { return m_display; }
+    static constexpr int64_t kHistoryNs = 15 * 60'000'000'000LL;
+    const std::deque<optimize::Sample> &history() const { return m_history; }
+    const optimize::Live &live() const { return m_live; }
     // The busiest threads in a calm order; of an ended run the ones it had
     // at its end, if gpuwatch followed it then.
     const ThreadRanking &ranking() const { return m_ranking; }
@@ -140,6 +152,9 @@ private:
     // How long a refused VRAM allocation marks the video memory full: the
     // window of the verdict and a bit, so the note does not flicker.
     static constexpr int64_t kVramRefusedNs = 2'000'000'000LL;
+    // Keeps the sample for the Optimize page.
+    void keep(const FrameClient *c, const bottleneck::Result &result, int64_t now, int64_t interval,
+              const GpuClock &gpu);
     void judge(const FrameClient *c, int64_t now, int64_t interval, const CpuSensors::Sample &cpu, const GpuClock &gpu);
 
     std::string m_proc;
@@ -174,6 +189,9 @@ private:
     std::deque<bottleneck::Result> m_recent;
     bottleneck::Result m_shown;
     Inputs m_inputs;
+    optimize::Display m_display;
+    std::deque<optimize::Sample> m_history;
+    optimize::Live m_live;
     // The refused VRAM allocations of the last kVramRefusedNs: when, how many.
     std::deque<std::pair<int64_t, double>> m_vramRefusals;
 };

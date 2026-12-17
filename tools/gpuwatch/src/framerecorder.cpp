@@ -154,6 +154,8 @@ void FrameRecorder::restart()
     m_recent.clear();
     m_shown = bottleneck::Result();
     m_inputs = Inputs();
+    m_history.clear();
+    m_live.clear();
     m_endedAt = 0;
 }
 
@@ -272,6 +274,9 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
     for (int v = 0; v < kVerdicts; ++v)
         m_verdicts[v].add(now, result.verdict == Verdict::None ? NAN : double(int(result.verdict) == v + 1),
                           interval);
+    if (c && !c->ended)
+        keep(c, result, now, interval, gpu);
+
     // Who the other load is: a scan of all processes, once a second and
     // only while the verdict is (or just turned) other load.
     if (in.presenting) {
@@ -312,4 +317,37 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
             break;
         }
     }
+}
+
+void FrameRecorder::keep(const FrameClient *c, const bottleneck::Result &result, int64_t now, int64_t interval,
+                         const GpuClock &gpu)
+{
+    const FrameClient::Window &w = m_inputs.window;
+    optimize::Sample s;
+    s.t_ns = now;
+    s.interval_ns = interval;
+    s.result = result;
+    s.frameMs = w.frameMs;
+    s.jitter = w.jitter;
+    s.gpuShare = w.gpuShare;
+    s.gpuUtilization = gpu.utilization;
+    s.busiest = m_cpu.ok ? m_cpu.busiest : NAN;
+    s.vramShare = m_inputs.vramShare;
+    s.vramUsed = gpu.vramUsed;
+    s.vramTotal = gpu.vramTotal;
+    s.vramRefused = gpu.vramRefused;
+    const bool cgroup = m_inputs.cgroupSeen;
+    s.ioStall = cgroup ? m_inputs.ioCgroup.some : m_inputs.ioSystem.some;
+    s.memoryStall = cgroup ? m_inputs.memoryCgroup.some : m_inputs.memorySystem.some;
+    s.majorFaults = m_cpu.ok ? m_inputs.majorFaults : NAN;
+    s.swapIns = m_inputs.swapIns;
+    if (result.verdict != bottleneck::Verdict::None && w.frameMs > 0) {
+        const FrameClient::Counts n = c->counts(now, interval, optimize::kSpikeFactor * w.frameMs);
+        s.frames = n.frames;
+        s.spikes = n.spikes;
+    }
+    m_history.push_back(s);
+    while (!m_history.empty() && m_history.front().t_ns <= now - kHistoryNs)
+        m_history.pop_front();
+    m_live.add(s, m_display);
 }

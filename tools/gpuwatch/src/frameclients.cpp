@@ -414,6 +414,19 @@ FrameClient::Window FrameClient::window(int64_t now_ns, int64_t window_ns) const
     return w;
 }
 
+FrameClient::Counts FrameClient::counts(int64_t now_ns, int64_t interval_ns, double spikeMs) const
+{
+    Counts c;
+    for (auto it = m_recent.rbegin(); it != m_recent.rend() && now_ns - it->t_ns < interval_ns; ++it) {
+        if (it->t_ns > now_ns)
+            continue;
+        ++c.frames;
+        if (it->frame_ms >= spikeMs)
+            ++c.spikes;
+    }
+    return c;
+}
+
 // --- FrameClients --------------------------------------------------------------
 
 struct FrameClients::Swapchain

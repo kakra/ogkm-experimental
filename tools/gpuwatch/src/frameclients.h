@@ -145,6 +145,13 @@ public:
         double gpuShare = NAN;
     };
     Window window(int64_t now_ns, int64_t window_ns) const;
+    // The frames of the interval ending at now_ns, and how many of them
+    // took at least spikeMs.
+    struct Counts
+    {
+        int frames = 0, spikes = 0;
+    };
+    Counts counts(int64_t now_ns, int64_t interval_ns, double spikeMs) const;
     static constexpr size_t kMinFrames01 = 1000;
     // Frames kept for the statistics: a minute at up to 1000 fps.
     static constexpr size_t kMaxRecent = 60000;

@@ -395,6 +395,22 @@ private:
     void updateBottleneck(const FrameClient *client, int64_t now);
     // The notes of the Frames and Bottleneck pages without an application.
     void updateNotes();
+
+    // Optimize (experimental): the findings of the chosen application with
+    // options for its settings, live over the last minute or as a summary
+    // of the recorded quarter hour.
+    void buildOptimizePage();
+    void updateOptimize(const FrameClient *client, int64_t now);
+    int m_optimizePageIndex = -1;
+    QWidget *m_optimizeScroll = nullptr;
+    QLabel *m_optimizeHead = nullptr;
+    QLabel *m_optimizeText = nullptr;
+    class QToolButton *m_optimizeLive = nullptr, *m_optimizeSummary = nullptr;
+    // Live or summary as chosen; -1: live while the application presents,
+    // the summary once it ended.
+    int m_optimizeMode = -1;
+    int64_t m_optimizeDrawnNs = 0;
+    uint64_t m_optimizeSelection = ~0ULL;
     int bottleneckPage() const { return m_bottleneckPageIndex; }
     int m_bottleneckPageIndex = -1;
     QWidget *m_bottleneckPage = nullptr;

@@ -234,6 +234,10 @@ Summary analyze(const std::vector<Sample> &samples, const Display &display)
     for (const Sample *s : used)
         fps.push_back(s->frameMs > 0 ? 1000.0 / s->frameMs : NAN);
     sum.medianFps = median(fps);
+    std::vector<double> busiest;
+    for (const Sample *s : used)
+        busiest.push_back(s->busiest);
+    sum.busiestP95 = percentile(busiest, 0.95);
     sum.lowFps = percentile(fps, 0.05);
     const double capMs = capFrameMs(used, sum.ns);
     if (capMs > 0)

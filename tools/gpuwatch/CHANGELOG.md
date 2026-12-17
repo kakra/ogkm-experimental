@@ -12,6 +12,17 @@ written, also covers everything gpuwatch had before.
 
 ### Added
 
+- An Optimize page (experimental) after Frames: findings of the chosen
+  application grouped by impact (High, Medium, Low) with the share of
+  time and of the spikes they explain and the figures behind them,
+  options for the game's settings from a built-in catalog (gain and
+  visual cost on three-dot scales, upscaler by GPU vendor, computed
+  frame caps), what may go higher where there is room, and notes for
+  hardware, cooling and background load. Live over the last minute, or
+  as a summary of the recorded time (up to 15 min with frames). For a
+  full VRAM it names other programs holding VRAM where the driver
+  reports that per client (fdinfo).
+
 - gpuwatch reads the display outputs from DRM (libdrm, `/dev/dri/card*`
   read-only, without becoming DRM master): each active output's mode,
   its exact refresh rate, whether its monitor can do VRR and whether VRR

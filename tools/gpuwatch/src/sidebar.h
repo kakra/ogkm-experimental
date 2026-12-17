@@ -26,6 +26,10 @@ public:
 
     // category: a Category for the colour square, -1 for a muted one.
     int addEntry(const QString &name, int category = -1);
+    // A mark after an entry's name, muted and raised ("*" for an
+    // experimental page), with a tooltip that explains it; the entry's
+    // name stays as it was (entryName()).
+    void setMark(int index, const QString &mark, const QString &toolTip);
     // The next entry begins a group: a little room above it, with a short
     // line. Indices are those of the entries alone.
     void startGroup();

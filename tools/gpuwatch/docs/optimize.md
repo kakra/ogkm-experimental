@@ -8,6 +8,35 @@ implements a setting. The rules and the catalog are guesses from a few
 measurements and will be tuned with more; the page marks itself as
 experimental.
 
+## The page
+
+The page sits after Frames in the sidebar, marked with an asterisk as
+experimental, and follows the same application choice. Its first line
+says how the run goes: *not smooth* (a high problem), *tight* (a medium
+problem, or the target frame rate missed) or *smooth*, with the time
+with frames, the median frame rate, the rate held 95 % of the time and
+the target. Under it the output the game presents on and, once, a hint
+to read the options as typical rather than measured.
+
+Then, as plain text for now: the problems in the groups High, Medium
+and Low, each with its share of the time and of the spikes, the
+figures that triggered it and its options, each with what it takes load
+from and two three-dot scales for gain and visual cost; *Headroom*
+with what may go higher; *Notes* for what no game setting changes. A
+run that is not smooth starts with "lower the preset one step, then
+the targeted options"; a smooth run shows the headroom first. For
+`vram-full` the other programs holding VRAM are named, where the driver
+reports memory per client in fdinfo (amdgpu, i915, xe; not the NVIDIA
+driver).
+
+**Live** shows the last minute with at most three problems and two
+options each; a finding that went stays dimmed for a minute ("gone
+40 s ago"). **Summary** looks at the recorded time of the application,
+up to 15 min, only the time with frames. The page is live while the
+application presents and switches to the summary when it ends, unless
+one of them was chosen. Both start anew when another application is
+chosen.
+
 ## Findings
 
 The findings come from the bottleneck verdicts of the chosen

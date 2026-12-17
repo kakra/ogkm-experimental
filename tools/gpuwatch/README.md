@@ -55,6 +55,10 @@ hosts without Qt 6 and the Steam Deck.
   GPU and CPU times, pressure stall information and the driver's figures
   whether the GPU, a thread, the whole CPU, other load, I/O or a frame
   cap holds the game back: [Bottleneck](docs/bottleneck.md).
+- **What to change.** The Optimize page (experimental) turns the verdicts
+  of a run into findings grouped by impact, with options for the game's
+  settings: what to lower, and where there is room what may go higher:
+  [Optimize](docs/optimize.md).
 
 ## Using it
 

@@ -190,6 +190,9 @@ struct Summary
     // samples' rates): what a frame cap may ask for.
     double lowFps = NAN;
     double capFps = NAN;            // the active frame cap, NaN none
+    // The busiest thread, % of a core, in 95 % of the samples at most: CPU
+    // settings may go higher only where no thread came near the limit.
+    double busiestP95 = NAN;
     double targetFps = NAN;         // the cap, else the refresh rate
     bool targetHeld = false;
     Display display;

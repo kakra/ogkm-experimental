@@ -66,8 +66,11 @@ void Recorder::sample(int64_t now, int64_t interval)
             clock.powerLimited = g->clockLimitedBy(ReasonGroup::Power);
             clock.thermalLimited = g->clockLimitedBy(ReasonGroup::Thermal);
             const double used = g->value(GpuQuantity::VramUsed), total = g->value(GpuQuantity::VramTotal);
-            if (total > 0)
+            if (total > 0) {
                 clock.vramShare = used / total;
+                clock.vramUsed = uint64_t(used * (1ULL << 30));
+                clock.vramTotal = uint64_t(total * (1ULL << 30));
+            }
         }
     }
     // The VRAM allocations the driver refused since the last sample, where
@@ -87,9 +90,23 @@ void Recorder::sample(int64_t now, int64_t interval)
     } else {
         m_haveVidmemFails = false;
     }
+    m_frames.setDisplay(client ? displayFor(*client) : optimize::Display());
     m_frames.sample(now, interval, m_cpu.last(), clock);
     // The CPU clock where the application's busiest thread runs.
     m_cpu.sampleFocus(now, interval, m_frames.endedAt() ? -1 : m_frames.cpu().busiestProcessor);
+}
+
+optimize::Display Recorder::displayFor(const FrameClient &client) const
+{
+    optimize::Display d;
+    const display::Snapshot outputs = m_display.latest();
+    const display::Match m = display::match(outputs, client.width, client.height);
+    if (m.index >= 0) {
+        const display::Output &o = outputs.outputs[size_t(m.index)];
+        d.refreshHz = o.refreshHz;
+        d.vrr = o.vrrEnabled;
+    }
+    return d;
 }
 
 const GpuChannel *Recorder::renderGpu(const FrameClient::Device &device) const

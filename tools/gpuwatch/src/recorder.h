@@ -42,6 +42,9 @@ public:
     // address, else the only GPU of its vendor and model; null if none
     // fits or the layer did not say.
     const GpuChannel *renderGpu(const FrameClient::Device &device) const;
+    // The refresh rate and VRR state of the output an application presents
+    // on (display::match()); unknown where that output is not known.
+    optimize::Display displayFor(const FrameClient &client) const;
 
     CpuChannel &cpu() { return m_cpu; }
     const CpuChannel &cpu() const { return m_cpu; }

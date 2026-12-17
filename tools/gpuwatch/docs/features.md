@@ -7,7 +7,7 @@
 - **Overview and detail pages.** A sidebar switches between the overview of
   all cards and one detail page per card, in three groups with a little
   room between them: what an application does (Overview, Bottleneck,
-  Frames), the GPU (Utilization, Clocks, Power, Temperature, Fans,
+  Frames, Optimize), the GPU (Utilization, Clocks, Power, Temperature, Fans,
   Memory, PCIe, Video, Driver events) and the system (CPU, Audio); Video
   only where the GPU reports its video engines, Audio only where gpuwatch
   is built with PipeWire. The overview's cards go by

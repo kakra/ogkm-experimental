@@ -1,0 +1,145 @@
+// SPDX-License-Identifier: MIT
+#include "optimizetext.h"
+
+#include <QFile>
+#include <QtTest>
+
+using namespace optimize;
+using bottleneck::Verdict;
+
+namespace {
+
+constexpr int64_t kQuarter = 250'000'000LL;
+
+std::vector<Sample> run(int n, Verdict v, double vram = 0.5)
+{
+    std::vector<Sample> out;
+    for (int i = 0; i < n; ++i) {
+        Sample s;
+        s.t_ns = (i + 1) * kQuarter;
+        s.interval_ns = kQuarter;
+        s.result.verdict = v;
+        s.frameMs = v == Verdict::Cap ? 1000.0 / 60 : 1000.0 / 45;
+        s.jitter = 1.05;
+        s.gpuShare = v == Verdict::Gpu ? 0.97 : 0.4;
+        s.gpuUtilization = s.gpuShare;
+        s.busiest = 40;
+        s.vramShare = vram;
+        s.vramUsed = uint64_t(vram * 12) << 30;
+        s.vramTotal = uint64_t(12) << 30;
+        s.frames = 12;
+        out.push_back(s);
+    }
+    return out;
+}
+
+catalog::Catalog fromFile()
+{
+    QFile f(QStringLiteral(CATALOG_FILE));
+    catalog::Catalog c;
+    std::string error;
+    if (f.open(QIODevice::ReadOnly))
+        catalog::parse(f.readAll(), c, error);
+    return c;
+}
+
+} // namespace
+
+class TestOptimizeText : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void namesTheScales()
+    {
+        QCOMPARE(optimizetext::dots(1), QStringLiteral("●○○"));
+        QCOMPARE(optimizetext::dots(3), QStringLiteral("●●●"));
+        QCOMPARE(optimizetext::title(id::VramFull), QStringLiteral("VRAM full"));
+        QCOMPARE(optimizetext::statusText(Status::Tight), QStringLiteral("Tight"));
+    }
+
+    void aGpuBoundRunWithFullVram()
+    {
+        const catalog::Catalog cat = fromFile();
+        std::vector<Sample> v = run(240, Verdict::Gpu, 0.98);
+        for (Sample &s : v)
+            s.result.vramFull = true;
+        optimizetext::Input in;
+        in.catalog = &cat;
+        in.summary = analyze(v, Display{60, 0});
+        in.context.vendor = "nvidia";
+        in.context.gpuName = "GA102 [GeForce RTX 3080 Ti]";
+        in.context.height = 2160;
+        in.context.findings = {id::GpuBound, id::VramFull};
+        in.output = "DP-2, 3840×2160 at 60.00 Hz, VRR off";
+        in.outputKnown = true;
+        in.holdersKnown = true;
+        in.vramHolders = {{"chrome", uint64_t(1288490189)}};
+        const QString html = optimizetext::html(in);
+        QVERIFY(html.contains(QStringLiteral("Not smooth")));
+        QVERIFY(html.contains(QStringLiteral("graphics preset one step lower")));
+        QVERIFY(html.contains(QStringLiteral(">High<")));
+        QVERIFY(html.contains(QStringLiteral("VRAM full")));
+        QVERIFY(html.contains(QStringLiteral("VRAM up to 11.0 of 12.0 GiB")));
+        QVERIFY(html.contains(QStringLiteral("DLSS Quality")));
+        QVERIFY(html.contains(QStringLiteral("chrome 1.2 GiB")));
+        QVERIFY(html.contains(QStringLiteral("target 60 fps")));
+        // The upscaler before lowering the resolution.
+        QVERIFY(html.indexOf(QStringLiteral("DLSS Quality")) < html.indexOf(QStringLiteral("Render resolution")));
+    }
+
+    void aSmoothRunShowsTheRoomFirst()
+    {
+        const catalog::Catalog cat = fromFile();
+        optimizetext::Input in;
+        in.catalog = &cat;
+        in.summary = analyze(run(300, Verdict::Cap, 0.4), Display{60, 0});
+        const QString html = optimizetext::html(in);
+        QVERIFY(html.contains(QStringLiteral("Smooth")));
+        QVERIFY(html.contains(QStringLiteral(">Headroom<")));
+        QVERIFY(html.contains(QStringLiteral("Texture quality one step higher")));
+        QVERIFY(html.contains(QStringLiteral("Output unknown")));
+    }
+
+    void aFrameCapWithItsValue()
+    {
+        const catalog::Catalog cat = fromFile();
+        // Unclear at 45 fps with spikes on a 144 Hz display without VRR.
+        std::vector<Sample> v = run(240, Verdict::Unclear);
+        for (size_t i = 0; i < v.size(); i += 10)
+            v[i].spikes = 2;
+        optimizetext::Input in;
+        in.catalog = &cat;
+        in.summary = analyze(v, Display{144, 0});
+        const QString html = optimizetext::html(in);
+        QVERIFY(html.contains(QStringLiteral("Stutter")));
+        QVERIFY(html.contains(QStringLiteral("Frame cap at 36 fps")));
+        QVERIFY(html.contains(QStringLiteral("few for fast games")));
+    }
+
+    void liveDimsWhatWent()
+    {
+        Live live;
+        std::vector<Sample> v = run(80, Verdict::Gpu);
+        std::vector<Sample> quiet = run(200, Verdict::Cap);
+        for (Sample &s : quiet)
+            s.t_ns += 80 * kQuarter;
+        for (const Sample &s : v)
+            live.add(s, Display{60, 0});
+        for (const Sample &s : quiet)
+            live.add(s, Display{60, 0});
+        const catalog::Catalog cat = fromFile();
+        optimizetext::Input in;
+        in.live = true;
+        in.catalog = &cat;
+        in.summary = live.summary();
+        in.entries = live.entries();
+        in.now_ns = quiet.back().t_ns;
+        const QString html = optimizetext::html(in);
+        QVERIFY(html.contains(QStringLiteral("GPU-bound")));
+        QVERIFY(html.contains(QStringLiteral("s ago")));
+    }
+};
+
+QTEST_GUILESS_MAIN(TestOptimizeText)
+#include "test_optimizetext.moc"

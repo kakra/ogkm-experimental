@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "gpuview.h"
+#include "optimizetext.h"
 #include "pageorder.h"
 
 #include "processtable.h"
@@ -1438,6 +1439,12 @@ void GpuView::placePages()
             m_pageDetails[page] = p.detail;
         if (p.widget == m_bottleneckScroll)
             m_bottleneckPageIndex = page;
+        if (p.widget == m_optimizeScroll) {
+            m_optimizePageIndex = page;
+            m_sidebar->setMark(page, QStringLiteral("*"),
+                               tr("Experimental: the rules and the catalog of options are experience, to be "
+                                  "sharpened with measurements."));
+        }
     }
     m_builtPages.clear();
 }
@@ -1703,6 +1710,7 @@ void GpuView::buildDetails()
         queuePage(tr("Frames"), scroll, Category::FrameTime, m_framesDetail);
         m_details.push_back(m_framesDetail);
         buildBottleneckPage();
+        buildOptimizePage();
         updateClients();
     }
     placePages();
@@ -4343,6 +4351,7 @@ void GpuView::sampleFrames(int64_t now)
         // keeps the previous client's verdict and threads.
         if (m_bottleneckRefresh.pending())
             updateBottleneck(c, frozen);
+        updateOptimize(c, frozen);
         for (ClickBadge *badge : m_badgeWidgets)
             badge->setValue(QString(), QString());
         m_framesCard->setValue(QStringLiteral("–"), tr("fps"));
@@ -4354,6 +4363,7 @@ void GpuView::sampleFrames(int64_t now)
         return;
     }
     updateBottleneck(c, now);
+    updateOptimize(c, now);
 
     const bool live = c && c->presenting(now);
     const Bucket *fps = live && !c->fps.tier(0).empty() ? &c->fps.tier(0).back() : nullptr;
@@ -4932,4 +4942,128 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
     }
     // The I/O wait column only with delay accounting.
     m_threadTable->setColumnVisible(7, m_frameRecorder->hasIoWait());
+}
+
+void GpuView::buildOptimizePage()
+{
+    auto *page = new QWidget(this);
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(20, 16, 20, 20);
+    auto *bar = new QHBoxLayout;
+    bar->addWidget(newClientBox(page));
+    bar->addSpacing(16);
+    m_optimizeLive = new QToolButton(page);
+    m_optimizeLive->setText(tr("Live"));
+    m_optimizeLive->setToolTip(tr("The last minute: a finding shows once it held for half of 10 s and goes once it "
+                                  "held for less than 20 % of 30 s, then stays dimmed for a minute."));
+    m_optimizeSummary = new QToolButton(page);
+    m_optimizeSummary->setText(tr("Summary"));
+    m_optimizeSummary->setToolTip(tr("The recorded time of the application, up to 15 min, only the time with frames."));
+    for (QToolButton *b : {m_optimizeLive, m_optimizeSummary}) {
+        b->setCheckable(true);
+        b->setAutoRaise(true);
+        bar->addWidget(b);
+    }
+    connect(m_optimizeLive, &QToolButton::clicked, this, [this] {
+        m_optimizeMode = 0;
+        m_optimizeDrawnNs = 0;
+        updateOptimize(selectedClient(), monotonicNs());
+    });
+    connect(m_optimizeSummary, &QToolButton::clicked, this, [this] {
+        m_optimizeMode = 1;
+        m_optimizeDrawnNs = 0;
+        updateOptimize(selectedClient(), monotonicNs());
+    });
+    bar->addSpacing(16);
+    m_optimizeHead = new QLabel(page);
+    bar->addWidget(m_optimizeHead, 1);
+    auto *experimental = new QLabel(tr("Experimental*"), page);
+    experimental->setToolTip(tr("The rules and the catalog of options are experience, to be sharpened with "
+                                "measurements."));
+    experimental->setForegroundRole(QPalette::PlaceholderText);
+    bar->addWidget(experimental);
+    layout->addLayout(bar);
+    m_optimizeText = new QLabel(page);
+    m_optimizeText->setTextFormat(Qt::RichText);
+    m_optimizeText->setWordWrap(true);
+    m_optimizeText->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    m_optimizeText->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(m_optimizeText, 1);
+
+    auto *scroll = new QScrollArea(this);
+    scroll->setWidget(page);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    m_optimizeScroll = scroll;
+    queuePage(tr("Optimize"), scroll, Category::Good);
+}
+
+void GpuView::updateOptimize(const FrameClient *c, int64_t now)
+{
+    if (!m_optimizeText)
+        return;
+    const bool shown = m_pages->currentIndex() == m_optimizePageIndex;
+    const bool changed = m_optimizeSelection != m_frameRecorder->selection();
+    // Once a second while in sight: the summary looks at up to 15 min.
+    if (!shown || (!changed && m_optimizeDrawnNs && now - m_optimizeDrawnNs < 1'000'000'000LL))
+        return;
+    m_optimizeSelection = m_frameRecorder->selection();
+    m_optimizeDrawnNs = now;
+    const bool presenting = c && !c->ended && c->presenting(now);
+    const bool live = m_optimizeMode < 0 ? presenting : m_optimizeMode == 0;
+    m_optimizeLive->setChecked(live);
+    m_optimizeSummary->setChecked(!live);
+
+    optimizetext::Input in;
+    in.live = live;
+    in.now_ns = now;
+    in.catalog = &catalog::builtIn();
+    const auto &history = m_frameRecorder->history();
+    if (live) {
+        in.summary = m_frameRecorder->live().summary();
+        in.entries = m_frameRecorder->live().entries();
+    } else {
+        in.summary = optimize::analyze(std::vector<optimize::Sample>(history.begin(), history.end()),
+                                       m_frameRecorder->display());
+    }
+    in.muted = Theme::fromPalette(palette()).muted.name();
+    if (c) {
+        const display::Snapshot outputs = m_recorder->display().latest();
+        const display::Match m = display::match(outputs, c->width, c->height);
+        in.outputKnown = m.index >= 0;
+        in.output = in.outputKnown ? display::describe(outputs.outputs[size_t(m.index)]) + " (" + m.reason + ")"
+                                   : m.reason;
+        catalog::Context &ctx = in.context;
+        ctx.width = c->width;
+        ctx.height = c->height;
+        ctx.lowFps = in.summary.lowFps;
+        ctx.medianFps = in.summary.medianFps;
+        ctx.capActive = !std::isnan(in.summary.capFps);
+        for (const optimize::Finding &f : in.summary.findings)
+            ctx.findings.insert(f.id);
+        if (const GpuChannel *gpu = m_recorder->renderGpu(c->device)) {
+            const unsigned vendor = gpu->device().vendor;
+            ctx.vendor = vendor == 0x10de ? "nvidia" : vendor == 0x1002 ? "amd" : vendor == 0x8086 ? "intel" : "";
+            ctx.gpuName = gpu->device().name;
+            if (const DrmClients::Totals *clients = gpu->clients()) {
+                in.holdersKnown = true;
+                for (const DrmClients::Totals::Holder &h : clients->vramHolders) {
+                    if (h.pid != c->pid && in.vramHolders.size() < 4)
+                        in.vramHolders.push_back({h.name, h.bytes});
+                }
+            }
+        }
+        for (const ::ProcessCpu::Group &g : m_frameRecorder->otherLoad()) {
+            std::string name = g.name;
+            if (g.processes > 1)
+                name += " ×" + std::to_string(g.processes);
+            in.otherLoad.push_back(name + " " + number(g.cores, 1).toStdString() + " cores");
+        }
+    } else {
+        in.output = "no application";
+    }
+    m_optimizeHead->setText(c ? QString::fromStdString(c->name()) + (live ? tr(" · live, last minute")
+                                                                           : tr(" · summary of the recorded time"))
+                              : tr("No application"));
+    m_optimizeText->setText(optimizetext::html(in));
 }

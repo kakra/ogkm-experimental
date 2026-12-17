@@ -35,6 +35,7 @@ constexpr int kColorRole = Qt::UserRole + 1;
 constexpr int kEntryRole = Qt::UserRole + 2;     // index for onSelect
 constexpr int kIconRole = Qt::UserRole + 3;      // an icon instead of the square
 constexpr int kGroupRole = Qt::UserRole + 4;     // the first entry of a group
+constexpr int kMarkRole = Qt::UserRole + 5;      // a mark after the name ("*")
 // Above the first entry of a group: room with a short line in it.
 constexpr int kGroupGap = 9;
 
@@ -260,8 +261,17 @@ public:
                 f.setWeight(QFont::DemiBold);
             p->setFont(f);
             p->setPen(theme.text);
-            p->drawText(top.adjusted(10 + kSquare + 10, 0, 0, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                        index.data(Qt::DisplayRole).toString());
+            const QRectF text = top.adjusted(10 + kSquare + 10, 0, 0, 0);
+            const QString name = index.data(Qt::DisplayRole).toString();
+            p->drawText(text, Qt::AlignVCenter | Qt::AlignLeft, name);
+            const QString mark = index.data(kMarkRole).toString();
+            if (!mark.isEmpty()) {
+                // Muted and raised, as a footnote sign.
+                const int after = QFontMetrics(f).horizontalAdvance(name) + 1;
+                p->setPen(theme.muted);
+                p->drawText(text.adjusted(after, -QFontMetrics(f).ascent() / 3, 0, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                            mark);
+            }
         }
         // Collapsed: up to three small LEDs under the icon.
         if (*m_collapsed) {
@@ -510,6 +520,15 @@ int Sidebar::addEntry(const QString &name, int category)
     item->setData(kGroupRole, std::exchange(m_groupNext, false) && m_list->count() > 1);
     item->setToolTip(name);
     return m_list->count() - 1;
+}
+
+void Sidebar::setMark(int index, const QString &mark, const QString &toolTip)
+{
+    if (QListWidgetItem *item = m_list->item(index)) {
+        item->setData(kMarkRole, mark);
+        item->setToolTip(toolTip.isEmpty() ? item->text() : item->text() + mark + QLatin1Char('\n') + toolTip);
+        m_list->viewport()->update();
+    }
 }
 
 void Sidebar::startGroup()
