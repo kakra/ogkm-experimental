@@ -63,7 +63,27 @@ void Recorder::sample(int64_t now, int64_t interval)
         if (render ? g.get() == render : busy > busiest) {
             busiest = busy;
             clock = {g->clockShare(), g->clockLimited(), busy / 100, attributed};
+            const double used = g->value(GpuQuantity::VramUsed), total = g->value(GpuQuantity::VramTotal);
+            if (total > 0)
+                clock.vramShare = used / total;
         }
+    }
+    // The VRAM allocations the driver refused since the last sample, where
+    // it counts them (the ogkm series; one count for all its GPUs). A
+    // counter without a line for them has not seen one.
+    const DriverCounters::Counter *pressure = nullptr;
+    for (const auto &counter : m_counters.counters()) {
+        if (counter->name == "vram_pressure" && counter->ok)
+            pressure = counter.get();
+    }
+    if (pressure) {
+        const DriverCounters::Entry *fails = pressure->entry("vidmem_alloc_fail");
+        const uint64_t count = fails ? fails->count : 0;
+        clock.vramRefused = m_haveVidmemFails && count >= m_vidmemFails ? double(count - m_vidmemFails) : 0;
+        m_vidmemFails = count;
+        m_haveVidmemFails = true;
+    } else {
+        m_haveVidmemFails = false;
     }
     m_frames.sample(now, interval, m_cpu.last(), clock);
     // The CPU clock where the application's busiest thread runs.

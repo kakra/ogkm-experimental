@@ -200,6 +200,20 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
     in.presenting = c && c->presenting(now);
     in.gapNs = c && c->gapSince(now) ? now - c->gapSince(now) : 0;
     in.gpuUtilization = gpu.utilization;
+    in.vramShare = gpu.vramShare;
+    if (std::isnan(gpu.vramRefused)) {
+        m_vramRefusals.clear();
+        in.vramRefused = -1;
+    } else {
+        if (gpu.vramRefused > 0)
+            m_vramRefusals.emplace_back(now, gpu.vramRefused);
+        while (!m_vramRefusals.empty() && now - m_vramRefusals.front().first > kVramRefusedNs)
+            m_vramRefusals.pop_front();
+        double refused = 0;
+        for (const auto &r : m_vramRefusals)
+            refused += r.second;
+        in.vramRefused = int(std::min(refused, 1e9));
+    }
     if (in.presenting && !in.gapNs) {
         in.window = c->window(now, 1'000'000'000LL);
         const FrameClient::Window &w = in.window;
@@ -227,6 +241,8 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
         i.gpuClockLimited = gpu.limited;
         i.gpuUtilization = gpu.utilization;
         i.gpuAttributed = gpu.attributed;
+        i.vramShare = in.vramShare;
+        i.vramRefused = in.vramRefused < 0 ? -1 : in.vramRefused > 0 ? 1 : 0;
         if (m_cpu.ok) {
             i.busiest = m_cpu.busiest;
             i.busiestName = m_cpu.busiestName;

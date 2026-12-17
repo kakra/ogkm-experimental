@@ -80,6 +80,10 @@ private:
     CoolingChannel m_cooling;
     FrameRecorder m_frames;
     DriverCounters m_counters;
+    // The driver's refused VRAM allocations (vram_pressure,
+    // vidmem_alloc_fail) at the last sample, for the verdict.
+    uint64_t m_vidmemFails = 0;
+    bool m_haveVidmemFails = false;
     AudioChannel m_audio;
     std::vector<std::unique_ptr<GpuChannel>> m_gpus;
 };

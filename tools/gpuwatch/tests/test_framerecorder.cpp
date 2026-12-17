@@ -181,6 +181,22 @@ private slots:
         gpu.utilization = 0.98;
         frames.sample(t + kStep, kStep, CpuSensors::Sample(), gpu);
         QCOMPARE(frames.inputs().gpuUtilization, 0.98);
+        // The driver's refused VRAM allocations count for 2 s; without its
+        // counter there are none to count.
+        QCOMPARE(frames.inputs().vramRefused, -1);
+        gpu.vramShare = 0.99;
+        gpu.vramRefused = 3;
+        frames.sample(t + 2 * kStep, kStep, CpuSensors::Sample(), gpu);
+        QCOMPARE(frames.inputs().vramShare, 0.99);
+        QCOMPARE(frames.inputs().vramRefused, 3);
+        gpu.vramRefused = 0;
+        frames.sample(t + 3 * kStep, kStep, CpuSensors::Sample(), gpu);
+        QCOMPARE(frames.inputs().vramRefused, 3);
+        frames.sample(t + 2 * kStep + 3 * kSecond, kStep, CpuSensors::Sample(), gpu);
+        QCOMPARE(frames.inputs().vramRefused, 0);
+        gpu.vramRefused = NAN;
+        frames.sample(t + 3 * kStep + 3 * kSecond, kStep, CpuSensors::Sample(), gpu);
+        QCOMPARE(frames.inputs().vramRefused, -1);
 
         // Chosen by the user: it stays at the next scan.
         const uint64_t chosen = frames.selection();

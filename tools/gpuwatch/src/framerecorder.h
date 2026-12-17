@@ -52,6 +52,11 @@ public:
         // Of the GPU the selected application renders on; false when that
         // one is not known and these are the busiest GPU's.
         bool attributed = true;
+        // Its video memory used over total, 0..1, NaN unknown; the VRAM
+        // allocations its driver refused since the last sample, NaN where
+        // it does not count them (only the ogkm series does).
+        double vramShare = NAN;
+        double vramRefused = NAN;
     };
     void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu, const GpuClock &gpu);
     void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu)
@@ -100,6 +105,10 @@ public:
         bool cgroupSeen = false;    // the application's cgroup is in sight
         double stall = NAN;         // the larger of I/O and memory, %
         double gpuUtilization = NAN;    // of the GPU that renders, 0..1
+        double vramShare = NAN;         // its video memory used, 0..1
+        // VRAM allocations its driver refused in the last kVramRefusedNs,
+        // -1 where it does not count them.
+        int vramRefused = -1;
         bool presenting = false;
         // In a gap: the time since the last frame, ns; 0 if not. The
         // verdict is then None: no frames, nothing to judge.
@@ -120,6 +129,9 @@ private:
     // Follows another client: the one before keeps its Bottleneck series
     // (and its last threads if it ended), the new one gets its own back.
     void follow(int pid, uint64_t start);
+    // How long a refused VRAM allocation marks the video memory full: the
+    // window of the verdict and a bit, so the note does not flicker.
+    static constexpr int64_t kVramRefusedNs = 2'000'000'000LL;
     void judge(const FrameClient *c, int64_t now, int64_t interval, const CpuSensors::Sample &cpu, const GpuClock &gpu);
 
     std::string m_proc;
@@ -153,4 +165,6 @@ private:
     std::deque<bottleneck::Result> m_recent;
     bottleneck::Result m_shown;
     Inputs m_inputs;
+    // The refused VRAM allocations of the last kVramRefusedNs: when, how many.
+    std::deque<std::pair<int64_t, double>> m_vramRefusals;
 };

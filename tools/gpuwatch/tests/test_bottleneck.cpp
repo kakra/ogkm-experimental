@@ -253,6 +253,43 @@ private slots:
         QCOMPARE(label(r), std::string("I/O / memory stalls?"));
     }
 
+    void notesFullVideoMemory()
+    {
+        // Thrashing with the VRAM overflowing into system memory: the note
+        // beside the stall verdict.
+        Input in = base();
+        in.memoryStall = 0.4;
+        in.ioStall = 0;
+        in.frameMs = 400;
+        in.blockedMs = 0;
+        in.vramShare = 0.98;
+        Result r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Io));
+        QVERIFY(r.vramFull);
+        QCOMPARE(label(r), std::string("I/O / memory stalls · VRAM full"));
+        // A driver that counts its refusals decides: full only with one.
+        in.vramRefused = 0;
+        QVERIFY(!classify(in).vramFull);
+        in.vramRefused = 1;
+        in.vramShare = 0.90;
+        QVERIFY(classify(in).vramFull);
+        // Without a refusal count, below 97 % no.
+        in.vramRefused = -1;
+        QVERIFY(!classify(in).vramFull);
+        in.vramShare = NAN;
+        QVERIFY(!classify(in).vramFull);
+        // Beside any verdict, and after the "?" of an uncertain one.
+        in = base();
+        in.gpuMs = 9.5;
+        in.vramRefused = 1;
+        QCOMPARE(label(classify(in)), std::string("GPU · VRAM full"));
+        in.gpuMs = NAN;
+        QVERIFY(label(classify(in)).find("? · VRAM full") != std::string::npos);
+        // Not without a verdict.
+        in.frameMs = NAN;
+        QVERIFY(!classify(in).vramFull);
+    }
+
     void cpuSaturatedByTheApplicationOrByOthers()
     {
         // Shader compilation on all cores: frames fluctuate, the game's

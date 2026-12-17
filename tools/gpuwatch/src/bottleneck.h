@@ -63,6 +63,12 @@ constexpr double kFaultBurst = 50.0;
 // few frames a second while the game thrashes), none is twice the median.
 constexpr double kSlowFrameMs = 100.0;
 
+// The video memory of the GPU the application renders on this full
+// (used over total): it may overflow into system memory, where the
+// frames wait for the GPU to read over PCIe and the system memory it
+// takes may push the rest into swap. A note beside the verdict.
+constexpr double kVramFull = 0.97;
+
 enum class Verdict { None, Cap, Gpu, Cpu, Contention, Unclear, Io, CpuAll };
 
 struct Input
@@ -106,6 +112,11 @@ struct Input
     // renders on; false when it is not known which one that is, and they
     // are of the busiest GPU.
     bool gpuAttributed = true;
+    // Video memory used over total of that GPU, 0..1, NaN unknown; whether
+    // its driver refused allocations of it lately (the ogkm series' counter
+    // vidmem_alloc_fail): 1 yes, 0 no, -1 where it does not count them.
+    double vramShare = NAN;
+    int vramRefused = -1;
 };
 
 struct Result
@@ -122,6 +133,10 @@ struct Result
     // clocks were held down, so it did less than it could.
     bool throttled = false;
     bool powerLimited = false;      // the same for the CPU's power limit
+    // The video memory is full: its driver refused allocations of it, or,
+    // where it does not count them, it is kVramFull used. A note beside
+    // any verdict but None.
+    bool vramFull = false;
     const char *rule = "";      // which rule decided, for the tooltip
 };
 
@@ -129,8 +144,9 @@ Result classify(const Input &in);
 
 // Short text: "GPU", "CPU · dxvk-cs", "CPU · other load", "VSync / cap",
 // "I/O / memory stalls", "Unclear", with "?" where something could not be
-// checked and "· CPU throttled (thermal)", "(power limit)" or both after
-// a CPU verdict while the CPU was held back.
+// checked, "· VRAM full" while the video memory is, and "· CPU throttled
+// (thermal)", "(power limit)" or both after a CPU verdict while the CPU
+// was held back.
 std::string label(const Result &r);
 
 } // namespace bottleneck

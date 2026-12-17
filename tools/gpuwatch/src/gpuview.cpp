@@ -4744,6 +4744,12 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
                         number(w.blockedMs, 1));
         if (!std::isnan(in.gpuUtilization))
             tip << tr("GPU utilisation (driver): %1 %").arg(number(100 * in.gpuUtilization));
+        if (!std::isnan(in.vramShare) || in.vramRefused >= 0)
+            tip << (in.vramRefused < 0
+                        ? tr("Video memory: %1 % used (full from 97 %)").arg(number(100 * in.vramShare))
+                        : tr("Video memory: %1 % used; %2 allocations refused by the driver in the last 2 s")
+                              .arg(number(100 * in.vramShare))
+                              .arg(in.vramRefused));
         for (const auto &u : m_frameRecorder->cpu().top)
             tip << tr("%1: %2 % of a core, run delay %3 %%4")
                        .arg(QString::fromStdString(u.name), number(u.cpu), number(u.delay),

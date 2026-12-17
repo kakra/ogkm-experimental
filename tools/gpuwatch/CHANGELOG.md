@@ -12,6 +12,12 @@ written, also covers everything gpuwatch had before.
 
 ### Added
 
+- The bottleneck verdict notes "· VRAM full" while the video memory of
+  the GPU the application renders on is full: with the ogkm series when
+  the driver refused a VRAM allocation in the last 2 s, with other
+  drivers at 97 % used. A game whose data overflows into system memory
+  and swaps shows "I/O / memory stalls · VRAM full".
+
 - The Bottleneck page's thread table has a Busiest column: the share of
   the last 30 s with frames in which a thread was the busiest of the
   application at 90 % of a core or more, so what limited the frames.

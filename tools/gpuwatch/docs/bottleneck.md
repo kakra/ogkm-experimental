@@ -58,7 +58,15 @@ spread over several threads means the limit moves between them, and
 speeding up one of them helps little. A CPU verdict while the CPU throttles gets "· CPU throttled
 (thermal)", "(power limit)" or both: the package at its long or short term
 power limit (RAPL PL1/PL2, within 3 %) counts as the second reason; the
-verdict's tooltip gives the shares and the limits. Threads of the application at 90 % of a core or waiting
+verdict's tooltip gives the shares and the limits. Any verdict gets
+"· VRAM full" while the video memory of the GPU the application renders
+on is full: with the ogkm series, when its driver refused a VRAM
+allocation in the last 2 s (`vidmem_alloc_fail` in
+`/proc/driver/nvidia/vram_pressure`); with other drivers, at 97 % used.
+The application's data then overflows into system memory, the GPU reads
+it over PCIe, and the system memory it takes may push the rest into
+swap: a game thrashing like that shows "I/O / memory stalls · VRAM
+full". The tooltip gives the use and the refusals. Threads of the application at 90 % of a core or waiting
 20 % of the time for one show red, with their thread id; as all warnings on
 the Frames and Bottleneck pages, the colour stays at half strength for 5 s
 after the condition ended and then fades back over 2 s. A badge next to the
