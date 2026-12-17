@@ -105,6 +105,34 @@ private slots:
         QCOMPARE(html.count(QStringLiteral("Frame cap at")), 1);
     }
 
+    void aGpuAtItsLimitThatHoldsTheTarget()
+    {
+        // The test system's run: vsync at 60 Hz held, the GPU busy for
+        // 89 % of the frame time and at its power limit for 30 % of it.
+        const catalog::Catalog cat = fromFile();
+        std::vector<Sample> v = run(240, Verdict::Cap);
+        for (size_t i = 0; i < v.size(); ++i) {
+            Sample &s = v[i];
+            s.gpuShare = 0.89;
+            s.gpuUtilization = 0.98;
+            s.vramUsed = uint64_t(10.9 * double(1ULL << 30));
+            s.vramShare = 10.9 / 12;
+            if (i % 10 < 3) {
+                s.result.verdict = Verdict::Gpu;
+                s.result.gpuPowerLimited = true;
+            }
+        }
+        optimizetext::Input in;
+        in.catalog = &cat;
+        in.summary = analyze(v, Display{60, 0});
+        const QString html = optimizetext::html(in);
+        QVERIFY(html.contains(QStringLiteral("Smooth · GPU at its limit")));
+        QVERIFY(!html.contains(QStringLiteral("GPU-bound")));
+        QVERIFY(html.contains(QStringLiteral("No headroom: GPU busy for 89 % of the frame time (98 % by its "
+                                             "driver), at its power limit 30 % of the time, VRAM up to 10.9 of "
+                                             "12.0 GiB.")));
+    }
+
     void aSmoothRunShowsTheRoomFirst()
     {
         const catalog::Catalog cat = fromFile();

@@ -139,7 +139,7 @@ Figures figuresOf(const std::string &fid, const std::vector<const Sample *> &hel
     f.faultsMedian = median(faults);
     f.swapInsMedian = median(swapIns);
     f.jitterMedian = median(jitter);
-    if (fid == id::GpuBound && !held.empty()) {
+    if ((fid == id::GpuBound || fid.empty()) && !held.empty()) {
         f.powerShare = double(power) / double(held.size());
         f.thermalShare = double(thermal) / double(held.size());
     }
@@ -211,6 +211,12 @@ std::vector<const char *> sampleFindings(const Sample &s, double capMs)
     return ids;
 }
 
+bool atTarget(const Sample &s, double targetFps)
+{
+    return targetFps > 0 && s.frameMs > 0 && s.frameMs <= 1000.0 / targetFps * (1 + kAtTarget)
+           && !(s.jitter > kUnsteadyJitter);
+}
+
 const Finding *Summary::find(const std::string &fid) const
 {
     for (const Finding &f : findings)
@@ -252,18 +258,22 @@ Summary analyze(const std::vector<Sample> &samples, const Display &display)
         && (std::isnan(sum.targetFps) || sum.capFps < sum.targetFps * (1 - kCapBelowRefresh)))
         sum.targetFps = sum.capFps;
     sum.targetHeld = !std::isnan(sum.targetFps) && sum.medianFps >= kTargetHeld * sum.targetFps;
+    sum.overall = figuresOf(std::string(), used, sum.ns);
 
     // Per sample what held, and the spikes by cause: each spike counts
     // for one finding only, else every finding of a sample with spikes
     // would explain all of them.
     std::map<std::string, std::vector<const Sample *>> held;
-    std::map<std::string, int64_t> heldNs, heldSpikes;
+    std::map<std::string, int64_t> heldNs, missedNs, heldSpikes;
     std::map<std::string, int> causes;
     for (const Sample *s : used) {
         const auto ids = sampleFindings(*s, capMs);
+        const bool met = atTarget(*s, sum.targetFps);
         for (const char *i : ids) {
             held[i].push_back(s);
             heldNs[i] += s->interval_ns;
+            if (!met || kindOf(i) != Kind::Problem)
+                missedNs[i] += s->interval_ns;
         }
         if (s->spikes) {
             const std::string cause = causeOf(ids);
@@ -281,7 +291,7 @@ Summary analyze(const std::vector<Sample> &samples, const Display &display)
         f.id = i;
         f.kind = kindOf(i);
         f.ns = heldNs[i];
-        f.timeShare = double(f.ns) / double(sum.ns);
+        f.timeShare = double(missedNs[i]) / double(sum.ns);
         if (enoughSpikes)
             f.spikeShare = double(heldSpikes[i]) / double(sum.spikes);
         f.impact = impactOf(f.timeShare, f.spikeShare);
@@ -428,6 +438,11 @@ void Live::add(const Sample &sample, const Display &display)
     for (const Held &h : m_samples)
         window.push_back(h.sample);
     m_summary = analyze(window, display);
+    Held &last = m_samples.back();
+    if (atTarget(last.sample, m_summary.targetFps) && !last.sample.spikes)
+        last.ids.erase(std::remove_if(last.ids.begin(), last.ids.end(),
+                                      [](const char *i) { return kindOf(i) == Kind::Problem; }),
+                       last.ids.end());
 
     for (const char *i : sampleIds()) {
         State &st = m_state[i];

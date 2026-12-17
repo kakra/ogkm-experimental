@@ -9,6 +9,8 @@ using bottleneck::Verdict;
 namespace {
 
 constexpr int64_t kQuarter = 250'000'000LL;     // gpuwatch's default sample interval
+// Below the 60 fps target: a problem's time counts only there.
+constexpr double kSlow = 1000.0 / 45;
 
 // A sample at 4 Hz: the n-th of a run, with a verdict and 60 fps.
 Sample at(int n, Verdict v)
@@ -93,7 +95,7 @@ private slots:
         // 30 s GPU-bound, 30 s in a loading screen: GPU-bound all the time
         // with frames.
         std::vector<Sample> v;
-        append(v, 120, [](Sample &s) { s.result.verdict = Verdict::Gpu; });
+        append(v, 120, [](Sample &s) { s.result.verdict = Verdict::Gpu; s.frameMs = kSlow; });
         append(v, 120, [](Sample &s) { s.result.verdict = Verdict::None; });
         const Summary sum = analyze(v, display60());
         QCOMPARE(sum.ns, 120 * kQuarter);
@@ -109,6 +111,7 @@ private slots:
         std::vector<Sample> v;
         append(v, 60, [](Sample &s) {
             s.result.verdict = Verdict::Gpu;
+            s.frameMs = kSlow;
             s.result.vramFull = true;
             s.vramShare = 0.98;
             s.vramUsed = 11'800'000'000ULL;
@@ -144,13 +147,14 @@ private slots:
     {
         // 50 % GPU-bound, 20 % one thread, 6 % all cores, 2 % I/O.
         std::vector<Sample> v;
-        append(v, 50, [](Sample &s) { s.result.verdict = Verdict::Gpu; });
+        append(v, 50, [](Sample &s) { s.result.verdict = Verdict::Gpu; s.frameMs = kSlow; });
         append(v, 20, [](Sample &s) {
             s.result.verdict = Verdict::Cpu;
+            s.frameMs = kSlow;
             s.result.thread = "dxvk-cs";
         });
-        append(v, 6, [](Sample &s) { s.result.verdict = Verdict::CpuAll; });
-        append(v, 2, [](Sample &s) { s.result.verdict = Verdict::Io; });
+        append(v, 6, [](Sample &s) { s.result.verdict = Verdict::CpuAll; s.frameMs = kSlow; });
+        append(v, 2, [](Sample &s) { s.result.verdict = Verdict::Io; s.frameMs = kSlow; });
         append(v, 22, [](Sample &) {});
         const Summary sum = analyze(v, display60());
         QCOMPARE(int(sum.findings.size()), 3);
@@ -173,6 +177,7 @@ private slots:
             append(v, 10, [&](Sample &s) {
                 s.result.verdict = Verdict::Cpu;
                 s.result.thread = t;
+                s.frameMs = kSlow;
             });
         const Finding *f = analyze(v, display60()).find(id::CpuThread);
         QVERIFY(f);
@@ -184,11 +189,13 @@ private slots:
         std::vector<Sample> v;
         append(v, 20, [](Sample &s) {
             s.result.verdict = Verdict::Io;
+            s.frameMs = kSlow;
             s.memoryStall = 0.3;
             s.ioStall = 0.2;
         });
         append(v, 20, [](Sample &s) {
             s.result.verdict = Verdict::Io;
+            s.frameMs = kSlow;
             s.memoryStall = 0.01;
             s.ioStall = 0.2;
         });
@@ -204,12 +211,14 @@ private slots:
         std::vector<Sample> v;
         append(v, 20, [](Sample &s) {
             s.result.verdict = Verdict::Io;
+            s.frameMs = kSlow;
             s.memoryStall = 0.01;
             s.ioStall = 0.3;
             s.swapIns = 5000;
         });
         append(v, 20, [](Sample &s) {
             s.result.verdict = Verdict::Io;
+            s.frameMs = kSlow;
             s.memoryStall = 0.3;
             s.ioStall = 0.1;
             s.swapIns = 10;
@@ -226,10 +235,12 @@ private slots:
         std::vector<Sample> v;
         append(v, 20, [](Sample &s) {
             s.result.verdict = Verdict::Gpu;
+            s.frameMs = kSlow;
             s.result.gpuPowerLimited = true;
         });
         append(v, 20, [](Sample &s) {
             s.result.verdict = Verdict::Cpu;
+            s.frameMs = kSlow;
             s.result.throttled = true;
         });
         append(v, 20, [](Sample &s) { s.result.verdict = Verdict::Contention; });
@@ -251,9 +262,10 @@ private slots:
         std::vector<Sample> v;
         append(v, 20, [](Sample &s) {
             s.result.verdict = Verdict::Gpu;
+            s.frameMs = kSlow;
             s.result.gpuPowerLimited = true;
         });
-        append(v, 20, [](Sample &s) { s.result.verdict = Verdict::Gpu; });
+        append(v, 20, [](Sample &s) { s.result.verdict = Verdict::Gpu; s.frameMs = kSlow; });
         append(v, 60, [](Sample &) {});
         const Summary sum = analyze(v, display60());
         QVERIFY(!sum.find(id::GpuPower));
@@ -271,6 +283,7 @@ private slots:
         std::vector<Sample> v;
         append(v, 10, [](Sample &s) {
             s.result.vramFull = true;
+            s.frameMs = kSlow;
             s.result.verdict = Verdict::Unclear;
         });
         v[2].spikes = 4;
@@ -358,6 +371,56 @@ private slots:
         QVERIFY(sum.targetHeld);
     }
 
+    void aLimitThatHoldsTheTargetIsNoProblem()
+    {
+        // GPU-bound 30 % of the time, at its power limit, but at 60 fps
+        // like the rest: smooth, the GPU at its limit.
+        std::vector<Sample> v;
+        append(v, 30, [](Sample &s) {
+            s.result.verdict = Verdict::Gpu;
+            s.result.gpuPowerLimited = true;
+            s.gpuShare = 0.89;
+        });
+        append(v, 70, [](Sample &s) { s.gpuShare = 0.89; });
+        Summary sum = analyze(v, display60());
+        QVERIFY(sum.status == Status::Smooth);
+        QVERIFY(!sum.find(id::GpuBound));
+        QCOMPARE(sum.hidden, 1);
+        QCOMPARE(sum.overall.gpuShareMedian, 0.89);
+        QCOMPARE(sum.overall.powerShare, 0.3);
+        // Half of it at 45 fps: that half counts.
+        for (int i = 0; i < 15; ++i)
+            v[size_t(i)].frameMs = kSlow;
+        sum = analyze(v, display60());
+        const Finding *f = sum.find(id::GpuBound);
+        QVERIFY(f);
+        QCOMPARE(f->timeShare, 0.15);
+        QCOMPARE(f->ns, 30 * kQuarter);
+        QVERIFY(f->impact == Impact::Medium);
+        // Within 5 % of the target's frame interval is at it.
+        QVERIFY(atTarget(v[20], 60));
+        Sample s = v[20];
+        s.frameMs = 1000.0 / 60 * 1.06;
+        QVERIFY(!atTarget(s, 60));
+        QVERIFY(!atTarget(s, NAN));
+    }
+
+    void aLimitAtTheTargetKeepsItsSpikes()
+    {
+        // At 60 fps, but the spikes come while the GPU limits: they count.
+        std::vector<Sample> v;
+        append(v, 10, [](Sample &s) {
+            s.result.verdict = Verdict::Gpu;
+            s.spikes = 1;
+        });
+        append(v, 90, [](Sample &) {});
+        const Summary sum = analyze(v, display60());
+        const Finding *f = sum.find(id::GpuBound);
+        QVERIFY(f);
+        QCOMPARE(f->timeShare, 0.0);
+        QCOMPARE(f->spikeShare, 1.0);
+    }
+
     void missingTheTargetIsTight()
     {
         // Unclear at 45 fps on 60 Hz: no finding, but not smooth either.
@@ -431,12 +494,12 @@ private slots:
         std::vector<Sample> v;
         append(v, 40, [](Sample &) {});
         // 4 s GPU-bound: not yet.
-        append(v, 16, [](Sample &s) { s.result.verdict = Verdict::Gpu; });
+        append(v, 16, [](Sample &s) { s.result.verdict = Verdict::Gpu; s.frameMs = kSlow; });
         for (const Sample &s : v)
             live.add(s, display60());
         QVERIFY(live.entries().empty());
         // 6 s more: half of the last 10 s.
-        append(v, 4, [](Sample &s) { s.result.verdict = Verdict::Gpu; });
+        append(v, 4, [](Sample &s) { s.result.verdict = Verdict::Gpu; s.frameMs = kSlow; });
         for (size_t i = 56; i < v.size(); ++i)
             live.add(v[i], display60());
         QCOMPARE(int(live.entries().size()), 1);
@@ -448,7 +511,7 @@ private slots:
     {
         Live live;
         std::vector<Sample> v;
-        append(v, 80, [](Sample &s) { s.result.verdict = Verdict::Gpu; });
+        append(v, 80, [](Sample &s) { s.result.verdict = Verdict::Gpu; s.frameMs = kSlow; });
         // 20 s without: still above 20 % of the last 30 s.
         append(v, 80, [](Sample &) {});
         for (const Sample &s : v)

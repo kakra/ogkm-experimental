@@ -128,11 +128,13 @@ QString partText(const char *pid, double share)
                                                : tr("held at a thermal limit for %1 of it").arg(percent(share));
 }
 
-QString share(const Finding &f)
+QString share(const Finding &f, const optimize::Summary &sum)
 {
     if (f.kind == Kind::Headroom)
         return QString();
-    QString s = tr("%1 of the time").arg(percent(f.timeShare));
+    QString s = f.kind == Kind::Problem && !std::isnan(sum.targetFps)
+                    ? tr("%1 of the time below the target").arg(percent(f.timeShare))
+                    : tr("%1 of the time").arg(percent(f.timeShare));
     if (!std::isnan(f.spikeShare) && f.id != id::Stutter)
         s += tr(", %1 of the spikes").arg(percent(f.spikeShare));
     return s;
@@ -180,7 +182,7 @@ QString finding(const Finding &f, const Input &in, int maxOptions, bool dimmed, 
     QString head = QStringLiteral("<b>%1</b>").arg(title(f.id));
     if (f.id == id::CpuThread && !f.figures.thread.empty() && f.figures.threadShare >= optimize::kThreadConcentrated)
         head = QStringLiteral("<b>%1 “%2”</b>").arg(title(f.id), esc(f.figures.thread));
-    const QString sh = share(f);
+    const QString sh = share(f, in.summary);
     if (!sh.isEmpty())
         head += QStringLiteral(" &nbsp;%1").arg(sh);
     if (dimmed)
@@ -299,8 +301,11 @@ QString html(const Input &in)
         target = tr(", target %1 fps%2").arg(num(s.targetFps), !std::isnan(s.capFps) && s.targetFps == s.capFps
                                                                     ? tr(" (the frame cap)")
                                                                     : QString());
+    QString status = statusText(s.status);
+    if (s.status == optimize::Status::Smooth && s.overall.gpuShareMedian >= optimize::kNoRoomGpu)
+        status += tr(" · GPU at its limit");
     out += QStringLiteral("<p><b>%1</b> &nbsp;%2</p>")
-               .arg(statusText(s.status),
+               .arg(status,
                     s.status == optimize::Status::NoFrames
                         ? QString()
                         : tr("%1 with frames · median %2 fps, 95 % of the time at least %3 fps%4")
@@ -401,6 +406,28 @@ QString html(const Input &in)
         if (!lines.isEmpty())
             room += tr("<p style=\"margin-bottom:2px\">May go higher:</p>")
                     + QStringLiteral("<ul style=\"margin-top:0px\">%1</ul>").arg(lines.join(QString()));
+    }
+    // Nothing may go higher where the GPU or VRAM is near its end, said
+    // so, rather than leaving it to the missing section.
+    const optimize::Figures &all = s.overall;
+    if (rooms.empty()
+        && (all.gpuShareMedian >= optimize::kNoRoomGpu || all.vramPeak >= optimize::kNoRoomVram)) {
+        QStringList parts;
+        if (!std::isnan(all.gpuShareMedian)) {
+            QString gpu = tr("GPU busy for %1 of the frame time").arg(percent(all.gpuShareMedian));
+            if (!std::isnan(all.gpuUtilizationMedian))
+                gpu += tr(" (%1 by its driver)").arg(percent(all.gpuUtilizationMedian));
+            parts << gpu;
+        }
+        if (all.powerShare >= optimize::kLowTime)
+            parts << tr("at its power limit %1 of the time").arg(percent(all.powerShare));
+        if (all.thermalShare >= optimize::kLowTime)
+            parts << tr("at a thermal limit %1 of the time").arg(percent(all.thermalShare));
+        if (all.vramPeakBytes && all.vramTotal)
+            parts << tr("VRAM up to %1 of %2 GiB").arg(gib(all.vramPeakBytes), gib(all.vramTotal));
+        else if (!std::isnan(all.vramPeak))
+            parts << tr("VRAM up to %1").arg(percent(all.vramPeak));
+        room += QStringLiteral("<p>%1</p>").arg(tr("No headroom: %1.").arg(parts.join(QStringLiteral(", "))));
     }
     if (!room.isEmpty())
         room = heading(tr("Headroom")) + room;

@@ -73,6 +73,15 @@ constexpr double kCapBelowRefresh = 0.03;
 // The target counts as held while the median frame rate reaches this
 // share of it.
 constexpr double kTargetHeld = 0.95;
+// A sample whose frame time is within this share of the target's frame
+// interval, with steady frames (jitter at most kUnsteadyJitter), holds
+// the target: what limited it then cost no frames, so its time does not
+// count toward a problem; its spikes still do.
+constexpr double kAtTarget = 0.05;
+// No headroom, said in so many words, from this share of the frame time
+// the GPU is busy (median) or this share of VRAM used (peak) on.
+constexpr double kNoRoomGpu = 0.85;
+constexpr double kNoRoomVram = kVramTight;
 
 // One gpuwatch sample of the chosen application.
 struct Sample
@@ -169,9 +178,11 @@ struct Finding
     std::string id;
     Kind kind = Kind::Problem;
     Impact impact = Impact::None;
-    double timeShare = 0;           // of the time with frames
+    // Of the time with frames; for a problem only the time it held while
+    // the frames missed the target (atTarget()).
+    double timeShare = 0;
     double spikeShare = NAN;        // of the spikes, NaN below kMinSpikes
-    int64_t ns = 0;                 // time it held
+    int64_t ns = 0;                 // time it held, at the target or not
     Figures figures;
 };
 
@@ -200,6 +211,9 @@ struct Summary
     double busiestP95 = NAN;
     double targetFps = NAN;         // the cap, else the refresh rate
     bool targetHeld = false;
+    // Over all samples with frames: GPU, VRAM, the GPU's power and
+    // thermal limit (powerShare, thermalShare of all of them).
+    Figures overall;
     Display display;
     Status status = Status::NoFrames;
     // Problems by impact (high first), then headroom, then notes; within
@@ -209,6 +223,10 @@ struct Summary
     int hidden = 0;
     const Finding *find(const std::string &id) const;
 };
+
+// Whether the sample's frames hold the target (kAtTarget); false without
+// a target.
+bool atTarget(const Sample &s, double targetFps);
 
 // The findings of a stretch of samples, oldest first.
 Summary analyze(const std::vector<Sample> &samples, const Display &display);
@@ -253,7 +271,9 @@ private:
     struct Held
     {
         Sample sample;
-        std::vector<const char *> ids;  // sampleFindings() of it
+        // sampleFindings() of it, without the problems while it held the
+        // target and had no spike.
+        std::vector<const char *> ids;
     };
     std::deque<Held> m_samples;
     Summary m_summary;

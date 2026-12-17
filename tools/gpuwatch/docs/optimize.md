@@ -15,14 +15,18 @@ experimental, and follows the same application choice. Its first line
 says how the run goes: *not smooth* (a high problem), *tight* (a medium
 problem, or the target frame rate missed) or *smooth*, with the time
 with frames, the median frame rate, the rate held 95 % of the time and
-the target. Under it the output the game presents on and, once, a hint
+the target; a smooth run with the GPU busy for at least 85 % of the
+frame time adds "GPU at its limit". Under it the output the game
+presents on and, once, a hint
 to read the options as typical rather than measured.
 
 Then, as plain text for now: the problems in the groups High, Medium
 and Low, each with its share of the time and of the spikes, the
 figures that triggered it and its options, each with what it takes load
 from and two three-dot scales for gain and visual cost; *Headroom*
-with what may go higher; *Notes* for what no game setting changes. A
+with what may go higher, or "No headroom" with the figures where the
+GPU is busy for at least 85 % of the frame time (median) or VRAM was
+at least 90 % full; *Notes* for what no game setting changes. A
 run that is not smooth starts with "lower the preset one step, then
 the targeted options"; a smooth run shows the headroom first. For
 `vram-full` the other programs holding VRAM are named, where the driver
@@ -96,6 +100,17 @@ application presents on (see [Data sources](data-sources.md)); with an
 active frame cap (capped samples for at least 30 % of the time, more
 than 3 % below the refresh rate) the cap. The target counts as held
 while the median frame rate reaches 95 % of it.
+
+**Held target, no problem.** A sample holds the target while its
+median frame time is within 5 % of the target's frame interval and its
+frames are steady (P95 at most 1.25 × the median). What limited the
+frames then cost none: a GPU-bound sample at 60 fps on a 60 Hz output
+is the GPU working at its limit, not a problem. A problem's share of
+the time therefore counts only the time it held while the frames
+missed the target ("15 % of the time below the target"); its spikes
+count wherever they came, and its figures and its time (`ns`) cover
+all of its samples. Notes and headroom are not affected. In the live
+view the same samples do not turn a problem on.
 
 **Status.** "Not smooth" with a high problem, "tight" with a medium one
 or a target missed, else "smooth".

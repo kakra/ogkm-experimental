@@ -21,7 +21,9 @@ written, also covers everything gpuwatch had before.
   hardware, cooling and background load. Live over the last minute, or
   as a summary of the recorded time (up to 15 min with frames). For a
   full VRAM it names other programs holding VRAM where the driver
-  reports that per client (fdinfo).
+  reports that per client (fdinfo). Time in which the frames held the
+  target counts toward no problem, and where the GPU or VRAM is near
+  its end the page says there is no headroom.
 
 - gpuwatch reads the display outputs from DRM (libdrm, `/dev/dri/card*`
   read-only, without becoming DRM master): each active output's mode,
