@@ -31,7 +31,8 @@
   same time axis (for example GPU clock under Power); chips switch between
   the reference options. The Power page's table also has the energy of
   each source since gpuwatch started (J, Wh, kWh), summed from every
-  sample: the GPU's board power and the CPU package from RAPL, only what
+  sample, with the share of the time it covers when gaps without
+  samples left out more than 1 % ("1.23 Wh · 96 %"): the GPU's board power and the CPU package from RAPL, only what
   these measure, not the power at the wall. Where the RAPL counter is
   closed, the CPU's cell says "not readable", its tooltip why. Its
   references include the Energy per frame chart of the Frames page, and

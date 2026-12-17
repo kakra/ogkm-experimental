@@ -13,6 +13,11 @@ them. Per present it stores:
 - how long the present call took,
 - which thread presented.
 
+With the file, the layer reports the GPU the swapchain's device runs on:
+the vendor and device ID of its physical device and, where the driver has
+`VK_EXT_pci_bus_info`, its PCI address. gpuwatch uses it to take the
+driver's figures of that GPU for the [Bottleneck](bottleneck.md) verdict.
+
 A frame runs from one present's entry to the next, so the time a frame
 was blocked (the Bottleneck page's present wait) is the previous
 present call and the waits since it returned, never more than the frame

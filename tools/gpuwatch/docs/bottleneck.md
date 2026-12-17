@@ -24,7 +24,19 @@ the verdict: an audio dropout while a game loads often comes with the
 frames' stall, but which caused which the rules cannot tell.
 
 Without GPU time (no measurement) the GPU rule cannot be checked and the
-verdict gets a "?". Threads of overlays and capture layers (MangoHud, obs-
+verdict gets a "?".
+
+Besides the GPU time the layer measures, which is the application's own,
+the rules use the driver's utilization and clock of a GPU: a GPU at
+least 95 % utilised by its driver is the bottleneck even where the
+layer measured less of the frame time (work outside the measured
+submissions), and a busy GPU far below its highest clock is a cap. These
+figures are those of the GPU the application renders on, which its
+layer reports (see [Frame data](frame-data.md)). Where that is not
+known (an older layer, two GPUs of the same model without a PCI
+address, a GPU gpuwatch does not watch) the busiest GPU's figures stand
+in, and a verdict that rests on them gets a "?" and says so in its
+tooltip; with a single GPU they are the application's anyway. Threads of overlays and capture layers (MangoHud, obs-
 vkcapture, the Steam overlay, gpuwatch) are listed but never the busiest
 thread. The verdict shown is the most frequent of the last 2 s; one card
 charts the GPU share of the frame time and the busiest thread, with a thin

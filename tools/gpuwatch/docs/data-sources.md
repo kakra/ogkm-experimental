@@ -184,7 +184,10 @@ yellow while the zone's free memory is below its low watermark in
 `/proc/zoneinfo`, red below min or without any free block of 32 KiB or
 more, when allocations reclaim or compact themselves; a note when no
 2 MiB block is left for huge pages; the block sizes and watermarks in
-the tooltip),
+the tooltip; with several NUMA nodes all of it for the node worst off,
+which the tooltip names, as a sum would hide a node without free blocks
+behind one with plenty; it is how free memory is split, not the chance
+of a given allocation),
 compaction stalls and THP fallbacks per second (yellow above 0), refaults
 and memory pressure. As the warnings on the Frames page, a tile's colour
 stays at half strength for 5 s after the condition ended and then fades
@@ -212,7 +215,10 @@ the board's Super I/O chip (`nct6798`, `it87`). Their channels have no
 fixed meaning, so a fan is named by its label or as "nct6798 fan2", never
 as the CPU fan; it shows once it turned during the session and stays,
 also when it stops; unconnected channels read 0 and never show. They are
-read once a second. `~/.config/ogkm/gpuwatch-sensors.conf` names fans,
+read once a second, with the board's and the drives' temperatures, in a
+thread of their own: a drive's temperature is a command to the drive
+(NVMe, SMART through `drivetemp`) and takes milliseconds, which would
+stall the window. `~/.config/ogkm/gpuwatch-sensors.conf` names fans,
 and shows them from the start or hides them (the Settings page writes
 it, keeping comments and entries of sensors not present):
 
@@ -259,7 +265,7 @@ marks it as experimental, its tooltip explains it:
   value does, with a line at zero: a negative ΔT points to a wrong
   intake sensor.
 - **Thermal resistance** is R = mean(ΔT) / mean(P) over the last 60 s,
-  in K/W, from the CPU's RAPL package power and the GPU's board power.
+  both weighted by the time each sample stands for, in K/W, from the CPU's RAPL package power and the GPU's board power.
   It shows once the minute's mean power reaches 20 % of its limit (the
   CPU's PL1, the GPU's power cap) and stays until that mean falls below
   15 %, else the line has a gap; a short drop, as a game's CPU power has
