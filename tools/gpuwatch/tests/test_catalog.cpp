@@ -66,7 +66,8 @@ private slots:
         const Catalog c = fromFile();
         QVERIFY(c.options.size() > 20);
         QCOMPARE(c.format, kFormat);
-        // Every finding an option names exists.
+        // Every finding an option names exists (gpu-power and gpu-thermal
+        // as parts of gpu-bound).
         const std::set<std::string> known = {
             optimize::id::VramFull,    optimize::id::VramTight,    optimize::id::GpuBound,
             optimize::id::GpuPower,    optimize::id::GpuThermal,   optimize::id::CpuThread,

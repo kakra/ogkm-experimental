@@ -106,6 +106,8 @@ namespace id {
 constexpr const char *VramFull = "vram-full";
 constexpr const char *VramTight = "vram-tight";
 constexpr const char *GpuBound = "gpu-bound";
+// Parts of gpu-bound, not findings of their own (Figures::powerShare,
+// thermalShare); the catalog names its options for them by these IDs.
 constexpr const char *GpuPower = "gpu-power";
 constexpr const char *GpuThermal = "gpu-thermal";
 constexpr const char *CpuThread = "cpu-thread";
@@ -139,6 +141,9 @@ struct Figures
     double refusedPerSecond = NAN;                  // while it held
     double gpuShareMedian = NAN, gpuSharePeak = NAN;    // 0..1
     double gpuUtilizationMedian = NAN;
+    // gpu-bound: the share of its samples with the GPU at its power
+    // limit, at a thermal limit.
+    double powerShare = NAN, thermalShare = NAN;
     double busiestMedian = NAN;                     // % of a core
     // cpu-thread: the thread most often the limit, and its share of
     // the finding's samples; below kThreadConcentrated the limit moves

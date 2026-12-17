@@ -88,6 +88,23 @@ private slots:
         QVERIFY(html.indexOf(QStringLiteral("DLSS Quality")) < html.indexOf(QStringLiteral("Render resolution")));
     }
 
+    void theGpuLimitIsALineOfTheGpuFinding()
+    {
+        const catalog::Catalog cat = fromFile();
+        std::vector<Sample> v = run(240, Verdict::Gpu);
+        for (size_t i = 0; i < 80; ++i)
+            v[i].result.gpuPowerLimited = true;
+        optimizetext::Input in;
+        in.catalog = &cat;
+        in.summary = analyze(v, Display{60, 0});
+        const QString html = optimizetext::html(in);
+        QVERIFY(html.contains(QStringLiteral("held at its power limit for 33 % of it")));
+        QVERIFY(!html.contains(QStringLiteral("[gpu-power]")));
+        // Its options come with the GPU finding's, once.
+        QVERIFY(html.contains(QStringLiteral("The GPU runs at its power limit")));
+        QCOMPARE(html.count(QStringLiteral("Frame cap at")), 1);
+    }
+
     void aSmoothRunShowsTheRoomFirst()
     {
         const catalog::Catalog cat = fromFile();

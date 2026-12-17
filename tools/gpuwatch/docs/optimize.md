@@ -50,19 +50,18 @@ that fell into that time.
 |---|---|
 | `vram-full` | the verdict notes "VRAM full" (refused allocations, or 97 % used) |
 | `vram-tight` | VRAM is at least 90 % used without being full |
-| `gpu-bound` | the verdict is GPU |
-| `gpu-power`, `gpu-thermal` | a GPU verdict at its power or a thermal limit |
+| `gpu-bound` | the verdict is GPU; the figures say for which share of it the GPU was at its power limit or at a thermal limit, and from 5 % on the page lists the options for that (`gpu-power`, `gpu-thermal` in the catalog) with the GPU finding's |
 | `cpu-thread` | the verdict is CPU · *thread*; the figures name the thread most often the limit and its share: below 60 % the limit moves between threads |
 | `cpu-all` | the verdict is CPU · all cores (often shader compilation) |
 | `cpu-other` | the verdict is CPU · other load |
 | `cpu-throttled` | a CPU verdict while the CPU was throttled or at its power limit |
 | `ram-stalls` | the verdict is I/O / memory stalls with at least 256 pages a second (1 MiB/s) read back from swap; where that rate is unknown, with the memory stall at least as long as the I/O stall |
 | `io-stalls` | the verdict is I/O / memory stalls otherwise: files read from a slow disk |
+| `unsteady-cap` | the verdict is Unclear, the frames unsteady (P95 over 1.25 × median) and their median within 5 % of the frame time of the capped samples in the same window: a limiter that does not hold its value. The cap verdict itself needs steady frames. |
 
 The swap-in rate is that of the application's cgroup where gpuwatch
 sees it (`memory.stat`: `workingset_refault_anon` and `zswpin`), else
 the system's (`/proc/vmstat`: `pswpin` and `zswpin`), read each sample.
-| `unsteady-cap` | the verdict is Unclear, the frames unsteady (P95 over 1.25 × median) and their median within 5 % of the frame time of the capped samples in the same window: a limiter that does not hold its value. The cap verdict itself needs steady frames. |
 
 Over a window only:
 
@@ -80,9 +79,8 @@ spikes, *medium* from 15 % or 20 %, *low* from 5 % or 10 %; below that
 it is left out. Spike shares count from 5 spikes in the window on.
 Stutter goes by its rate: high from 12 spikes a minute, medium from 4,
 low from 1. Headroom (`headroom-*`) and notes (`vram-tight`,
-`gpu-power`, `gpu-thermal`, `cpu-throttled`, `cpu-other`: hardware,
-cooling, background, early warnings) are sections of their own and are
-never high.
+`cpu-throttled`, `cpu-other`: hardware, cooling, background, early
+warnings) are sections of their own and are never high.
 
 **Target.** The frames should reach the refresh rate of the output the
 application presents on (see [Data sources](data-sources.md)); with an

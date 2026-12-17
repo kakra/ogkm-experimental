@@ -234,7 +234,7 @@ private slots:
         });
         append(v, 20, [](Sample &s) { s.result.verdict = Verdict::Contention; });
         const Summary sum = analyze(v, display60());
-        for (const char *i : {id::GpuPower, id::CpuThrottled, id::CpuOther}) {
+        for (const char *i : {id::CpuThrottled, id::CpuOther}) {
             const Finding *f = sum.find(i);
             QVERIFY2(f, i);
             QVERIFY(f->kind == Kind::Note);
@@ -242,6 +242,27 @@ private slots:
         // Notes come after the problems.
         QVERIFY(sum.findings.front().kind == Kind::Problem);
         QVERIFY(sum.findings.back().kind == Kind::Note);
+    }
+
+    void theGpuLimitsArePartOfTheGpuFinding()
+    {
+        // GPU-bound 40 % of the time, at its power limit for half of it:
+        // one finding, not a note with the same figures beside it.
+        std::vector<Sample> v;
+        append(v, 20, [](Sample &s) {
+            s.result.verdict = Verdict::Gpu;
+            s.result.gpuPowerLimited = true;
+        });
+        append(v, 20, [](Sample &s) { s.result.verdict = Verdict::Gpu; });
+        append(v, 60, [](Sample &) {});
+        const Summary sum = analyze(v, display60());
+        QVERIFY(!sum.find(id::GpuPower));
+        QVERIFY(!sum.find(id::GpuThermal));
+        const Finding *f = sum.find(id::GpuBound);
+        QVERIFY(f);
+        QCOMPARE(f->figures.powerShare, 0.5);
+        QCOMPARE(f->figures.thermalShare, 0.0);
+        QCOMPARE(sum.hidden, 0);
     }
 
     void spikesMakeAFindingHigh()

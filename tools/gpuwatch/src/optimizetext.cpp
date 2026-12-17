@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <set>
 
 namespace optimizetext {
@@ -65,7 +66,7 @@ QString figures(const Finding &f, const Input &in)
             parts << tr("%1 refused allocations/s").arg(num(g.refusedPerSecond));
     } else if (f.id == id::HeadroomVram) {
         vram();
-    } else if (f.id == id::GpuBound || f.id == id::GpuPower || f.id == id::GpuThermal) {
+    } else if (f.id == id::GpuBound) {
         parts << tr("GPU busy for %1 of the frame time").arg(percent(g.gpuShareMedian));
         if (!std::isnan(g.gpuUtilizationMedian))
             parts << tr("%1 by its driver").arg(percent(g.gpuUtilizationMedian));
@@ -105,6 +106,26 @@ QString figures(const Finding &f, const Input &in)
         parts << tr("cap %1 fps, P95 %2 × the median").arg(num(g.capFps), num(g.jitterMedian, 2));
     }
     return parts.join(QStringLiteral(" · "));
+}
+
+// The parts of a finding that come with options of their own: the GPU at
+// its power or a thermal limit for a part of gpu-bound.
+std::vector<std::pair<const char *, double>> parts(const Finding &f)
+{
+    std::vector<std::pair<const char *, double>> p;
+    if (f.id != id::GpuBound)
+        return p;
+    for (const auto &[pid, sh] : {std::pair(id::GpuPower, f.figures.powerShare),
+                                  std::pair(id::GpuThermal, f.figures.thermalShare)})
+        if (sh >= optimize::kLowTime)
+            p.push_back({pid, sh});
+    return p;
+}
+
+QString partText(const char *pid, double share)
+{
+    return std::strcmp(pid, id::GpuPower) == 0 ? tr("held at its power limit for %1 of it").arg(percent(share))
+                                               : tr("held at a thermal limit for %1 of it").arg(percent(share));
 }
 
 QString share(const Finding &f)
@@ -169,12 +190,20 @@ QString finding(const Finding &f, const Input &in, int maxOptions, bool dimmed, 
     const QString fig = figures(f, in);
     if (!fig.isEmpty())
         out += QStringLiteral("<span style=\"color:%1\">%2</span>").arg(in.muted, fig);
+    for (const auto &[pid, sh] : parts(f))
+        out += QStringLiteral("<br><span style=\"color:%1\">%2</span>").arg(in.muted, partText(pid, sh));
     out += QStringLiteral("</p>");
 
     QStringList lines;
     if (in.catalog) {
         int settings = 0;
-        for (const catalog::Option *o : catalog::forFinding(*in.catalog, f.id, in.context)) {
+        std::vector<const catalog::Option *> options = catalog::forFinding(*in.catalog, f.id, in.context);
+        for (const auto &p : parts(f))
+            for (const catalog::Option *o : catalog::forFinding(*in.catalog, p.first, in.context))
+                if (std::find(options.begin(), options.end(), o) == options.end())
+                    options.push_back(o);
+        std::stable_partition(options.begin(), options.end(), [](const catalog::Option *o) { return !o->note; });
+        for (const catalog::Option *o : options) {
             if (maxOptions >= 0 && !o->note && settings >= maxOptions)
                 continue;
             if (maxOptions >= 0 && o->note)
@@ -234,8 +263,6 @@ QString title(const std::string &fid)
         {id::VramFull, "VRAM full"},
         {id::VramTight, "VRAM nearly full"},
         {id::GpuBound, "GPU-bound"},
-        {id::GpuPower, "GPU at its power limit"},
-        {id::GpuThermal, "GPU at a thermal limit"},
         {id::CpuThread, "CPU · one thread"},
         {id::CpuAll, "CPU · all cores"},
         {id::CpuOther, "CPU · other load"},

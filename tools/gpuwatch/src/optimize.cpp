@@ -74,9 +74,9 @@ bool has(const std::vector<const char *> &ids, const char *id)
 
 const std::vector<const char *> &sampleIds()
 {
-    static const std::vector<const char *> ids = {id::VramFull,   id::VramTight,    id::GpuBound,  id::GpuPower,
-                                                  id::GpuThermal, id::CpuThread,    id::CpuAll,    id::CpuOther,
-                                                  id::CpuThrottled, id::RamStalls,  id::IoStalls,  id::UnsteadyCap};
+    static const std::vector<const char *> ids = {id::VramFull,  id::VramTight,    id::GpuBound,  id::CpuThread,
+                                                  id::CpuAll,    id::CpuOther,     id::CpuThrottled, id::RamStalls,
+                                                  id::IoStalls,  id::UnsteadyCap};
     return ids;
 }
 
@@ -97,6 +97,7 @@ Figures figuresOf(const std::string &fid, const std::vector<const Sample *> &hel
     std::vector<double> vram, gpuShare, util, busiest, stall, faults, jitter, swapIns;
     double refused = 0;
     bool refusals = false;
+    int power = 0, thermal = 0;
     std::map<std::string, int> threads;
     for (const Sample *s : held) {
         vram.push_back(s->vramShare);
@@ -120,6 +121,8 @@ Figures figuresOf(const std::string &fid, const std::vector<const Sample *> &hel
         }
         if (!s->result.thread.empty())
             ++threads[s->result.thread];
+        power += s->result.gpuPowerLimited;
+        thermal += s->result.gpuThermalLimited;
     }
     f.vramMedian = median(vram);
     if (refusals && heldNs > 0)
@@ -132,6 +135,10 @@ Figures figuresOf(const std::string &fid, const std::vector<const Sample *> &hel
     f.faultsMedian = median(faults);
     f.swapInsMedian = median(swapIns);
     f.jitterMedian = median(jitter);
+    if (fid == id::GpuBound && !held.empty()) {
+        f.powerShare = double(power) / double(held.size());
+        f.thermalShare = double(thermal) / double(held.size());
+    }
     if (fid == id::CpuThread && !threads.empty()) {
         const auto top = std::max_element(threads.begin(), threads.end(),
                                           [](const auto &a, const auto &b) { return a.second < b.second; });
@@ -147,8 +154,7 @@ Kind kindOf(const std::string &fid)
 {
     if (fid == id::HeadroomGpu || fid == id::HeadroomVram)
         return Kind::Headroom;
-    if (fid == id::VramTight || fid == id::GpuPower || fid == id::GpuThermal || fid == id::CpuThrottled
-        || fid == id::CpuOther)
+    if (fid == id::VramTight || fid == id::CpuThrottled || fid == id::CpuOther)
         return Kind::Note;
     return Kind::Problem;
 }
@@ -176,13 +182,8 @@ std::vector<const char *> sampleFindings(const Sample &s, double capMs)
         ids.push_back(id::VramFull);
     else if (s.vramShare >= kVramTight)
         ids.push_back(id::VramTight);
-    if (v == Verdict::Gpu) {
+    if (v == Verdict::Gpu)
         ids.push_back(id::GpuBound);
-        if (r.gpuPowerLimited)
-            ids.push_back(id::GpuPower);
-        if (r.gpuThermalLimited)
-            ids.push_back(id::GpuThermal);
-    }
     if (v == Verdict::Cpu)
         ids.push_back(id::CpuThread);
     if (v == Verdict::CpuAll)
