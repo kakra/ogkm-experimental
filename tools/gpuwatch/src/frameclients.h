@@ -22,6 +22,16 @@ public:
     uint32_t width = 0, height = 0, format = 0, presentMode = 0;
     int64_t firstSeenNs = 0;
     bool ended = false;     // its files are gone
+    // The GPU its swapchain's device runs on, as the layer reports it;
+    // vendor 0 if the layer did not (an older one).
+    struct Device
+    {
+        unsigned vendor = 0, device = 0;
+        std::string pci;    // "0000:01:00.0" as in sysfs; empty if unknown
+        bool operator==(const Device &o) const { return vendor == o.vendor && device == o.device && pci == o.pci; }
+    } device;
+    // The device of a layer's header.
+    static Device deviceOf(const gpuwatch_shm_header &h);
 
     // Per gpuwatch sample: frames per second, and the frame time in ms as
     // min..max with the mean of the interval.

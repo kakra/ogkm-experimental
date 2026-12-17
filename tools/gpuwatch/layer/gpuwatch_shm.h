@@ -31,8 +31,15 @@
 
 #define GPUWATCH_SHM_PREFIX "gpuwatch-vk-"
 #define GPUWATCH_SHM_MAGIC 0x31766b7774617767ULL /* "gwatwkv1" little endian */
-/* Any change of the layout bumps it; readers take only their own. */
+/* Any change of the layout bumps it; readers take only their own. Fields
+ * appended at the end of the header, which a bit in flags marks as
+ * written, are no change: an older reader does not look at them, and a
+ * newer reader finds the bit clear in an older writer's file. */
 #define GPUWATCH_SHM_VERSION 1u
+/* flags: vendor_id and device_id are written */
+#define GPUWATCH_SHM_FLAG_DEVICE 0x1u
+/* flags: pci_domain to pci_function are written (VK_EXT_pci_bus_info) */
+#define GPUWATCH_SHM_FLAG_PCI 0x2u
 #define GPUWATCH_SHM_HEADER_SIZE 4096u
 #define GPUWATCH_SHM_RECORDS 4096u
 #define GPUWATCH_SHM_GPU_RECORDS 4096u
@@ -71,7 +78,7 @@ struct gpuwatch_shm_header {
 	uint32_t record_size;
 	uint32_t record_count;
 	int32_t pid;            /* getpid() of the writer */
-	uint32_t flags;         /* none defined yet */
+	uint32_t flags;         /* GPUWATCH_SHM_FLAG_* */
 	uint32_t gpu_offset;    /* GPU records start here */
 	uint32_t gpu_record_size;
 	uint32_t gpu_record_count;
@@ -108,6 +115,15 @@ struct gpuwatch_shm_header {
 	uint64_t gpu_submissions_other;  /* skipped: protected, device masks, unknown queue */
 	uint64_t gpu_busy_ns;            /* GPU time of the measured frames, summed */
 	uint64_t gpu_overlap_ns;         /* left out as earlier frames' work still ran */
+	/* The physical device the swapchain's device was made on, to tell
+	 * which GPU renders: VkPhysicalDeviceProperties, and its PCI address
+	 * where the driver has VK_EXT_pci_bus_info. Valid as flags says. */
+	GPUWATCH_SHM_ALIGN64 uint32_t vendor_id;
+	uint32_t device_id;
+	uint32_t pci_domain;
+	uint32_t pci_bus;
+	uint32_t pci_device;
+	uint32_t pci_function;
 };
 
 /* The layout is the same for every ABI that reads or writes it: a 32-bit
@@ -127,7 +143,7 @@ struct gpuwatch_shm_header {
 
 GPUWATCH_SHM_ASSERT(sizeof(struct gpuwatch_shm_record) == 32, "record layout");
 GPUWATCH_SHM_ASSERT(sizeof(struct gpuwatch_shm_gpu_record) == 32, "GPU record layout");
-GPUWATCH_SHM_ASSERT(sizeof(struct gpuwatch_shm_header) == 576, "header layout");
+GPUWATCH_SHM_ASSERT(sizeof(struct gpuwatch_shm_header) == 640, "header layout");
 GPUWATCH_SHM_ASSERT(sizeof(struct gpuwatch_shm_header) <= GPUWATCH_SHM_HEADER_SIZE, "header size");
 GPUWATCH_SHM_OFFSET(header, magic, 0);
 GPUWATCH_SHM_OFFSET(header, version, 8);
@@ -167,6 +183,12 @@ GPUWATCH_SHM_OFFSET(header, gpu_submissions_full, 544);
 GPUWATCH_SHM_OFFSET(header, gpu_submissions_other, 552);
 GPUWATCH_SHM_OFFSET(header, gpu_busy_ns, 560);
 GPUWATCH_SHM_OFFSET(header, gpu_overlap_ns, 568);
+GPUWATCH_SHM_OFFSET(header, vendor_id, 576);
+GPUWATCH_SHM_OFFSET(header, device_id, 580);
+GPUWATCH_SHM_OFFSET(header, pci_domain, 584);
+GPUWATCH_SHM_OFFSET(header, pci_bus, 588);
+GPUWATCH_SHM_OFFSET(header, pci_device, 592);
+GPUWATCH_SHM_OFFSET(header, pci_function, 596);
 GPUWATCH_SHM_OFFSET(record, present_ns, 0);
 GPUWATCH_SHM_OFFSET(record, app_ns, 8);
 GPUWATCH_SHM_OFFSET(record, present_spent_ns, 12);

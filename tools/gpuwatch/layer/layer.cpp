@@ -165,6 +165,9 @@ struct InstanceData
     PFN_vkCreateDevice createDevice = nullptr;
     PFN_vkGetPhysicalDeviceProperties getProperties = nullptr;
     PFN_vkGetPhysicalDeviceQueueFamilyProperties getQueueFamilies = nullptr;
+    // Null unless the instance has it (Vulkan 1.1, or the KHR extension).
+    PFN_vkGetPhysicalDeviceProperties2 getProperties2 = nullptr;
+    PFN_vkEnumerateDeviceExtensionProperties enumerateExtensions = nullptr;
     char appName[64] = {};
     char engineName[64] = {};
     uint32_t appVersion = 0, engineVersion = 0, apiVersion = 0;
@@ -198,6 +201,10 @@ struct DeviceData
     PFN_vkQueueSubmit2 queueSubmit2 = nullptr;
     PFN_vkQueueSubmit2KHR queueSubmit2KHR = nullptr;
     std::unique_ptr<GpuTiming> gpu;
+    // The physical device, for the files (GPUWATCH_SHM_FLAG_*).
+    uint32_t shmFlags = 0;
+    uint32_t vendorId = 0, deviceId = 0;
+    uint32_t pciDomain = 0, pciBus = 0, pciDevice = 0, pciFunction = 0;
 };
 
 struct SwapchainData
@@ -260,6 +267,44 @@ void closeShm(SwapchainData &s)
     s.shm = nullptr;
 }
 
+// Which GPU the device runs on: its IDs, and its PCI address where the
+// driver reports it, so gpuwatch can tell the GPU that renders from others.
+void readPhysicalDevice(DeviceData &d, const InstanceData *inst, VkPhysicalDevice physicalDevice)
+{
+    d.shmFlags = 0;
+    if (!inst || !inst->getProperties)
+        return;
+    VkPhysicalDeviceProperties props;
+    inst->getProperties(physicalDevice, &props);
+    d.vendorId = props.vendorID;
+    d.deviceId = props.deviceID;
+    d.shmFlags |= GPUWATCH_SHM_FLAG_DEVICE;
+    if (!inst->getProperties2 || !inst->enumerateExtensions)
+        return;
+    uint32_t n = 0;
+    if (inst->enumerateExtensions(physicalDevice, nullptr, &n, nullptr) != VK_SUCCESS)
+        return;
+    std::vector<VkExtensionProperties> extensions(n);
+    if (inst->enumerateExtensions(physicalDevice, nullptr, &n, extensions.data()) < 0)
+        return;
+    bool pci = false;
+    for (uint32_t k = 0; k < n; ++k)
+        pci = pci || std::strcmp(extensions[k].extensionName, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME) == 0;
+    if (!pci)
+        return;
+    VkPhysicalDevicePCIBusInfoPropertiesEXT bus = {};
+    bus.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PCI_BUS_INFO_PROPERTIES_EXT;
+    VkPhysicalDeviceProperties2 props2 = {};
+    props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    props2.pNext = &bus;
+    inst->getProperties2(physicalDevice, &props2);
+    d.pciDomain = bus.pciDomain;
+    d.pciBus = bus.pciBus;
+    d.pciDevice = bus.pciDevice;
+    d.pciFunction = bus.pciFunction;
+    d.shmFlags |= GPUWATCH_SHM_FLAG_PCI;
+}
+
 // Creates the file of a swapchain. On any error the swapchain is left
 // without one, quietly.
 void openShm(SwapchainData &s)
@@ -305,6 +350,15 @@ void openShm(SwapchainData &s)
     h->format = s.format;
     h->present_mode = s.presentMode;
     h->image_count = s.imageCount;
+    if (const DeviceData *d = s.device) {
+        h->vendor_id = d->vendorId;
+        h->device_id = d->deviceId;
+        h->pci_domain = d->pciDomain;
+        h->pci_bus = d->pciBus;
+        h->pci_device = d->pciDevice;
+        h->pci_function = d->pciFunction;
+        h->flags = d->shmFlags;
+    }
     // The magic last: a reader that sees it sees the rest.
     __atomic_store_n(&h->magic, GPUWATCH_SHM_MAGIC, __ATOMIC_RELEASE);
     s.shm = h;
@@ -359,6 +413,21 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateInstance(const VkInstanceCreateInfo *pCreat
         i.getQueueFamilies = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
             next(*pInstance, "vkGetPhysicalDeviceQueueFamilyProperties"));
         const VkApplicationInfo *app = pCreateInfo->pApplicationInfo;
+        // vkGetPhysicalDeviceProperties2 is core from Vulkan 1.1, else the
+        // application has to enable VK_KHR_get_physical_device_properties2.
+        bool khr = false;
+        for (uint32_t k = 0; k < pCreateInfo->enabledExtensionCount; ++k)
+            khr = khr || std::strcmp(pCreateInfo->ppEnabledExtensionNames[k],
+                                     VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME) == 0;
+        i.getProperties2 = nullptr;
+        if (app && app->apiVersion >= VK_API_VERSION_1_1)
+            i.getProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+                next(*pInstance, "vkGetPhysicalDeviceProperties2"));
+        else if (khr)
+            i.getProperties2 = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties2>(
+                next(*pInstance, "vkGetPhysicalDeviceProperties2KHR"));
+        i.enumerateExtensions = reinterpret_cast<PFN_vkEnumerateDeviceExtensionProperties>(
+            next(*pInstance, "vkEnumerateDeviceExtensionProperties"));
         copyString(i.appName, sizeof(i.appName), app ? app->pApplicationName : nullptr);
         copyString(i.engineName, sizeof(i.engineName), app ? app->pEngineName : nullptr);
         i.appVersion = app ? app->applicationVersion : 0;
@@ -447,6 +516,7 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physicalDevice,
         d.queueSubmit2 = reinterpret_cast<PFN_vkQueueSubmit2>(nextDevice(device, "vkQueueSubmit2"));
         d.queueSubmit2KHR = reinterpret_cast<PFN_vkQueueSubmit2KHR>(nextDevice(device, "vkQueueSubmit2KHR"));
         d.gpu.reset();
+        readPhysicalDevice(d, inst, physicalDevice);
         if (inst && inst->getProperties && inst->getQueueFamilies && !g_process.blacklisted) {
             VkPhysicalDeviceProperties props;
             inst->getProperties(physicalDevice, &props);

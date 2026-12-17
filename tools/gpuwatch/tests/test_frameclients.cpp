@@ -92,6 +92,8 @@ private slots:
         QCOMPARE(int(clients.clients().size()), 1);
         const FrameClient &c = *clients.clients().front();
         QCOMPARE(c.label(), std::string("Game.exe · DXVK · 2560×1440 · FIFO"));
+        // An older layer: no device.
+        QCOMPARE(c.device.vendor, 0u);
 
         // 25 frames of 10 ms in a quarter second, one of them 30 ms.
         t = w.frames(t, 12, 10'000'000);
@@ -429,6 +431,29 @@ private slots:
             clients.scan(kSecond * (i + 1));
         }
         QCOMPARE(int(clients.clients().size()), FrameClients::kKeepEnded);
+    }
+
+    // The GPU the layer reports, by IDs and, with VK_EXT_pci_bus_info, by
+    // PCI address as sysfs writes it.
+    void takesTheDeviceOfTheLayer()
+    {
+        gpuwatch_shm_header h = {};
+        QCOMPARE(FrameClient::deviceOf(h).vendor, 0u);
+        h.vendor_id = 0x10de;
+        h.device_id = 0x2208;
+        h.pci_bus = 1;
+        QCOMPARE(FrameClient::deviceOf(h).vendor, 0u);      // flags clear: not written
+        h.flags = GPUWATCH_SHM_FLAG_DEVICE;
+        FrameClient::Device d = FrameClient::deviceOf(h);
+        QCOMPARE(d.vendor, 0x10deu);
+        QCOMPARE(d.device, 0x2208u);
+        QVERIFY(d.pci.empty());
+        h.flags |= GPUWATCH_SHM_FLAG_PCI;
+        h.pci_domain = 0;
+        h.pci_bus = 0x2b;
+        h.pci_device = 0;
+        h.pci_function = 0;
+        QCOMPARE(FrameClient::deviceOf(h).pci, std::string("0000:2b:00.0"));
     }
 };
 

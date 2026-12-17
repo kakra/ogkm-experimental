@@ -10,6 +10,13 @@ written, also covers everything gpuwatch had before.
 
 ## [Unreleased]
 
+### Added
+
+- The Vulkan layer reports which GPU an application renders on: the
+  vendor and device ID of its physical device, and its PCI address where
+  the driver has `VK_EXT_pci_bus_info`. The file layout stays compatible
+  in both directions; a flag tells whether the fields are written.
+
 ### Fixed
 
 - The window no longer stalls once a second while the fans and board

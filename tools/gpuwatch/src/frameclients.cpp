@@ -367,6 +367,22 @@ void FrameClients::close(Swapchain &s, bool remove)
     s.header = nullptr;
 }
 
+FrameClient::Device FrameClient::deviceOf(const gpuwatch_shm_header &h)
+{
+    Device d;
+    if (!(h.flags & GPUWATCH_SHM_FLAG_DEVICE))
+        return d;
+    d.vendor = h.vendor_id;
+    d.device = h.device_id;
+    if (h.flags & GPUWATCH_SHM_FLAG_PCI) {
+        char pci[32];
+        std::snprintf(pci, sizeof(pci), "%04x:%02x:%02x.%x", h.pci_domain, h.pci_bus, h.pci_device,
+                      h.pci_function);
+        d.pci = pci;
+    }
+    return d;
+}
+
 FrameClient *FrameClients::clientFor(const gpuwatch_shm_header &h, int64_t now_ns)
 {
     // The same process again, e.g. with a new swapchain after the old one
@@ -488,6 +504,7 @@ void FrameClients::scan(int64_t now_ns)
                 s->client->height = h->height;
                 s->client->format = h->format;
                 s->client->presentMode = h->present_mode;
+                s->client->device = FrameClient::deviceOf(*h);
             } else if (now_ns - s->openedNs > kInvalidAfterNs) {
                 close(*s, true);
             }
@@ -558,6 +575,7 @@ void FrameClients::sample(int64_t now_ns, int64_t interval_ns)
             c->width = primary->header->width;
             c->height = primary->header->height;
             c->presentMode = primary->header->present_mode;
+            c->device = FrameClient::deviceOf(*primary->header);
         }
         c->addFrames(now_ns, interval_ns, primary->pending, primary->prevPresentNs, primary->prevPresentSpentNs);
         const gpuwatch_shm_header *h = primary->header;
