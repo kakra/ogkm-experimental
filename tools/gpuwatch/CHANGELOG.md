@@ -12,6 +12,10 @@ written, also covers everything gpuwatch had before.
 
 ### Added
 
+- The energy column of the detail tables says how much of the time since
+  the first sample its sum covers, once that is below 99 %
+  ("1.23 Wh · 96 %"), with a tooltip: the energy of gaps without samples
+  is not in it.
 - The Vulkan layer reports which GPU an application renders on: the
   vendor and device ID of its physical device, and its PCI address where
   the driver has `VK_EXT_pci_bus_info`. The file layout stays compatible

@@ -121,7 +121,16 @@ void EnergyCounter::sample(const SeriesStore &power)
         const double s = double(it->span_ns) / 1e9;
         m_joules += it->avg() * s;
         m_seconds += s;
+        if (m_firstStart < 0)
+            m_firstStart = it->end_ns - it->span_ns;
+        m_lastDataEnd = it->end_ns;
     }
+}
+
+double EnergyCounter::coverage() const
+{
+    const int64_t elapsed = m_lastDataEnd - m_firstStart;
+    return m_firstStart < 0 || elapsed <= 0 ? std::nan("") : std::min(1.0, m_seconds * 1e9 / double(elapsed));
 }
 
 double EnergyCounter::meanWatts() const

@@ -162,6 +162,9 @@ private slots:
         QCOMPARE(e.seconds(), 1.75);
         QCOMPARE(e.joules(), 175.0);
         QCOMPARE(e.meanWatts(), 100.0);
+        // 2 s from the first sample's start to the last, 1.75 s of them
+        // with data.
+        QCOMPARE(e.coverage(), 1.75 / 2);
         QCOMPARE(formatEnergy(850.4), std::string("850 J"));
         QCOMPARE(formatEnergy(2400), std::string("2400 J"));
         QCOMPARE(formatEnergy(3600), std::string("1.00 Wh"));

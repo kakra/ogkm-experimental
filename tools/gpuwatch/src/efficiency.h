@@ -77,10 +77,15 @@ public:
     double seconds() const { return m_seconds; }  // the time with data
     // The mean power over that time, NaN before any.
     double meanWatts() const;
+    // The share of the time from the first to the last sample with data
+    // that joules() covers, 0..1, NaN before any: the energy of gaps (the
+    // source unreadable, gpuwatch stalled or suspended) is not in it.
+    double coverage() const;
 
 private:
     double m_joules = 0, m_seconds = 0;
     int64_t m_lastEnd = 0;
+    int64_t m_firstStart = -1, m_lastDataEnd = 0;
 };
 
 // An energy as shown: joules below one watt-hour ("850 J", "2400 J"),

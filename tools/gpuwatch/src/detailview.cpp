@@ -752,9 +752,21 @@ void DetailView::refresh(int64_t now_ns)
             }
         }
         if (m_energyCells[i] && s.energy && s.energyMissing.isEmpty()) {
-            const QString text = QString::fromStdString(formatEnergy(s.energy->joules()));
+            // Gaps without samples are missing from the sum: say how much
+            // of the time it covers once that is less than 99 %.
+            const double coverage = s.energy->coverage();
+            QString text = QString::fromStdString(formatEnergy(s.energy->joules()));
+            QString tip;
+            if (coverage < 0.99) {
+                text += QStringLiteral(" · %1 %").arg(std::floor(100 * coverage), 0, 'f', 0);
+                tip = tr("Covers %1 % of the time since the first sample: the energy of gaps without "
+                         "samples (source not readable, gpuwatch stalled or suspended) is missing.")
+                          .arg(100 * coverage, 0, 'f', 1);
+            }
             if (m_energyCells[i]->text() != text)
                 m_energyCells[i]->setText(text);
+            if (m_energyCells[i]->toolTip() != tip)
+                m_energyCells[i]->setToolTip(tip);
         }
         const auto verdict = trend::judge(mean[0], mean[1], mean[2], s.direction,
                                           trend::minimumChange(s.counter ? "/s" : s.unit.toStdString()));
