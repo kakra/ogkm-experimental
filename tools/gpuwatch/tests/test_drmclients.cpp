@@ -98,6 +98,19 @@ private slots:
         QCOMPARE(amd.totals().resident.at("vram"), uint64_t(100) << 20);
         QCOMPARE(amd.totals().resident.at("gtt"), uint64_t(20) << 20);
         QCOMPARE(amd.totals().engineNs.at("gfx"), uint64_t(77));
+        // Who holds it: a second process with the new keys, more VRAM.
+        writeFile(proc + QStringLiteral("/10/comm"), "game\n");
+        addFd(proc, 11, 4, "/dev/dri/renderD128",
+              "drm-driver:\tamdgpu\ndrm-client-id:\t2\ndrm-pdev:\t0000:04:00.0\n"
+              "drm-resident-vram:\t1 GiB\ndrm-resident-gtt:\t5 MiB\n");
+        writeFile(proc + QStringLiteral("/11/comm"), "chrome\n");
+        amd.discover();
+        const auto &holders = amd.totals().vramHolders;
+        QCOMPARE(int(holders.size()), 2);
+        QCOMPARE(holders[0].name, std::string("chrome"));
+        QCOMPARE(holders[0].bytes, uint64_t(1) << 30);
+        QCOMPARE(holders[1].pid, 10);
+        QCOMPARE(holders[1].bytes, uint64_t(100) << 20);
 
         addFd(proc, 10, 3, "/dev/dri/renderD128",
               "drm-driver:\ti915\ndrm-client-id:\t1\ndrm-pdev:\t0000:00:02.0\ndrm-engine-render:\t5 ns\n");

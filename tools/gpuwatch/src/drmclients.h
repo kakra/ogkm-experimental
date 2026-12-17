@@ -56,6 +56,16 @@ public:
             double total = 0;       // over all engines
         };
         std::vector<Client> active;
+        // The processes holding device memory (regions "vram*" and
+        // "local*"), by the first process found with each client, the
+        // most first: who else takes the VRAM a game needs.
+        struct Holder
+        {
+            int pid = 0;
+            std::string name;
+            uint64_t bytes = 0;
+        };
+        std::vector<Holder> vramHolders;
         // The user's own processes whose file descriptors he may not
         // read, by comm, sorted and each once: clients among them are
         // missing from everything above. Whether one uses the GPU can't
@@ -105,6 +115,8 @@ public:
 
 private:
     void readAll(int64_t now_ns);
+    // A process's comm, read once per discover().
+    std::string nameOf(int pid);
     void run(int64_t refresh_ns);
 
     struct File

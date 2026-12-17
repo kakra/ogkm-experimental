@@ -261,6 +261,19 @@ void DrmClients::refresh(int64_t now_ns)
     readAll(now_ns);
 }
 
+std::string DrmClients::nameOf(int pid)
+{
+    auto name = m_names.find(pid);
+    if (name == m_names.end()) {
+        std::string comm;
+        readFile(m_proc + '/' + std::to_string(pid) + "/comm", comm);
+        while (!comm.empty() && (comm.back() == '\n' || comm.back() == ' '))
+            comm.pop_back();
+        name = m_names.emplace(pid, comm).first;
+    }
+    return name->second;
+}
+
 void DrmClients::readAll(int64_t now_ns)
 {
     Totals totals;
@@ -268,6 +281,7 @@ void DrmClients::readAll(int64_t now_ns)
     std::string text;
     std::map<std::string, std::map<std::string, uint64_t>> times;
     std::map<std::string, uint64_t> capacity;
+    std::map<int, uint64_t> vram;
     const double dt = now_ns > 0 && m_beforeNs > 0 ? double(now_ns - m_beforeNs) : 0;
     for (const File &entry : m_files) {
         const std::string &file = entry.path;
@@ -288,8 +302,14 @@ void DrmClients::readAll(int64_t now_ns)
         const auto &memory = c.resident.empty() ? c.memory : c.resident;
         if (!memory.empty())
             totals.memory = true;
-        for (const auto &m : memory)
+        uint64_t local = 0;
+        for (const auto &m : memory) {
             totals.resident[m.first] += m.second;
+            if (m.first.compare(0, 4, "vram") == 0 || m.first.compare(0, 5, "local") == 0)
+                local += m.second;
+        }
+        if (local)
+            vram[entry.pid] += local;
         for (const auto &e : c.engineNs)
             totals.engineNs[e.first] += e.second;
         for (const auto &e : c.capacity)
@@ -312,15 +332,7 @@ void DrmClients::readAll(int64_t now_ns)
             }
             if (!active.busy.empty()) {
                 active.pid = entry.pid;
-                auto name = m_names.find(entry.pid);
-                if (name == m_names.end()) {
-                    std::string comm;
-                    readFile(m_proc + '/' + std::to_string(entry.pid) + "/comm", comm);
-                    while (!comm.empty() && (comm.back() == '\n' || comm.back() == ' '))
-                        comm.pop_back();
-                    name = m_names.emplace(entry.pid, comm).first;
-                }
-                active.name = name->second;
+                active.name = nameOf(entry.pid);
                 totals.active.push_back(std::move(active));
             }
         }
@@ -344,6 +356,10 @@ void DrmClients::readAll(int64_t now_ns)
         std::sort(totals.active.begin(), totals.active.end(),
                   [](const Totals::Client &a, const Totals::Client &b) { return a.total > b.total; });
     }
+    for (const auto &v : vram)
+        totals.vramHolders.push_back({v.first, nameOf(v.first), v.second});
+    std::sort(totals.vramHolders.begin(), totals.vramHolders.end(),
+              [](const Totals::Holder &a, const Totals::Holder &b) { return a.bytes > b.bytes; });
     if (now_ns > 0) {
         m_before = std::move(times);
         m_beforeNs = now_ns;
