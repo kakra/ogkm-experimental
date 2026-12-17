@@ -19,6 +19,12 @@ written, also covers everything gpuwatch had before.
 
 ### Fixed
 
+- The bottleneck verdict takes the driver's utilization and clock from
+  the GPU the application renders on, as its layer reports, instead of
+  the busiest GPU. Where that is not known (an older layer, or two GPUs
+  of the same model without a PCI address) it still uses the busiest
+  GPU, but a verdict that rests on those figures counts as a guess and
+  its tooltip says why.
 - The window no longer stalls once a second while the fans and board
   temperatures are read: drive temperatures (NVMe, drivetemp) take 3 to
   15 ms each, up to 80 ms per second on a system with a few drives.

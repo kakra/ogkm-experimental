@@ -37,6 +37,10 @@ public:
     const std::vector<std::unique_ptr<GpuChannel>> &gpus() const { return m_gpus; }
     // The channel of the GPU at the PCI address, null if there is none.
     GpuChannel *gpu(const std::string &pci) const;
+    // The channel of the GPU a frame client's device runs on: by PCI
+    // address, else the only GPU of its vendor and model; null if none
+    // fits or the layer did not say.
+    const GpuChannel *renderGpu(const FrameClient::Device &device) const;
 
     CpuChannel &cpu() { return m_cpu; }
     const CpuChannel &cpu() const { return m_cpu; }

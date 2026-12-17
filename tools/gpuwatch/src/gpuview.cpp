@@ -4771,7 +4771,10 @@ void GpuView::updateBottleneck(const FrameClient *c, int64_t now)
                         : tr("CPU package power: %1 W (limits %2 W long term, %3 W short term)")
                               .arg(number(m_recorder->cpu().last().power, 0), number(m_recorder->cpu().sensors().longTermLimit(), 0),
                                    number(m_recorder->cpu().sensors().shortTermLimit(), 0)));
-        if (!verdict.certain)
+        if (verdict.gpuUnattributed)
+            tip << tr("The GPU's utilization and clock are the busiest GPU's: which GPU the "
+                      "application renders on is not known, so the verdict is a guess.");
+        else if (!verdict.certain)
             tip << (verdict.verdict == Verdict::Io
                         ? tr("The application's cgroup is out of sight: from the system's pressure, "
                              "a guess.")

@@ -49,19 +49,43 @@ void Recorder::sample(int64_t now, int64_t interval)
     m_cooling.sample(now, interval, m_cpu, m_fans, m_gpus);
     m_counters.sample(now, interval);
     m_audio.sample(now, interval);
-    // The GPU that renders: the busiest one.
+    // The GPU the selected application renders on, as its layer reports;
+    // else the busiest one, which is only sure to be it with one GPU.
     FrameRecorder::GpuClock clock;
+    const FrameClient *client = m_frames.selected();
+    const GpuChannel *render = client ? renderGpu(client->device) : nullptr;
+    // A single GPU is the one, unless the layer names another (one
+    // gpuwatch does not watch).
+    const bool attributed = render || (m_gpus.size() == 1 && !(client && client->device.vendor));
     double busiest = -1;
     for (const auto &g : m_gpus) {
         const double busy = g->value(GpuQuantity::Busy);
-        if (busy > busiest) {
+        if (render ? g.get() == render : busy > busiest) {
             busiest = busy;
-            clock = {g->clockShare(), g->clockLimited(), busy / 100};
+            clock = {g->clockShare(), g->clockLimited(), busy / 100, attributed};
         }
     }
     m_frames.sample(now, interval, m_cpu.last(), clock);
     // The CPU clock where the application's busiest thread runs.
     m_cpu.sampleFocus(now, interval, m_frames.endedAt() ? -1 : m_frames.cpu().busiestProcessor);
+}
+
+const GpuChannel *Recorder::renderGpu(const FrameClient::Device &device) const
+{
+    if (!device.vendor)
+        return nullptr;
+    if (!device.pci.empty())
+        return gpu(device.pci);
+    // Without the PCI address: the only GPU of that vendor and model.
+    const GpuChannel *found = nullptr;
+    for (const auto &g : m_gpus) {
+        if (g->device().vendor != device.vendor || g->device().device != device.device)
+            continue;
+        if (found)
+            return nullptr;
+        found = g.get();
+    }
+    return found;
 }
 
 void Recorder::sampleSlow(int64_t now, int64_t interval)

@@ -228,6 +228,7 @@ void FrameRecorder::judge(const FrameClient *c, int64_t now, int64_t interval, c
         i.gpuClockShare = gpu.share;
         i.gpuClockLimited = gpu.limited;
         i.gpuUtilization = gpu.utilization;
+        i.gpuAttributed = gpu.attributed;
         if (m_cpu.ok) {
             i.busiest = m_cpu.busiest;
             i.busiestName = m_cpu.busiestName;

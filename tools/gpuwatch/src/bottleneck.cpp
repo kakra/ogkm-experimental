@@ -26,6 +26,7 @@ Result rules(const Input &in)
         // faster, the frames wait for a cap.
         if (in.gpuClockShare < kGpuClockHeadroom && !in.gpuClockLimited) {
             r.verdict = Verdict::Cap;
+            r.gpuUnattributed = !in.gpuAttributed;
             r.rule = "GPU busy for at least 90 % of the frame time, but below 80 % of its highest clock and "
                      "not held back: it clocks down to a frame cap";
             return r;
@@ -36,6 +37,7 @@ Result rules(const Input &in)
     }
     if (!std::isnan(in.gpuUtilization) && in.gpuUtilization >= kGpuUtilBusy) {
         r.verdict = Verdict::Gpu;
+        r.gpuUnattributed = !in.gpuAttributed;
         r.rule = "GPU at least 95 % utilised (driver), part of its work outside the measured submissions";
         return r;
     }
@@ -113,6 +115,7 @@ Result rules(const Input &in)
         && !std::isnan(in.busiest) && in.busiest < kNotBusy
         && (std::isnan(in.gpuUtilization) || in.gpuUtilization < kGpuUtilCapMax)) {
         r.verdict = Verdict::Cap;
+        r.gpuUnattributed = !in.gpuAttributed && !std::isnan(in.gpuUtilization);
         r.rule = "steady frame times with neither the GPU nor a thread busy";
         return r;
     }
@@ -133,6 +136,8 @@ Result rules(const Input &in)
 Result classify(const Input &in)
 {
     Result r = rules(in);
+    if (r.gpuUnattributed)
+        r.certain = false;
     const bool cpu = r.verdict == Verdict::Cpu || r.verdict == Verdict::CpuAll || r.verdict == Verdict::Contention;
     r.throttled = cpu && in.cpuThrottled;
     r.powerLimited = cpu && in.cpuPowerLimited;

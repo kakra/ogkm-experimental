@@ -133,6 +133,36 @@ private slots:
         QCOMPARE(int(classify(in).verdict), int(Verdict::Cap));
     }
 
+    // The driver's figures of a GPU that may not be the application's
+    // (the busiest of several): the verdict stands, as a guess. The GPU
+    // time the layer measured is the application's own and stays sure.
+    void driverFiguresOfAnotherGpuAreAGuess()
+    {
+        Input in = base();
+        in.vsync = false;
+        in.gpuShare = 0.68;
+        in.jitter = 1.05;
+        in.busiest = 60;
+        in.gpuUtilization = 0.98;
+        in.gpuAttributed = false;
+        Result r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Gpu));
+        QVERIFY(r.gpuUnattributed);
+        QVERIFY(!r.certain);
+        in.gpuShare = 0.95;
+        in.gpuClockShare = 1.0;
+        r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Gpu));
+        QVERIFY(!r.gpuUnattributed);
+        QVERIFY(r.certain);
+        // A low clock of a GPU that may be another: a cap, as a guess.
+        in.gpuClockShare = 0.5;
+        r = classify(in);
+        QCOMPARE(int(r.verdict), int(Verdict::Cap));
+        QVERIFY(r.gpuUnattributed);
+        QVERIFY(!r.certain);
+    }
+
     void cpuLimitedNamesTheThread()
     {
         Input in = base();

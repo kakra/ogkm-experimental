@@ -49,6 +49,9 @@ public:
         double share = NAN;     // over the highest, NaN unknown
         bool limited = false;   // held back by its driver
         double utilization = NAN;   // busy by its driver, 0..1, NaN unknown
+        // Of the GPU the selected application renders on; false when that
+        // one is not known and these are the busiest GPU's.
+        bool attributed = true;
     };
     void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu, const GpuClock &gpu);
     void sample(int64_t now_ns, int64_t interval_ns, const CpuSensors::Sample &cpu)

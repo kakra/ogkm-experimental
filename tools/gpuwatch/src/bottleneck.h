@@ -99,12 +99,19 @@ struct Input
     // (power, temperature, current).
     double gpuClockShare = NAN;
     bool gpuClockLimited = false;
+    // Whether gpuUtilization and the clock are of the GPU the application
+    // renders on; false when it is not known which one that is, and they
+    // are of the busiest GPU.
+    bool gpuAttributed = true;
 };
 
 struct Result
 {
     Verdict verdict = Verdict::None;
     bool certain = true;        // false: a rule could not be checked (no GPU time)
+    // The verdict rests on the driver's figures of a GPU that may not be
+    // the application's (Input::gpuAttributed false); certain is false then.
+    bool gpuUnattributed = false;
     std::string thread;         // for Cpu and Contention
     bool systemWide = false;    // Io: from the system's pressure, not the cgroup's
     int backgroundThreads = 0;  // Cap: busy threads beside the capped frames
