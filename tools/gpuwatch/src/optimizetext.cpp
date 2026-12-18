@@ -4,6 +4,8 @@
 #include <QCoreApplication>
 #include <QStringList>
 
+#include "frameclients.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -36,6 +38,13 @@ QString num(double v, int decimals = 0)
 QString percent(double share)
 {
     return std::isnan(share) ? QStringLiteral("–") : QStringLiteral("%1 %").arg(std::lround(share * 100));
+}
+
+// "60", "164.97": whole where it is close to it.
+QString hz(double v)
+{
+    const double whole = std::round(v);
+    return std::abs(v - whole) < 0.05 ? num(whole) : num(v, 2);
 }
 
 QString gib(uint64_t bytes)
@@ -297,10 +306,16 @@ QString html(const Input &in)
 
     // The status line and what it rests on.
     QString target;
-    if (!std::isnan(s.targetFps))
-        target = tr(", target %1 fps%2").arg(num(s.targetFps), !std::isnan(s.capFps) && s.targetFps == s.capFps
-                                                                    ? tr(" (the frame cap)")
-                                                                    : QString());
+    if (!std::isnan(s.targetFps)) {
+        QString why;
+        if (s.targetIsCap)
+            why = tr(" (the frame cap)");
+        else if (in.presentMode >= 0 && FrameClient::vsyncMode(uint32_t(in.presentMode)))
+            why = tr(" (vsync at %1 Hz)").arg(hz(s.display.refreshHz));
+        else
+            why = tr(" (the refresh rate)");
+        target = tr(", target %1 fps%2").arg(num(s.targetFps), why);
+    }
     QString status = statusText(s.status);
     if (s.status == optimize::Status::Smooth && s.overall.gpuShareMedian >= optimize::kNoRoomGpu)
         status += tr(" · GPU at its limit");

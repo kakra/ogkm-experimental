@@ -210,6 +210,7 @@ struct Summary
     // settings may go higher only where no thread came near the limit.
     double busiestP95 = NAN;
     double targetFps = NAN;         // the cap, else the refresh rate
+    bool targetIsCap = false;       // the cap, below the refresh rate
     bool targetHeld = false;
     // Over all samples with frames: GPU, VRAM, the GPU's power and
     // thermal limit (powerShare, thermalShare of all of them).

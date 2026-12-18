@@ -28,6 +28,8 @@ struct Input
     // "DP-2, 3840×2160 at 60.00 Hz, VRR off", or why it is not known.
     std::string output;
     bool outputKnown = false;
+    // The main swapchain's VkPresentModeKHR, -1 unknown: FIFO is vsync.
+    int presentMode = -1;
     // Processes holding VRAM besides the application, the most first;
     // holdersKnown false where the driver does not report them.
     std::vector<std::pair<std::string, uint64_t>> vramHolders;

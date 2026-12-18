@@ -87,6 +87,8 @@ private slots:
         QVERIFY(sum.status == Status::Smooth);
         QVERIFY(sum.targetHeld);
         QCOMPARE(sum.targetFps, 60.0);
+        // Capped at the refresh rate: vsync, the refresh rate is the target.
+        QVERIFY(!sum.targetIsCap);
         QCOMPARE(sum.frames, int64_t(600));
     }
 
@@ -368,6 +370,7 @@ private slots:
         const Summary sum = analyze(v, display60());
         QCOMPARE(sum.capFps, 50.0);
         QCOMPARE(sum.targetFps, 50.0);
+        QVERIFY(sum.targetIsCap);
         QVERIFY(sum.targetHeld);
     }
 

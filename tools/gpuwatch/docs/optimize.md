@@ -15,7 +15,10 @@ experimental, and follows the same application choice. Its first line
 says how the run goes: *not smooth* (a high problem), *tight* (a medium
 problem, or the target frame rate missed) or *smooth*, with the time
 with frames, the median frame rate, the rate held 95 % of the time and
-the target; a smooth run with the GPU busy for at least 85 % of the
+the target and where it comes from: "the frame cap" for a cap below
+the refresh rate, "vsync at 60 Hz" where the main swapchain's present
+mode waits for the vertical blank (FIFO, FIFO relaxed), else "the
+refresh rate"; a smooth run with the GPU busy for at least 85 % of the
 frame time adds "GPU at its limit". Under it the output the game
 presents on and, once, a hint
 to read the options as typical rather than measured.

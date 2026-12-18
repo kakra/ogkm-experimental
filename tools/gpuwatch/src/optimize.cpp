@@ -255,8 +255,10 @@ Summary analyze(const std::vector<Sample> &samples, const Display &display)
         sum.capFps = 1000.0 / capMs;
     sum.targetFps = display.refreshHz;
     if (!std::isnan(sum.capFps)
-        && (std::isnan(sum.targetFps) || sum.capFps < sum.targetFps * (1 - kCapBelowRefresh)))
+        && (std::isnan(sum.targetFps) || sum.capFps < sum.targetFps * (1 - kCapBelowRefresh))) {
         sum.targetFps = sum.capFps;
+        sum.targetIsCap = true;
+    }
     sum.targetHeld = !std::isnan(sum.targetFps) && sum.medianFps >= kTargetHeld * sum.targetFps;
     sum.overall = figuresOf(std::string(), used, sum.ns);
 

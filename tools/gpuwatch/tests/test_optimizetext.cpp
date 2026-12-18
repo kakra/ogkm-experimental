@@ -127,6 +127,11 @@ private slots:
         in.summary = analyze(v, Display{60, 0});
         const QString html = optimizetext::html(in);
         QVERIFY(html.contains(QStringLiteral("Smooth · GPU at its limit")));
+        // Held at the refresh rate, which FIFO waits for: vsync, not a
+        // frame cap.
+        QVERIFY(html.contains(QStringLiteral("target 60 fps (the refresh rate)")));
+        in.presentMode = 2;     // VK_PRESENT_MODE_FIFO_KHR
+        QVERIFY(optimizetext::html(in).contains(QStringLiteral("target 60 fps (vsync at 60 Hz)")));
         QVERIFY(!html.contains(QStringLiteral("GPU-bound")));
         QVERIFY(html.contains(QStringLiteral("No headroom: GPU busy for 89 % of the frame time (98 % by its "
                                              "driver), at its power limit 30 % of the time, VRAM up to 10.9 of "
@@ -159,6 +164,11 @@ private slots:
         const QString html = optimizetext::html(in);
         QVERIFY(html.contains(QStringLiteral("Stutter")));
         QVERIFY(html.contains(QStringLiteral("Frame cap at 36 fps")));
+        // A cap below the refresh rate is the frame cap.
+        optimizetext::Input capped;
+        capped.summary = analyze(run(240, Verdict::Cap), Display{144, 0});
+        capped.presentMode = 2;
+        QVERIFY(optimizetext::html(capped).contains(QStringLiteral("target 60 fps (the frame cap)")));
         QVERIFY(html.contains(QStringLiteral("few for fast games")));
     }
 

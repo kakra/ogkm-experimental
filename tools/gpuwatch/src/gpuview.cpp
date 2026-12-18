@@ -5036,6 +5036,7 @@ void GpuView::updateOptimize(const FrameClient *c, int64_t now)
             WindowOutputs::of(m_recorder->display())->ask(c->pid);
         in.outputKnown = m.index >= 0;
         in.output = in.outputKnown ? display::describe(outputs, m) + " (" + m.reason + ")" : m.reason;
+        in.presentMode = int(c->presentMode);
         catalog::Context &ctx = in.context;
         ctx.width = c->width;
         ctx.height = c->height;
