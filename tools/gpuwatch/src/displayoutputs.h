@@ -99,19 +99,29 @@ Snapshot outputs(const std::vector<Card> &cards);
 // Which output an application presents on, by the rules in this order:
 // the one output with VRR on (the compositor switches it on for a
 // fullscreen game), the one output whose mode is the swapchain's size,
-// the only output there is. None where these leave a choice or nothing.
+// the outputs of its size (or, with none of its size, all of them) when
+// they share the refresh rate and VRR state (Alike: the target is the
+// same on each, index the first of them), the only output there is.
+// None where these leave a choice or nothing.
 struct Match
 {
     int index = -1;             // into Snapshot::outputs, -1 unknown
-    enum class By { None, Vrr, Size, Only } by = By::None;
+    enum class By { None, Vrr, Size, Alike, Only } by = By::None;
+    // Alike: all of them, index the first.
+    std::vector<int> alike;
     // Why it is that one, or why none: for a tooltip.
     std::string reason;
 };
+// Refresh rates this close (relative) count as the same for Alike.
+constexpr double kAlikeRefresh = 0.005;
 Match match(const Snapshot &snapshot, uint32_t width, uint32_t height);
 
 // "DP-1, 2560×1440 at 164.97 Hz, VRR on" ("VRR off", "no VRR", "VRR
 // unknown"), for tooltips.
 std::string describe(const Output &output);
+// The matched output described, "DP-2 or DP-3, 3840×2160 at 60.00 Hz,
+// VRR off" for alike ones; "" where none matched.
+std::string describe(const Snapshot &snapshot, const Match &match);
 
 // Reads the outputs in a thread of its own, every kPeriodNs: they change
 // rarely (a mode set, VRR switched as a game goes fullscreen), and a

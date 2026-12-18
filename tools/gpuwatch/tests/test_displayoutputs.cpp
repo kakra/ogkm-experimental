@@ -147,6 +147,38 @@ private slots:
         QCOMPARE(m.index, -1);
     }
 
+    void outputsThatRunAlikeGiveTheTarget()
+    {
+        // Two 4K outputs at 60.000 and 59.997 Hz, both VRR-capable with
+        // VRR off: either way the target is 60 Hz.
+        Card card = twoMonitors(0);
+        card.crtcs[0].mode = uhd60();
+        Mode slower = uhd60();
+        slower.clockKHz = 593970;
+        card.crtcs[1].mode = slower;
+        card.connectors[1].props = {{"vrr_capable", 1}};
+        const Snapshot s = outputs({card});
+        Match m = match(s, 3840, 2160);
+        QCOMPARE(m.index, 0);
+        QVERIFY(m.by == Match::By::Alike);
+        QCOMPARE(m.alike, (std::vector<int>{0, 1}));
+        QCOMPARE(m.reason, std::string("DP-1 and HDMI-A-2 run at the swapchain's size alike: the target is the "
+                                       "same on each"));
+        QCOMPARE(describe(s, m), std::string("DP-1 or HDMI-A-2, 3840×2160 at 60.00 Hz, VRR off"));
+        // A window of neither size: all outputs alike will do as well.
+        m = match(s, 1920, 1080);
+        QVERIFY(m.by == Match::By::Alike);
+        // Not alike once one has VRR capability the other lacks.
+        card.connectors[1].props = {{"vrr_capable", 0}};
+        m = match(outputs({card}), 3840, 2160);
+        QCOMPARE(m.index, -1);
+        // Nor at another refresh rate.
+        card.connectors[1].props = {{"vrr_capable", 1}};
+        card.crtcs[1].mode.clockKHz = 297000;
+        m = match(outputs({card}), 3840, 2160);
+        QCOMPARE(m.index, -1);
+    }
+
     void aSingleOutputIsTheGames()
     {
         Card card = twoMonitors(0);

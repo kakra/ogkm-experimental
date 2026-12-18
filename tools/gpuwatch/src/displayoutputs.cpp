@@ -110,6 +110,32 @@ Match match(const Snapshot &snapshot, uint32_t width, uint32_t height)
         m.reason = outs[size_t(m.index)].name + " runs at the swapchain's size, " + size(outs[size_t(m.index)]);
         return m;
     }
+    // Several candidates that run alike: the target does not depend on
+    // which one it is.
+    std::vector<int> candidates = sized;
+    if (sized.empty() && vrr.empty())
+        for (size_t i = 0; i < outs.size(); ++i)
+            candidates.push_back(int(i));
+    if (candidates.size() > 1) {
+        const Output &first = outs[size_t(candidates.front())];
+        bool same = !std::isnan(first.refreshHz);
+        for (int i : candidates) {
+            const Output &o = outs[size_t(i)];
+            same = same && std::abs(o.refreshHz / first.refreshHz - 1) <= kAlikeRefresh
+                   && o.vrrCapable == first.vrrCapable && o.vrrEnabled == first.vrrEnabled;
+        }
+        if (same) {
+            m.index = candidates.front();
+            m.by = Match::By::Alike;
+            m.alike = candidates;
+            std::string names;
+            for (size_t k = 0; k < candidates.size(); ++k)
+                names += (k == 0 ? "" : k + 1 == candidates.size() ? " and " : ", ") + outs[size_t(candidates[k])].name;
+            m.reason = names + (sized.empty() ? " run" : " run at the swapchain's size")
+                       + " alike: the target is the same on each";
+            return m;
+        }
+    }
     if (outs.size() == 1) {
         m.index = 0;
         m.by = Match::By::Only;
@@ -145,6 +171,19 @@ std::string describe(const Output &o)
     else
         s += ", VRR unknown";
     return s;
+}
+
+std::string describe(const Snapshot &snapshot, const Match &m)
+{
+    if (m.index < 0 || size_t(m.index) >= snapshot.outputs.size())
+        return std::string();
+    const std::string one = describe(snapshot.outputs[size_t(m.index)]);
+    if (m.by != Match::By::Alike)
+        return one;
+    std::string names;
+    for (size_t k = 0; k < m.alike.size(); ++k)
+        names += (k == 0 ? "" : " or ") + snapshot.outputs[size_t(m.alike[k])].name;
+    return names + one.substr(snapshot.outputs[size_t(m.index)].name.size());
 }
 
 #ifdef GPUWATCH_LIBDRM

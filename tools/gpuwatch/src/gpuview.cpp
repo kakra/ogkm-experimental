@@ -4515,8 +4515,7 @@ QString GpuView::outputText(const FrameClient &client) const
     if (m.index < 0)
         return tr("Output: unknown (%1)").arg(QString::fromStdString(m.reason));
     return tr("Output: %1 (%2)")
-        .arg(QString::fromStdString(display::describe(outputs.outputs[size_t(m.index)])),
-             QString::fromStdString(m.reason));
+        .arg(QString::fromStdString(display::describe(outputs, m)), QString::fromStdString(m.reason));
 }
 
 QComboBox *GpuView::newClientBox(QWidget *parent)
@@ -5031,8 +5030,7 @@ void GpuView::updateOptimize(const FrameClient *c, int64_t now)
         const display::Snapshot outputs = m_recorder->display().latest();
         const display::Match m = display::match(outputs, c->width, c->height);
         in.outputKnown = m.index >= 0;
-        in.output = in.outputKnown ? display::describe(outputs.outputs[size_t(m.index)]) + " (" + m.reason + ")"
-                                   : m.reason;
+        in.output = in.outputKnown ? display::describe(outputs, m) + " (" + m.reason + ")" : m.reason;
         catalog::Context &ctx = in.context;
         ctx.width = c->width;
         ctx.height = c->height;

@@ -324,7 +324,12 @@ to the group `video` on most systems, or the session's ACL gives access.
 
 The output an application presents on is, in this order: the one
 output with VRR on, the one whose mode has the swapchain's size, the
-only output there is; else it is unknown. The tooltip of the Frames
+only output there is; else it is unknown. Where several outputs have
+the swapchain's size (or, with none of its size and none with VRR on,
+all of them) and they share the refresh rate (within 0.5 %) and the VRR
+state, it does not matter which one it is: the target is the same, and
+gpuwatch names them together ("DP-2 or DP-3, 3840×2160 at 60.00 Hz, VRR
+off"). The tooltip of the Frames
 page's application choice names the output with its refresh rate and
 VRR state and why it is that one, or why none could be told.
 
