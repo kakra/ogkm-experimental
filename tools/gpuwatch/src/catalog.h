@@ -117,5 +117,10 @@ struct Cap
     bool divisor = false;       // a divisor of the refresh rate (no VRR)
 };
 Cap frameCap(double lowFps, double refreshHz, int vrr, double below = NAN, double floor = kCapFloor);
+// With VRR at its ceiling (optimize::id::VrrCeiling): kVrrMargin below
+// the refresh rate in whole fps (57 at 60 Hz, 162 at 164.97 Hz), so the
+// frames stay in VRR's range; NaN without a refresh rate. Never below
+// the floor: the refresh rate itself was held.
+Cap ceilingCap(double refreshHz);
 
 } // namespace catalog

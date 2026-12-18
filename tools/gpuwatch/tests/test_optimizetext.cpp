@@ -155,6 +155,23 @@ private slots:
                                              "12.0 GiB.")));
     }
 
+    void vrrAtItsCeilingSuggestsACapBelowIt()
+    {
+        // The test system's Cyberpunk 2077 run: 60 fps on a 60 Hz output
+        // with VRR on and FIFO.
+        const catalog::Catalog cat = fromFile();
+        optimizetext::Input in;
+        in.catalog = &cat;
+        in.summary = analyze(run(240, Verdict::Cap), Display{60, 1, true});
+        in.presentMode = 2;
+        const QString html = optimizetext::html(in);
+        QVERIFY(html.contains(QStringLiteral("VRR at its ceiling")));
+        QVERIFY(html.indexOf(QStringLiteral(">Notes<")) < html.indexOf(QStringLiteral("[vrr-ceiling]")));
+        QVERIFY(html.contains(QStringLiteral("Frame cap at 57 fps, 3 below the refresh rate")));
+        QVERIFY(!html.contains(QStringLiteral("few for fast games")));
+        QVERIFY(html.contains(QStringLiteral("(untried)")));
+    }
+
     void aClockSourceOtherThanTheTscIsANote()
     {
         optimizetext::Input in;

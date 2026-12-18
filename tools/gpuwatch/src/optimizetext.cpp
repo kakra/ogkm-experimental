@@ -112,6 +112,10 @@ QString figures(const Finding &f, const Input &in)
                           .arg(c.second);
         if (!causes.isEmpty())
             parts << tr("at: %1").arg(causes.join(QStringLiteral(", ")));
+    } else if (f.id == id::VrrCeiling) {
+        parts << tr("VRR on, FIFO, within 1 fps of %1 Hz: the frames switch between VRR and vsync, and motion can "
+                    "look uneven while the frame times stay smooth")
+                     .arg(hz(in.summary.display.refreshHz));
     } else if (f.id == id::UnsteadyCap) {
         parts << tr("cap %1 fps, P95 %2 × the median").arg(num(g.capFps), num(g.jitterMedian, 2));
     }
@@ -166,7 +170,9 @@ QString option(const catalog::Option &o, const std::string &text, const Input &i
     if (o.frameCap) {
         const optimize::Summary &s = in.summary;
         const double below = finding == id::UnsteadyCap ? s.capFps : NAN;
-        const catalog::Cap cap = catalog::frameCap(s.lowFps, s.display.refreshHz, s.display.vrr, below);
+        const catalog::Cap cap = finding == id::VrrCeiling
+                                     ? catalog::ceilingCap(s.display.refreshHz)
+                                     : catalog::frameCap(s.lowFps, s.display.refreshHz, s.display.vrr, below);
         if (std::isnan(cap.fps))
             return QString();
         const double rounded = std::round(cap.fps);
@@ -344,6 +350,7 @@ QString title(const std::string &fid)
         {id::HeadroomGpu, "GPU has room"},
         {id::HeadroomVram, "VRAM has room"},
         {id::UnsteadyCap, "Frame cap does not hold"},
+        {id::VrrCeiling, "VRR at its ceiling"},
     };
     for (const auto &t : titles)
         if (fid == t.first)

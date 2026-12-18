@@ -106,6 +106,7 @@ optimize::Display Recorder::displayFor(const FrameClient &client) const
         d.refreshHz = o.refreshHz;
         d.vrr = o.vrrEnabled;
     }
+    d.fifo = FrameClient::vsyncMode(client.presentMode);
     return d;
 }
 

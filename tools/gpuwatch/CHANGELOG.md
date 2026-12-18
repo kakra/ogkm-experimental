@@ -8,7 +8,7 @@ were pushed to the repository, the newest first, and those not pushed
 yet under Unreleased. The day of the first section, when this file was
 written, also covers everything gpuwatch had before.
 
-## [Unreleased]
+## 2026-12-21
 
 ### Added
 
@@ -26,8 +26,8 @@ written, also covers everything gpuwatch had before.
   its end the page says there is no headroom. Each option shows once,
   under the first finding it helps, at most four per finding. A note
   says when the kernel's clock source is not the TSC, which makes the
-  timers of Wine and Proton coarse.
-
+  timers of Wine and Proton coarse, and when a game with FIFO runs at
+  the ceiling of VRR, with a frame cap 3 fps below the refresh rate.
 - gpuwatch reads the display outputs from DRM (libdrm, `/dev/dri/card*`
   read-only, without becoming DRM master): each active output's mode,
   its exact refresh rate, whether its monitor can do VRR and whether VRR
@@ -37,7 +37,6 @@ written, also covers everything gpuwatch had before.
   names it in the
   tooltip of the Frames page's application choice. Without libdrm or
   read access the values stay unknown and the tooltip says why.
-
 - The Vulkan layer reports the colour space of a swapchain beside its
   size, present mode and format (frame data protocol version 2). The
   application choice of the Frames page names a colour space other than
@@ -46,12 +45,27 @@ written, also covers everything gpuwatch had before.
   these values go on without a gap. Applications that run with the
   layer of version 1 have to be restarted.
 
+### Changed
+
+- Of an application that presents on several swapchains, the main one
+  is the one with the most presents in the last second (of equals the
+  larger), not the one with the most frames in each sample: a second,
+  small swapchain no longer takes over for a sample. The tooltip of
+  the application choice lists the others as not counted.
+- The Vulkan layer's manifest declares API version 1.4: the loader no
+  longer warns that the layer is older than an application that asks
+  for Vulkan 1.4. The layer hooks only entry points that exist before
+  1.4 and passes everything else through.
+
+## 2026-12-17
+
+### Added
+
 - The bottleneck verdict notes "· VRAM full" while the video memory of
   the GPU the application renders on is full: with the ogkm series when
   the driver refused a VRAM allocation in the last 2 s, with other
   drivers at 97 % used. A game whose data overflows into system memory
   and swaps shows "I/O / memory stalls · VRAM full".
-
 - The Bottleneck page's thread table has a Busiest column: the share of
   the last 30 s with frames in which a thread was the busiest of the
   application at 90 % of a core or more, so what limited the frames.
@@ -67,6 +81,21 @@ written, also covers everything gpuwatch had before.
   the driver has `VK_EXT_pci_bus_info`. The file layout stays compatible
   in both directions; a flag tells whether the fields are written.
 
+### Changed
+
+- The README is short now: what gpuwatch is, a quick start and a
+  paragraph per topic with a link to its page under `docs/` (features,
+  data sources, clock event reasons, frame data, bottleneck, building,
+  usage, performance, compatibility and limitations). A new page states
+  gpuwatch's goals and scope, among them the systems it targets (one or
+  two GPUs, one NUMA node) and how it handles others.
+- The Memory page's Usage table is split into the groups System, GPU and
+  NVIDIA driver, stacked in one table with their figures in the same
+  columns, each under its heading. The NVIDIA driver's group folds away
+  with a click on its heading, and stays folded at the next start. The
+  rows VRAM total and RAM total are gone: they never change, and the
+  Memory card's header shows both.
+
 ### Fixed
 
 - A GPU busy for 75 to 90 % of the frame time while its driver holds the
@@ -74,17 +103,14 @@ written, also covers everything gpuwatch had before.
   Unclear: Horizon Zero Dawn at 4K under a power cap had no verdict for
   minutes. A GPU verdict also names such a limit ("GPU · power limit",
   "· thermal limit", "· power and thermal limit").
-
 - The I/O / memory stalls verdict also takes a median frame time of
   100 ms or more as a sign that the stalls hit the frames. At a few
   frames a second every frame is slow, so none was twice the median.
-
 - The I/O / memory stalls verdict counts the major page faults of all
   threads of the application, not only of the 16 busiest: a thread that
   waits for pages from disk uses little CPU time and was rarely among
   them, so a game thrashing its memory (100 000 faults a second
   system-wide) showed 0 to 9 a second and got "Unclear".
-
 - The screenshot button keeps its camera icon: after a while it could
   show a filled frame instead. The header's theme icons were tinted once
   into pixmaps at the device pixel ratio of that moment, at 16 to 32 px;
@@ -115,33 +141,6 @@ written, also covers everything gpuwatch had before.
 - A failed read of `/proc/vmstat` no longer shows a huge rate of
   compaction stalls or THP fallbacks for the next 10 s; the figures show
   "–" for that sample and continue from the last good reading.
-
-### Changed
-
-- Of an application that presents on several swapchains, the main one
-  is the one with the most presents in the last second (of equals the
-  larger), not the one with the most frames in each sample: a second,
-  small swapchain no longer takes over for a sample. The tooltip of
-  the application choice lists the others as not counted.
-
-- The README is short now: what gpuwatch is, a quick start and a
-  paragraph per topic with a link to its page under `docs/` (features,
-  data sources, clock event reasons, frame data, bottleneck, building,
-  usage, performance, compatibility and limitations). A new page states
-  gpuwatch's goals and scope, among them the systems it targets (one or
-  two GPUs, one NUMA node) and how it handles others.
-
-- The Memory page's Usage table is split into the groups System, GPU and
-  NVIDIA driver, stacked in one table with their figures in the same
-  columns, each under its heading. The NVIDIA driver's group folds away
-  with a click on its heading, and stays folded at the next start. The
-  rows VRAM total and RAM total are gone: they never change, and the
-  Memory card's header shows both.
-
-- The Vulkan layer's manifest declares API version 1.4: the loader no
-  longer warns that the layer is older than an application that asks
-  for Vulkan 1.4. The layer hooks only entry points that exist before
-  1.4 and passes everything else through.
 
 ## 2026-12-16
 

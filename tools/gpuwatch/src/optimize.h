@@ -129,6 +129,7 @@ constexpr const char *Stutter = "stutter";
 constexpr const char *HeadroomGpu = "headroom-gpu";
 constexpr const char *HeadroomVram = "headroom-vram";
 constexpr const char *UnsteadyCap = "unsteady-cap";
+constexpr const char *VrrCeiling = "vrr-ceiling";
 } // namespace id
 
 // Problems are in the impact groups; headroom ("may go higher") and
@@ -188,12 +189,23 @@ struct Finding
 
 // What the frames should reach: the refresh rate of the output the
 // application presents on, NaN unknown; whether VRR is on there (1),
-// off (0) or unknown (-1).
+// off (0) or unknown (-1); whether the main swapchain waits for the
+// vertical blank (FIFO, FIFO relaxed).
 struct Display
 {
     double refreshHz = NAN;
     int vrr = -1;
+    bool fifo = false;
 };
+
+// VRR at its ceiling: VRR on, FIFO, and the frame rate within this many
+// fps of the refresh rate for at least this share of the time. There the
+// frames switch between VRR and vsync, the queue depth changes and the
+// game's time step stops matching when its frames appear: motion looks
+// uneven while the frame times stay smooth (an explanation from how
+// FIFO and VRR work, not measured).
+constexpr double kVrrCeilingFps = 1;
+constexpr double kVrrCeilingShare = 0.50;
 
 enum class Status { NoFrames, Smooth, Tight, NotSmooth };
 

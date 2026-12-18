@@ -73,7 +73,8 @@ private slots:
             optimize::id::GpuPower,    optimize::id::GpuThermal,   optimize::id::CpuThread,
             optimize::id::CpuAll,      optimize::id::CpuOther,     optimize::id::CpuThrottled,
             optimize::id::RamStalls,   optimize::id::IoStalls,     optimize::id::Stutter,
-            optimize::id::HeadroomGpu, optimize::id::HeadroomVram, optimize::id::UnsteadyCap};
+            optimize::id::HeadroomGpu, optimize::id::HeadroomVram, optimize::id::UnsteadyCap,
+            optimize::id::VrrCeiling};
         std::set<std::string> seen;
         for (const Option &o : c.options) {
             QVERIFY2(seen.insert(o.id).second, o.id.c_str());
@@ -258,6 +259,15 @@ private slots:
         QCOMPARE(cap.fps, 45.0);
         QVERIFY(cap.belowFloor);
         QVERIFY(!cap.divisor);
+    }
+
+    void aCapBelowTheVrrCeiling()
+    {
+        QCOMPARE(ceilingCap(60).fps, 57.0);
+        QCOMPARE(ceilingCap(59.997).fps, 57.0);
+        QCOMPARE(ceilingCap(164.97).fps, 162.0);
+        QVERIFY(!ceilingCap(60).belowFloor);
+        QVERIFY(std::isnan(ceilingCap(NAN).fps));
     }
 
     void aCapThatDoesNotHoldGoesOneStepLower()

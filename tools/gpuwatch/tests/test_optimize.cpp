@@ -424,6 +424,32 @@ private slots:
         QCOMPARE(f->spikeShare, 1.0);
     }
 
+    void vrrAtItsCeilingWithFifo()
+    {
+        // 60 fps on a 60 Hz output with VRR on and FIFO.
+        std::vector<Sample> v;
+        append(v, 60, [](Sample &) {});
+        append(v, 40, [](Sample &s) { s.frameMs = 1000.0 / 50; });
+        Display d = display60(1);
+        d.fifo = true;
+        Summary sum = analyze(v, d);
+        const Finding *f = sum.find(id::VrrCeiling);
+        QVERIFY(f);
+        QVERIFY(f->kind == Kind::Note);
+        QCOMPARE(f->timeShare, 0.6);
+        QVERIFY(sum.status == Status::Smooth || sum.status == Status::Tight);
+        // Not without VRR, not without FIFO, not below the ceiling.
+        QVERIFY(!analyze(v, Display{60, 0, true}).find(id::VrrCeiling));
+        QVERIFY(!analyze(v, Display{60, 1, false}).find(id::VrrCeiling));
+        std::vector<Sample> slower;
+        append(slower, 100, [](Sample &s) { s.frameMs = 1000.0 / 58.5; });
+        QVERIFY(!analyze(slower, d).find(id::VrrCeiling));
+        // Within 1 fps of it counts.
+        std::vector<Sample> near;
+        append(near, 100, [](Sample &s) { s.frameMs = 1000.0 / 59.2; });
+        QVERIFY(analyze(near, d).find(id::VrrCeiling));
+    }
+
     void missingTheTargetIsTight()
     {
         // Unclear at 45 fps on 60 Hz: no finding, but not smooth either.

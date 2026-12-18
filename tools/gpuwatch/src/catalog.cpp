@@ -272,4 +272,15 @@ Cap frameCap(double lowFps, double refreshHz, int vrr, double below, double floo
     return cap;
 }
 
+Cap ceilingCap(double refreshHz)
+{
+    Cap cap;
+    if (!(refreshHz > 0))
+        return cap;
+    cap.fps = std::floor(refreshHz + 0.05) - kVrrMargin;
+    if (!(cap.fps >= kCapMin - 0.5))
+        cap.fps = NAN;
+    return cap;
+}
+
 } // namespace catalog

@@ -86,6 +86,7 @@ Over a window only:
 | `stutter` | at least one spike a minute (and 5 in the window); its figures list the spikes by the finding they count for |
 | `headroom-gpu` | for at least 80 % of the time the frames were capped or CPU-bound with the GPU below 60 % of the frame time and below 70 % busy by its driver, and GPU-bound for less than 5 % |
 | `headroom-vram` | VRAM never above 80 % and no refusal in the window |
+| `vrr-ceiling` | VRR is on for the output, the main swapchain presents with FIFO, and the frame rate is within 1 fps of the refresh rate for at least half of the time. There the frames switch between VRR and vsync, the queue depth changes, and the game's time step stops matching the moment its frames appear: motion can look uneven while the frame times stay smooth. That is how FIFO and VRR work, not a measurement. Its option is a frame cap 3 fps below the refresh rate (57 at 60 Hz), marked untried. A note. |
 
 Headroom needs at least 60 s with frames, so a quiet scene does not
 invite raising settings.
@@ -101,8 +102,9 @@ spikes, *medium* from 15 % or 20 %, *low* from 5 % or 10 %; below that
 it is left out. Spike shares count from 5 spikes in the window on.
 Stutter goes by its rate: high from 12 spikes a minute, medium from 4,
 low from 1. Headroom (`headroom-*`) and notes (`vram-tight`,
-`cpu-throttled`, `cpu-other`: hardware, cooling, background, early
-warnings) are sections of their own and are never high.
+`cpu-throttled`, `cpu-other`, `vrr-ceiling`, `clock-source`: hardware,
+cooling, background, the display's pacing, early warnings) are sections
+of their own and do not decide the status.
 
 **Target.** The frames should reach the refresh rate of the output the
 application presents on (see [Data sources](data-sources.md)); with an

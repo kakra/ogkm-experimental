@@ -456,6 +456,22 @@
       "frameCap": true
     },
     {
+      "id": "vrr-ceiling-cap",
+      "text": "Frame cap at {fps} fps, 3 below the refresh rate, so VRR keeps the frames: the game's limiter, else fps_limit of MangoHud or dxgi.maxFrameRate of DXVK/VKD3D-Proton",
+      "affects": [
+        "GPU",
+        "CPU"
+      ],
+      "gain": 2,
+      "visual": 1,
+      "verified": false,
+      "source": "how FIFO and VRR work, not measured",
+      "findings": [
+        "vrr-ceiling"
+      ],
+      "frameCap": true
+    },
+    {
       "id": "cpu-thread-resolution",
       "text": "Resolution and upscaler do not help here: settings that load the GPU cost no frames while one thread limits",
       "note": true,

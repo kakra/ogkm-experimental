@@ -158,7 +158,7 @@ Kind kindOf(const std::string &fid)
 {
     if (fid == id::HeadroomGpu || fid == id::HeadroomVram)
         return Kind::Headroom;
-    if (fid == id::VramTight || fid == id::CpuThrottled || fid == id::CpuOther)
+    if (fid == id::VramTight || fid == id::CpuThrottled || fid == id::CpuOther || fid == id::VrrCeiling)
         return Kind::Note;
     return Kind::Problem;
 }
@@ -324,6 +324,24 @@ Summary analyze(const std::vector<Sample> &samples, const Display &display)
         all.push_back(std::move(f));
     }
 
+    // VRR at its ceiling with FIFO.
+    if (display.vrr == 1 && display.fifo && display.refreshHz > 0) {
+        int64_t ns = 0;
+        for (const Sample *s : used)
+            if (s->frameMs > 0 && 1000.0 / s->frameMs >= display.refreshHz - kVrrCeilingFps)
+                ns += s->interval_ns;
+        const double share = double(ns) / double(sum.ns);
+        if (share >= kVrrCeilingShare) {
+            Finding f;
+            f.id = id::VrrCeiling;
+            f.kind = Kind::Note;
+            f.ns = ns;
+            f.timeShare = share;
+            f.impact = impactOf(share, NAN);
+            all.push_back(std::move(f));
+        }
+    }
+
     // Headroom, over a long enough stretch only.
     if (sum.ns >= kHeadroomMinNs) {
         std::vector<const Sample *> room;
@@ -456,7 +474,7 @@ void Live::add(const Sample &sample, const Display &display)
         }
     }
     // Over the window only: on while the window's analysis has them.
-    for (const char *i : {id::Stutter, id::HeadroomGpu, id::HeadroomVram}) {
+    for (const char *i : {id::Stutter, id::HeadroomGpu, id::HeadroomVram, id::VrrCeiling}) {
         State &st = m_state[i];
         const bool there = m_summary.find(i) != nullptr;
         if (there != st.on) {
