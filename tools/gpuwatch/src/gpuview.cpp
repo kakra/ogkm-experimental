@@ -4989,7 +4989,16 @@ void GpuView::buildOptimizePage()
     m_optimizeText->setTextFormat(Qt::RichText);
     m_optimizeText->setWordWrap(true);
     m_optimizeText->setAlignment(Qt::AlignLeft | Qt::AlignTop);
-    m_optimizeText->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    m_optimizeText->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::LinksAccessibleByMouse);
+    // "N more" under a finding shows all of its options until the page
+    // is left for another application.
+    connect(m_optimizeText, &QLabel::linkActivated, this, [this](const QString &link) {
+        if (!link.startsWith(QLatin1String("more:")))
+            return;
+        m_optimizeExpanded.insert(link.mid(5).toStdString());
+        m_optimizeDrawnNs = 0;
+        updateOptimize(selectedClient(), monotonicNs());
+    });
     layout->addWidget(m_optimizeText, 1);
 
     auto *scroll = new QScrollArea(this);
@@ -5009,6 +5018,8 @@ void GpuView::updateOptimize(const FrameClient *c, int64_t now)
     // Once a second while in sight: the summary looks at up to 15 min.
     if (!shown || (!changed && m_optimizeDrawnNs && now - m_optimizeDrawnNs < 1'000'000'000LL))
         return;
+    if (changed)
+        m_optimizeExpanded.clear();
     m_optimizeSelection = m_frameRecorder->selection();
     m_optimizeDrawnNs = now;
     const bool presenting = c && !c->ended && c->presenting(now);
@@ -5069,5 +5080,6 @@ void GpuView::updateOptimize(const FrameClient *c, int64_t now)
     m_optimizeHead->setText(c ? QString::fromStdString(c->name()) + (live ? tr(" · live, last minute")
                                                                            : tr(" · summary of the recorded time"))
                               : tr("No application"));
+    in.expanded = m_optimizeExpanded;
     m_optimizeText->setText(optimizetext::html(in));
 }

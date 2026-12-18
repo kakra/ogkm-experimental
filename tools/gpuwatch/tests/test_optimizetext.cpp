@@ -75,7 +75,7 @@ private slots:
         in.outputKnown = true;
         in.holdersKnown = true;
         in.vramHolders = {{"chrome", uint64_t(1288490189)}};
-        const QString html = optimizetext::html(in);
+        QString html = optimizetext::html(in);
         QVERIFY(html.contains(QStringLiteral("Not smooth")));
         QVERIFY(html.contains(QStringLiteral("graphics preset one step lower")));
         QVERIFY(html.contains(QStringLiteral(">High<")));
@@ -84,7 +84,23 @@ private slots:
         QVERIFY(html.contains(QStringLiteral("DLSS Quality")));
         QVERIFY(html.contains(QStringLiteral("chrome 1.2 GiB")));
         QVERIFY(html.contains(QStringLiteral("target 60 fps")));
-        // The upscaler before lowering the resolution.
+        // VRAM full comes first: what takes load from VRAM alone leads
+        // its options, and those that help the GPU as well stay with it.
+        const int vram = html.indexOf(QStringLiteral("[vram-full]"));
+        const int gpu = html.indexOf(QStringLiteral("[gpu-bound]"));
+        QVERIFY(vram >= 0 && vram < gpu);
+        QVERIFY(html.indexOf(QStringLiteral("Texture quality")) < html.indexOf(QStringLiteral("DLSS Quality")));
+        QVERIFY(html.indexOf(QStringLiteral("DLSS Quality")) < gpu);
+        QCOMPARE(html.count(QStringLiteral("DLSS Quality")), 1);
+        QVERIFY(html.contains(QStringLiteral("also helps: GPU-bound")));
+        // The GPU finding shows options of its own instead, GPU ones first.
+        QVERIFY(html.indexOf(QStringLiteral("Volumetric"), gpu) > gpu);
+        // At most four each, the rest behind a link.
+        QVERIFY(html.contains(QStringLiteral("href=\"more:gpu-bound\"")));
+        // Expanded, all; the upscaler still before lowering the resolution.
+        in.expanded = {id::VramFull, id::GpuBound};
+        html = optimizetext::html(in);
+        QVERIFY(!html.contains(QStringLiteral("href=\"more:")));
         QVERIFY(html.indexOf(QStringLiteral("DLSS Quality")) < html.indexOf(QStringLiteral("Render resolution")));
     }
 
@@ -97,6 +113,7 @@ private slots:
         optimizetext::Input in;
         in.catalog = &cat;
         in.summary = analyze(v, Display{60, 0});
+        in.expanded = {id::GpuBound};
         const QString html = optimizetext::html(in);
         QVERIFY(html.contains(QStringLiteral("held at its power limit for 33 % of it")));
         QVERIFY(!html.contains(QStringLiteral("[gpu-power]")));

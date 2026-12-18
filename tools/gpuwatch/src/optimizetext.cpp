@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <set>
 
 namespace optimizetext {
@@ -186,7 +187,74 @@ QString option(const catalog::Option &o, const std::string &text, const Input &i
     return QStringLiteral("<li>%1%2</li>").arg(line, scales);
 }
 
-QString finding(const Finding &f, const Input &in, int maxOptions, bool dimmed, int64_t offNs)
+// The options of a finding, its parts' with them, each once, hints last.
+std::vector<const catalog::Option *> optionsOf(const Finding &f, const Input &in)
+{
+    std::vector<const catalog::Option *> options = catalog::forFinding(*in.catalog, f.id, in.context);
+    for (const auto &p : parts(f))
+        for (const catalog::Option *o : catalog::forFinding(*in.catalog, p.first, in.context))
+            if (std::find(options.begin(), options.end(), o) == options.end())
+                options.push_back(o);
+    std::stable_partition(options.begin(), options.end(), [](const catalog::Option *o) { return !o->note; });
+    return options;
+}
+
+// The option lines of the findings shown, in the order shown: an option
+// that applies to several of them goes to the first (the highest
+// impact) and names the others ("also helps: VRAM full"); the others
+// show their next options instead. At most max settings each, unless
+// expanded; hints do not count, and come only where hints is set.
+struct Lines
+{
+    struct Line
+    {
+        QString text;
+        QStringList also;
+    };
+    std::vector<Line> lines;
+    int more = 0;           // settings left out by the limit
+};
+
+std::map<std::string, Lines> assign(const std::vector<std::pair<const Finding *, std::pair<int, bool>>> &order,
+                                    const Input &in)
+{
+    std::map<std::string, Lines> out;
+    if (!in.catalog)
+        return out;
+    std::map<const catalog::Option *, std::pair<std::string, size_t>> owner;
+    for (const auto &[f, limits] : order) {
+        const auto [max, hints] = limits;
+        Lines &mine = out[f->id];
+        if (!mine.lines.empty() || mine.more)
+            continue;
+        int settings = 0;
+        const bool all = in.expanded.count(f->id) > 0;
+        for (const catalog::Option *o : optionsOf(*f, in)) {
+            if (o->note && !hints)
+                continue;
+            const auto taken = owner.find(o);
+            if (taken != owner.end()) {
+                if (!o->note)
+                    out[taken->second.first].lines[taken->second.second].also << title(f->id);
+                continue;
+            }
+            if (!o->note && !all && settings >= max) {
+                ++mine.more;
+                continue;
+            }
+            const QString l = option(*o, o->text, in, f->id);
+            if (l.isEmpty())
+                continue;
+            if (!o->note)
+                ++settings;
+            owner[o] = {f->id, mine.lines.size()};
+            mine.lines.push_back({l, {}});
+        }
+    }
+    return out;
+}
+
+QString finding(const Finding &f, const Input &in, const Lines *options, bool dimmed, int64_t offNs, bool holders)
 {
     QString head = QStringLiteral("<b>%1</b>").arg(title(f.id));
     if (f.id == id::CpuThread && !f.figures.thread.empty() && f.figures.threadShare >= optimize::kThreadConcentrated)
@@ -206,26 +274,18 @@ QString finding(const Finding &f, const Input &in, int maxOptions, bool dimmed, 
     out += QStringLiteral("</p>");
 
     QStringList lines;
-    if (in.catalog) {
-        int settings = 0;
-        std::vector<const catalog::Option *> options = catalog::forFinding(*in.catalog, f.id, in.context);
-        for (const auto &p : parts(f))
-            for (const catalog::Option *o : catalog::forFinding(*in.catalog, p.first, in.context))
-                if (std::find(options.begin(), options.end(), o) == options.end())
-                    options.push_back(o);
-        std::stable_partition(options.begin(), options.end(), [](const catalog::Option *o) { return !o->note; });
-        for (const catalog::Option *o : options) {
-            if (maxOptions >= 0 && !o->note && settings >= maxOptions)
-                continue;
-            if (maxOptions >= 0 && o->note)
-                continue;
-            const QString l = option(*o, o->text, in, f.id);
-            if (l.isEmpty())
-                continue;
-            if (!o->note)
-                ++settings;
-            lines << l;
+    if (options) {
+        for (const Lines::Line &l : options->lines) {
+            QString text = l.text;
+            if (!l.also.isEmpty())
+                text.insert(text.lastIndexOf(QLatin1String("</li>")),
+                            QStringLiteral(" <span style=\"color:%1\">· %2</span>")
+                                .arg(in.muted, tr("also helps: %1").arg(l.also.join(QStringLiteral(", ")))));
+            lines << text;
         }
+        if (options->more)
+            lines << QStringLiteral("<li><a href=\"more:%1\">%2</a></li>")
+                         .arg(esc(f.id), QCoreApplication::translate("Optimize", "%n more", nullptr, options->more));
     }
     if (f.id == id::VramFull || f.id == id::VramTight) {
         if (!in.vramHolders.empty()) {
@@ -233,7 +293,7 @@ QString finding(const Finding &f, const Input &in, int maxOptions, bool dimmed, 
             for (const auto &h : in.vramHolders)
                 names << tr("%1 %2 GiB").arg(esc(h.first), gib(h.second));
             lines << tr("<li>Other programs holding VRAM: %1</li>").arg(names.join(QStringLiteral(", ")));
-        } else if (!in.holdersKnown && maxOptions < 0) {
+        } else if (!in.holdersKnown && holders) {
             lines << tr("<li><span style=\"color:%1\">Which programs hold VRAM is not known: the driver does not "
                         "report it per process.</span></li>")
                          .arg(in.muted);
@@ -349,7 +409,46 @@ QString html(const Input &in)
         for (const Finding &f : s.findings)
             shown.push_back({f, false, 0});
     }
-    const int maxOptions = in.live ? kLiveOptions : -1;
+
+    // Which problems show, in the order shown: by impact (live at most
+    // kLiveProblems not dimmed), then live the ones without impact; then
+    // the notes. Their options are assigned in that order.
+    std::vector<std::vector<const Shown *>> groups(3);
+    std::vector<const Shown *> recent, noteShown;
+    int problemCount = 0;
+    const Impact impacts[] = {Impact::High, Impact::Medium, Impact::Low};
+    for (size_t g = 0; g < 3; ++g) {
+        for (const Shown &sh : shown) {
+            if (sh.finding.kind != Kind::Problem || sh.finding.impact != impacts[g])
+                continue;
+            if (in.live && !sh.dimmed && problemCount >= kLiveProblems)
+                continue;
+            if (!sh.dimmed)
+                ++problemCount;
+            groups[g].push_back(&sh);
+        }
+    }
+    for (const Shown &sh : shown) {
+        if (in.live && sh.finding.kind == Kind::Problem && sh.finding.impact == Impact::None)
+            recent.push_back(&sh);
+        if (sh.finding.kind == Kind::Note && (sh.finding.impact != Impact::None || sh.dimmed || in.live))
+            noteShown.push_back(&sh);
+    }
+    const int maxOptions = in.live ? kLiveOptions : kMaxOptions;
+    std::vector<std::pair<const Finding *, std::pair<int, bool>>> order;
+    for (const auto &g : groups)
+        for (const Shown *sh : g)
+            order.push_back({&sh->finding, {maxOptions, !in.live}});
+    for (const Shown *sh : recent)
+        order.push_back({&sh->finding, {maxOptions, !in.live}});
+    for (const Shown *sh : noteShown)
+        order.push_back({&sh->finding, {in.live ? 1 : kMaxOptions, !in.live}});
+    const std::map<std::string, Lines> assigned = assign(order, in);
+    auto render = [&](const Shown *sh) {
+        const auto it = assigned.find(sh->finding.id);
+        return finding(sh->finding, in, it == assigned.end() ? nullptr : &it->second, sh->dimmed, sh->offNs,
+                       !in.live);
+    };
 
     // Problems by impact.
     QString problems;
@@ -358,32 +457,19 @@ QString html(const Input &in)
             problems += QStringLiteral("<p>%1</p>").arg(tr("First: %1, then the targeted options below.")
                                                             .arg(esc(p->text).toLower()));
     }
-    int problemCount = 0;
-    for (Impact impact : {Impact::High, Impact::Medium, Impact::Low}) {
-        QString group;
-        for (const Shown &sh : shown) {
-            if (sh.finding.kind != Kind::Problem || sh.finding.impact != impact)
-                continue;
-            if (in.live && !sh.dimmed && problemCount >= kLiveProblems)
-                continue;
-            if (!sh.dimmed)
-                ++problemCount;
-            group += finding(sh.finding, in, maxOptions, sh.dimmed, sh.offNs);
-        }
-        if (group.isEmpty())
+    for (size_t g = 0; g < 3; ++g) {
+        if (groups[g].empty())
             continue;
-        problems += heading(impact == Impact::High ? tr("High") : impact == Impact::Medium ? tr("Medium") : tr("Low"));
-        problems += group;
+        problems += heading(g == 0 ? tr("High") : g == 1 ? tr("Medium") : tr("Low"));
+        for (const Shown *sh : groups[g])
+            problems += render(sh);
     }
     // Live: a problem whose impact the window has not given yet (none
     // there any more) is dimmed and listed last.
-    if (in.live) {
-        QString rest;
-        for (const Shown &sh : shown)
-            if (sh.finding.kind == Kind::Problem && sh.finding.impact == Impact::None)
-                rest += finding(sh.finding, in, maxOptions, sh.dimmed, sh.offNs);
-        if (!rest.isEmpty())
-            problems += heading(tr("Recent")) + rest;
+    if (!recent.empty()) {
+        problems += heading(tr("Recent"));
+        for (const Shown *sh : recent)
+            problems += render(sh);
     }
 
     // Headroom: what may go higher.
@@ -392,7 +478,7 @@ QString html(const Input &in)
     for (const Shown &sh : shown) {
         if (sh.finding.kind != Kind::Headroom)
             continue;
-        room += finding(sh.finding, in, 0, sh.dimmed, sh.offNs);
+        room += finding(sh.finding, in, nullptr, sh.dimmed, sh.offNs, false);
         if (!sh.dimmed)
             rooms.insert(sh.finding.id == id::HeadroomVram ? "VRAM" : "GPU");
     }
@@ -449,9 +535,8 @@ QString html(const Input &in)
 
     // Notes: nothing a game setting changes.
     QString notes;
-    for (const Shown &sh : shown)
-        if (sh.finding.kind == Kind::Note && (sh.finding.impact != Impact::None || sh.dimmed || in.live))
-            notes += finding(sh.finding, in, maxOptions < 0 ? -1 : 1, sh.dimmed, sh.offNs);
+    for (const Shown *sh : noteShown)
+        notes += render(sh);
     if (in.catalog) {
         QStringList lines;
         for (const catalog::Option *o : catalog::notes(*in.catalog, in.context))

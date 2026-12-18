@@ -84,9 +84,13 @@ struct Context
 };
 bool applies(const Option &o, const Context &c);
 
-// The options for a finding whose conditions hold, best value first
-// (then the larger gain, then by ID), unverified ones after the others,
-// then its hints.
+// The resource a finding is short of: "GPU", "VRAM", "CPU", or "" where
+// it is none of them (stutter, stalls, an unsteady cap).
+std::string resourceOf(const std::string &finding);
+// The options for a finding whose conditions hold: those that take load
+// from its resource alone, then those that take it among others, then
+// the rest; within each the best value first (then the larger gain,
+// then by ID). Unverified ones after the others, then its hints.
 std::vector<const Option *> forFinding(const Catalog &cat, const std::string &finding, const Context &c);
 // The options to raise where only the resources in room have room: those
 // that take load from these alone, the most visible at the least cost

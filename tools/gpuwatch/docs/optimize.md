@@ -133,10 +133,20 @@ setting and one to raise it (either may be missing: anisotropic
 filtering is never lowered), what it takes load from (GPU, VRAM, CPU),
 its typical gain and visual cost in three steps each, whether it was
 tried on the test system, its source and the findings it helps.
-Options are sorted by gain against visual cost, so "much gain, hardly
-visible" comes first; untried ones come after the others and are
-marked. Hints (shader pre-caching, closing programs, cooling) follow the
-settings of their finding; hints without one are notes.
+For a finding short of one resource (`vram-*`: VRAM, `gpu-bound`: GPU,
+CPU findings: CPU), the options that take load from that resource alone
+come first (textures for a full VRAM), then those that take it among
+others (an upscaler), then the rest. Within each, options are sorted by
+gain against visual cost, so "much gain, hardly visible" comes first;
+untried ones come after the others and are marked. Hints (shader
+pre-caching, closing programs, cooling) follow the settings of their
+finding; hints without one are notes.
+
+On the page each option shows once: one that helps several of the
+findings shown goes to the first of them (the highest impact) and
+names the others ("also helps: GPU-bound"), and they show their next
+options instead. A finding shows at most four settings (live two), the
+rest behind a link ("3 more") that shows them all.
 
 Conditions (`when`) narrow an option down: the GPU's vendor and name,
 the swapchain's height, the frame rates of the window, findings that

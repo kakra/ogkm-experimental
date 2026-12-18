@@ -7,6 +7,7 @@
 #include <QString>
 
 #include <cstdint>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,6 +38,9 @@ struct Input
     // While the verdict is other load: the busiest other processes.
     std::vector<std::string> otherLoad;
     QString muted = QStringLiteral("#888888");      // colour of dimmed text
+    // Findings whose options show in full: their "N more" link
+    // ("more:<id>") was followed.
+    std::set<std::string> expanded;
 };
 
 // "Not smooth", "Tight", "Smooth", "No frames".
@@ -46,9 +50,11 @@ QString title(const std::string &id);
 // "●●○"
 QString dots(int level);
 
-// In live mode at most this many problems with this many options each.
+// In live mode at most this many problems with this many options each;
+// in the summary this many options each. Hints do not count.
 constexpr int kLiveProblems = 3;
 constexpr int kLiveOptions = 2;
+constexpr int kMaxOptions = 4;
 
 QString html(const Input &in);
 

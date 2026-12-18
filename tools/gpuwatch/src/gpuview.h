@@ -411,6 +411,7 @@ private:
     int m_optimizeMode = -1;
     int64_t m_optimizeDrawnNs = 0;
     uint64_t m_optimizeSelection = ~0ULL;
+    std::set<std::string> m_optimizeExpanded;   // see optimizetext::Input
     int bottleneckPage() const { return m_bottleneckPageIndex; }
     int m_bottleneckPageIndex = -1;
     QWidget *m_bottleneckPage = nullptr;

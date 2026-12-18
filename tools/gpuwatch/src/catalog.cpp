@@ -179,9 +179,33 @@ std::vector<const Option *> forFinding(const Catalog &cat, const std::string &fi
             out.push_back(&o);
     }
     sortByValue(out);
+    // What takes load from the finding's resource alone first, then what
+    // takes it from that among others, then the rest; by value within.
+    const std::string res = resourceOf(finding);
+    auto rank = [&](const Option *o) {
+        if (res.empty() || !o->affects.count(res))
+            return 2;
+        return o->affects.size() == 1 ? 0 : 1;
+    };
+    std::stable_sort(out.begin(), out.end(), [&](const Option *a, const Option *b) {
+        if (a->verified != b->verified)
+            return a->verified;
+        return rank(a) < rank(b);
+    });
     // Hints after the settings.
     std::stable_partition(out.begin(), out.end(), [](const Option *o) { return !o->note; });
     return out;
+}
+
+std::string resourceOf(const std::string &finding)
+{
+    if (finding == "vram-full" || finding == "vram-tight" || finding == "headroom-vram")
+        return "VRAM";
+    if (finding == "gpu-bound" || finding == "gpu-power" || finding == "gpu-thermal" || finding == "headroom-gpu")
+        return "GPU";
+    if (finding == "cpu-thread" || finding == "cpu-all" || finding == "cpu-throttled")
+        return "CPU";
+    return std::string();
 }
 
 std::vector<const Option *> toRaise(const Catalog &cat, const std::set<std::string> &room, const Context &c)

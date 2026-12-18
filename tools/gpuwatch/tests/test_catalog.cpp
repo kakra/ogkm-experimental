@@ -125,6 +125,23 @@ private slots:
         QCOMPARE(ids(v), (std::vector<std::string>{"c", "b", "a", "d", "e"}));
     }
 
+    void sortsByTheFindingsResourceFirst()
+    {
+        const Catalog c = fromJson(R"({"format": 1, "options": [
+            {"id": "both", "text": "both", "affects": ["GPU", "VRAM"], "gain": 3, "visual": 1, "verified": true,
+             "findings": ["gpu-bound", "vram-full"]},
+            {"id": "gpu", "text": "gpu", "affects": ["GPU"], "gain": 2, "visual": 1, "verified": true,
+             "findings": ["gpu-bound", "vram-full"]},
+            {"id": "vram", "text": "vram", "affects": ["VRAM"], "gain": 2, "visual": 2, "verified": true,
+             "findings": ["gpu-bound", "vram-full"]}]})");
+        // Alone on the resource first, though of less value; then shared;
+        // then what takes load elsewhere.
+        QCOMPARE(ids(forFinding(c, "vram-full", Context())), (std::vector<std::string>{"vram", "both", "gpu"}));
+        QCOMPARE(ids(forFinding(c, "gpu-bound", Context())), (std::vector<std::string>{"gpu", "both", "vram"}));
+        // Without a resource by value alone.
+        QCOMPARE(resourceOf("stutter"), std::string());
+    }
+
     void upscalerByVendor()
     {
         const Catalog c = fromFile();
