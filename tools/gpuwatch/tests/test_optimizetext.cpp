@@ -155,6 +155,25 @@ private slots:
                                              "12.0 GiB.")));
     }
 
+    void aClockSourceOtherThanTheTscIsANote()
+    {
+        optimizetext::Input in;
+        in.summary = analyze(run(240, Verdict::Cap), Display{60, 0});
+        in.x86 = true;
+        in.clock.read = true;
+        in.clock.current = "tsc";
+        in.clock.available = {"tsc", "hpet"};
+        QVERIFY(!optimizetext::html(in).contains(QStringLiteral("clock-source")));
+        in.clock.current = "hpet";
+        QString html = optimizetext::html(in);
+        QVERIFY(html.contains(QStringLiteral("Clock source hpet, not tsc")));
+        QVERIFY(html.contains(QStringLiteral("clocksource=tsc")));
+        in.clock.available = {"hpet", "acpi_pm"};
+        html = optimizetext::html(in);
+        QVERIFY(html.contains(QStringLiteral("marked it unstable")));
+        QVERIFY(html.indexOf(QStringLiteral(">Notes<")) < html.indexOf(QStringLiteral("[clock-source]")));
+    }
+
     void aSmoothRunShowsTheRoomFirst()
     {
         const catalog::Catalog cat = fromFile();

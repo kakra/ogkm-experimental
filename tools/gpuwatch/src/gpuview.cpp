@@ -5081,5 +5081,8 @@ void GpuView::updateOptimize(const FrameClient *c, int64_t now)
                                                                            : tr(" · summary of the recorded time"))
                               : tr("No application"));
     in.expanded = m_optimizeExpanded;
+    // Once: it changes with a reboot, or the kernel giving up on the TSC.
+    static const clocksource::Info clock = clocksource::read();
+    in.clock = clock;
     m_optimizeText->setText(optimizetext::html(in));
 }

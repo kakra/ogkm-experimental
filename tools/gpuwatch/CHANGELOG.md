@@ -24,7 +24,9 @@ written, also covers everything gpuwatch had before.
   reports that per client (fdinfo). Time in which the frames held the
   target counts toward no problem, and where the GPU or VRAM is near
   its end the page says there is no headroom. Each option shows once,
-  under the first finding it helps, at most four per finding.
+  under the first finding it helps, at most four per finding. A note
+  says when the kernel's clock source is not the TSC, which makes the
+  timers of Wine and Proton coarse.
 
 - gpuwatch reads the display outputs from DRM (libdrm, `/dev/dri/card*`
   read-only, without becoming DRM master): each active output's mode,

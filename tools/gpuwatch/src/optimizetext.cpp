@@ -537,6 +537,18 @@ QString html(const Input &in)
     QString notes;
     for (const Shown *sh : noteShown)
         notes += render(sh);
+    if (const clocksource::Problem p = clocksource::problemOf(in.clock, in.x86); p != clocksource::Problem::None) {
+        QString text = tr("Timers of Wine and Proton (QueryPerformanceCounter through clock_gettime) get coarse and "
+                          "slow without the TSC, which can make motion uneven while the frame times look smooth.");
+        text += QLatin1Char(' ')
+                + (p == clocksource::Problem::TscUnstable
+                       ? tr("The TSC is not available: the kernel marked it unstable (as root, dmesg shows "
+                            "“tsc unstable”); that is a matter of the firmware or the kernel.")
+                       : tr("The TSC is available: the kernel parameter clocksource=tsc selects it."));
+        notes += QStringLiteral("<p style=\"margin-bottom:2px\"><b>%1</b> <span style=\"color:%2\">[clock-source]"
+                                "</span><br><span style=\"color:%2\">%3</span></p>")
+                     .arg(tr("Clock source %1, not tsc").arg(esc(in.clock.current)), in.muted, text);
+    }
     if (in.catalog) {
         QStringList lines;
         for (const catalog::Option *o : catalog::notes(*in.catalog, in.context))

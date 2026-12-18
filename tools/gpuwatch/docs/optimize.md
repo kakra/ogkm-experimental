@@ -90,6 +90,12 @@ Over a window only:
 Headroom needs at least 60 s with frames, so a quiet scene does not
 invite raising settings.
 
+Of the system:
+
+| ID | Holds when |
+|---|---|
+| `clock-source` | on x86 the kernel's clock source is not `tsc` (see [Data sources](data-sources.md)): Wine's and Proton's timers get coarse and slow, which can make motion uneven while the frame times look smooth. Where `tsc` is not even available, the kernel marked it unstable (`dmesg` as root shows "tsc unstable"); else the kernel parameter `clocksource=tsc` selects it. A note, shown only when it holds. |
+
 **Impact.** A problem is *high* from 40 % of the time or 50 % of the
 spikes, *medium* from 15 % or 20 %, *low* from 5 % or 10 %; below that
 it is left out. Spike shares count from 5 spikes in the window on.

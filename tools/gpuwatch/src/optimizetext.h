@@ -2,6 +2,7 @@
 #pragma once
 
 #include "catalog.h"
+#include "clocksource.h"
 #include "optimize.h"
 
 #include <QString>
@@ -38,6 +39,9 @@ struct Input
     // While the verdict is other load: the busiest other processes.
     std::vector<std::string> otherLoad;
     QString muted = QStringLiteral("#888888");      // colour of dimmed text
+    // The kernel's clock source, for a note where it is not the TSC.
+    clocksource::Info clock;
+    bool x86 = clocksource::kX86;
     // Findings whose options show in full: their "N more" link
     // ("more:<id>") was followed.
     std::set<std::string> expanded;

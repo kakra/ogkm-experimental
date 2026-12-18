@@ -337,6 +337,12 @@ output stays unknown. The tooltip of the Frames
 page's application choice names the output with its refresh rate and
 VRR state and why it is that one, or why none could be told.
 
+The kernel's clock source is read once, when the Optimize page is first
+drawn, from `/sys/devices/system/clocksource/clocksource0`
+(`current_clocksource`, `available_clocksource`). On x86 the page notes
+a source other than `tsc`: Wine and Proton answer `QueryPerformanceCounter` through
+`clock_gettime`, which is fast and fine-grained only with the TSC.
+
 Without a source, the parts that need it are left out and the rest works:
 
 - **No GPU source** (no GPU, a driver gpuwatch cannot read, or NVIDIA
