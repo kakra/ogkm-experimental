@@ -236,6 +236,39 @@ private slots:
         }
     }
 
+    void outputsScriptReportsTheWindowsOutputs()
+    {
+        const QByteArray node = qgetenv("NODE");
+        if (node.isEmpty())
+            QSKIP("node not found");
+        const WindowPlacement::ScriptTarget target{":1.42", "/org/ogkm/gpuwatch/Outputs",
+                                                   "org.ogkm.gpuwatch.Outputs", "windowOutputs"};
+        QByteArray js = kHarness;
+        js += R"(
+mine.output = {name: "DP-2"};
+mine.fullScreen = true;
+mine.frameGeometry = {x: 0, y: 0, width: 3840, height: 2160};
+tooltip.output = {name: "DP-3"};
+other.output = {name: "DP-3"};
+list.push(mine);
+)";
+        js += QByteArray::fromStdString(WindowPlacement::outputsScript({4242}, target));
+        js += "console.log(JSON.stringify(calls));\n";
+        QProcess p;
+        p.start(QString::fromLocal8Bit(node), {QStringLiteral("-")});
+        p.write(js);
+        p.closeWriteChannel();
+        QVERIFY(p.waitForFinished(10000));
+        QCOMPARE(p.exitCode(), 0);
+        const QJsonArray calls = QJsonDocument::fromJson(p.readAllStandardOutput()).array();
+        QCOMPARE(calls.size(), 1);
+        const QJsonArray call = calls.at(0).toArray();
+        QCOMPARE(call.at(3).toString(), QStringLiteral("windowOutputs"));
+        // The tooltip of the process is no window of its own; the other
+        // process is not asked for.
+        QCOMPARE(call.at(4).toString(), QStringLiteral("4242 1 8294400 DP-2"));
+    }
+
     void scriptQuotesItsStrings()
     {
         const std::string js = WindowPlacement::kwinScript(

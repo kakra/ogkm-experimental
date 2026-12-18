@@ -75,6 +75,7 @@
 #include "sidebar.h"
 #include "statusleds.h"
 #include "windowframe.h"
+#include "windowoutputs.h"
 #include "seriesstore.h"
 #include "theme.h"
 #include "tintedicon.h"
@@ -4511,7 +4512,9 @@ void GpuView::updateNotes()
 QString GpuView::outputText(const FrameClient &client) const
 {
     const display::Snapshot outputs = m_recorder->display().latest();
-    const display::Match m = display::match(outputs, client.width, client.height);
+    const display::Match m = display::match(outputs, client.width, client.height, client.pid);
+    if (display::undecided(outputs, m))
+        WindowOutputs::of(m_recorder->display())->ask(client.pid);
     if (m.index < 0)
         return tr("Output: unknown (%1)").arg(QString::fromStdString(m.reason));
     return tr("Output: %1 (%2)")
@@ -5028,7 +5031,9 @@ void GpuView::updateOptimize(const FrameClient *c, int64_t now)
     in.muted = Theme::fromPalette(palette()).muted.name();
     if (c) {
         const display::Snapshot outputs = m_recorder->display().latest();
-        const display::Match m = display::match(outputs, c->width, c->height);
+        const display::Match m = display::match(outputs, c->width, c->height, c->pid);
+        if (display::undecided(outputs, m))
+            WindowOutputs::of(m_recorder->display())->ask(c->pid);
         in.outputKnown = m.index >= 0;
         in.output = in.outputKnown ? display::describe(outputs, m) + " (" + m.reason + ")" : m.reason;
         catalog::Context &ctx = in.context;

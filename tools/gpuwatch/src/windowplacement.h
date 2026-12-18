@@ -58,4 +58,10 @@ std::string kwinScript(int64_t pid, const std::optional<Rect> &moveTo, const Scr
 // seconds.
 std::string keepAboveScript(int64_t pid, bool on);
 
+// The script for KWin that reports, once, the output each window of the
+// processes is on, one window a line, "pid fullscreen area output"
+// (display::parseWindows() reads it), as the single argument of the
+// target's method.
+std::string outputsScript(const std::vector<int64_t> &pids, const ScriptTarget &target);
+
 } // namespace WindowPlacement

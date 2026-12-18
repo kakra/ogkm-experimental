@@ -124,6 +124,28 @@ std::string kwinScript(int64_t pid, const std::optional<Rect> &moveTo, const Scr
     return js.str();
 }
 
+std::string outputsScript(const std::vector<int64_t> &pids, const ScriptTarget &target)
+{
+    std::ostringstream js;
+    js << "(function () {\n"
+          "    const pids = [";
+    for (size_t i = 0; i < pids.size(); ++i)
+        js << (i ? ", " : "") << pids[i];
+    js << "];\n"
+          "    const lines = [];\n"
+          "    for (const w of workspace.windowList()) {\n"
+          "        if (pids.indexOf(w.pid) < 0 || !w.output || !(w.normalWindow || w.fullScreen))\n"
+          "            continue;\n"
+          "        const g = w.frameGeometry;\n"
+          "        lines.push(w.pid + \" \" + (w.fullScreen ? 1 : 0) + \" \" + Math.round(g.width * g.height)\n"
+          "                   + \" \" + w.output.name);\n"
+          "    }\n"
+          "    callDBus(" << quoted(target.service) << ", " << quoted(target.path) << ", "
+       << quoted(target.interface) << ", " << quoted(target.method) << ", lines.join(\"\\n\"));\n"
+          "})();\n";
+    return js.str();
+}
+
 std::string keepAboveScript(int64_t pid, bool on)
 {
     std::ostringstream js;

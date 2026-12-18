@@ -100,7 +100,7 @@ optimize::Display Recorder::displayFor(const FrameClient &client) const
 {
     optimize::Display d;
     const display::Snapshot outputs = m_display.latest();
-    const display::Match m = display::match(outputs, client.width, client.height);
+    const display::Match m = display::match(outputs, client.width, client.height, client.pid);
     if (m.index >= 0) {
         const display::Output &o = outputs.outputs[size_t(m.index)];
         d.refreshHz = o.refreshHz;

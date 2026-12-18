@@ -46,7 +46,7 @@ core_dep = declare_dependency(link_with : core_lib, dependencies : [dl_dep, pipe
   include_directories : include_directories('src', 'layer'))
 
 moc = qt6.compile_moc(headers : files('src/chartwidget.h', 'src/gpuview.h', 'src/mainwindow.h', 'src/nvmlworker.h',
-                                      'src/sensorcard.h', 'src/windowgeometry.h'),
+                                      'src/sensorcard.h', 'src/windowgeometry.h', 'src/windowoutputs.h'),
                       dependencies : qt6_dep)
 
 resources = qt6.compile_resources(sources : files('data/gpuwatch.qrc'))
@@ -59,7 +59,7 @@ executable('gpuwatch',
         'src/nvmlworker.cpp', 'src/screenshot.cpp', 'src/sensorcard.cpp', 'src/settingspage.cpp',
         'src/pageorder.cpp', 'src/sidebar.cpp',
         'src/statestrip.cpp', 'src/statusleds.cpp', 'src/theme.cpp', 'src/tintedicon.cpp', 'src/windowframe.cpp',
-        'src/windowgeometry.cpp'),
+        'src/windowgeometry.cpp', 'src/windowoutputs.cpp'),
   moc, resources,
   dependencies : [qt6_dep, core_dep],
   cpp_args : ['-DGPUWATCH_VERSION="@0@"'.format(meson.project_version())],

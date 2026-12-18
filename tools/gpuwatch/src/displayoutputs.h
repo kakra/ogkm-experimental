@@ -88,6 +88,9 @@ struct Snapshot
     // Cards that could not be read, and why ("card1: permission denied");
     // where no output was found, they explain the empty values.
     std::vector<std::string> problems;
+    // The output each process's window is on, by its connector name, as
+    // the compositor told it (KWin: Outputs::setWindows()).
+    std::map<int64_t, std::string> windows;
 };
 
 // The refresh rate of a mode in Hz, as the kernel computes it
@@ -101,12 +104,13 @@ Snapshot outputs(const std::vector<Card> &cards);
 // fullscreen game), the one output whose mode is the swapchain's size,
 // the outputs of its size (or, with none of its size, all of them) when
 // they share the refresh rate and VRR state (Alike: the target is the
-// same on each, index the first of them), the only output there is.
-// None where these leave a choice or nothing.
+// same on each, index the first of them), the output the compositor
+// puts the process's window on (Snapshot::windows), the only output
+// there is. None where these leave a choice or nothing.
 struct Match
 {
     int index = -1;             // into Snapshot::outputs, -1 unknown
-    enum class By { None, Vrr, Size, Alike, Only } by = By::None;
+    enum class By { None, Vrr, Size, Alike, Window, Only } by = By::None;
     // Alike: all of them, index the first.
     std::vector<int> alike;
     // Why it is that one, or why none: for a tooltip.
@@ -114,7 +118,15 @@ struct Match
 };
 // Refresh rates this close (relative) count as the same for Alike.
 constexpr double kAlikeRefresh = 0.005;
-Match match(const Snapshot &snapshot, uint32_t width, uint32_t height);
+Match match(const Snapshot &snapshot, uint32_t width, uint32_t height, int64_t pid = 0);
+// Whether a match left a choice that the compositor could settle: more
+// than one output and none told.
+bool undecided(const Snapshot &snapshot, const Match &match);
+
+// The windows' outputs from the KWin script's report, one window a line:
+// "pid fullscreen area output". Of several windows of a process, a
+// fullscreen one, else the largest, tells.
+std::map<int64_t, std::string> parseWindows(const std::string &report);
 
 // "DP-1, 2560×1440 at 164.97 Hz, VRR on" ("VRR off", "no VRR", "VRR
 // unknown"), for tooltips.
@@ -140,6 +152,8 @@ public:
     // Reads now, in the calling thread; for tests and before start().
     void readNow();
     Snapshot latest() const;
+    // The outputs of the processes' windows, as the compositor told them.
+    void setWindows(std::map<int64_t, std::string> windows);
 
 private:
     void run(int64_t period_ns);
@@ -150,6 +164,7 @@ private:
     std::condition_variable m_wake;
     bool m_stop = false;
     Snapshot m_latest;          // under m_mutex
+    std::map<int64_t, std::string> m_windows;   // under m_mutex
 };
 
 } // namespace display

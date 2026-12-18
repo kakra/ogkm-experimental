@@ -29,8 +29,9 @@ written, also covers everything gpuwatch had before.
   read-only, without becoming DRM master): each active output's mode,
   its exact refresh rate, whether its monitor can do VRR and whether VRR
   is on. It tells the output an application presents on (VRR on, else
-  the swapchain's size, else the only output; outputs that run alike
-  count as one) and names it in the
+  the swapchain's size, outputs that run alike as one, else the output
+  KWin shows the application's window on, else the only output) and
+  names it in the
   tooltip of the Frames page's application choice. Without libdrm or
   read access the values stay unknown and the tooltip says why.
 

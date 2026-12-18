@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <sstream>
 #include <dirent.h>
 #include <fcntl.h>
 #include <pthread.h>
@@ -81,7 +82,7 @@ Snapshot outputs(const std::vector<Card> &cards)
     return s;
 }
 
-Match match(const Snapshot &snapshot, uint32_t width, uint32_t height)
+Match match(const Snapshot &snapshot, uint32_t width, uint32_t height, int64_t pid)
 {
     Match m;
     const auto &outs = snapshot.outputs;
@@ -136,6 +137,19 @@ Match match(const Snapshot &snapshot, uint32_t width, uint32_t height)
             return m;
         }
     }
+    if (pid > 0) {
+        const auto w = snapshot.windows.find(pid);
+        if (w != snapshot.windows.end()) {
+            for (size_t i = 0; i < outs.size(); ++i) {
+                if (outs[i].name != w->second)
+                    continue;
+                m.index = int(i);
+                m.by = Match::By::Window;
+                m.reason = "the compositor shows its window on " + outs[i].name;
+                return m;
+            }
+        }
+    }
     if (outs.size() == 1) {
         m.index = 0;
         m.by = Match::By::Only;
@@ -171,6 +185,41 @@ std::string describe(const Output &o)
     else
         s += ", VRR unknown";
     return s;
+}
+
+bool undecided(const Snapshot &snapshot, const Match &m)
+{
+    return m.index < 0 && snapshot.outputs.size() > 1;
+}
+
+std::map<int64_t, std::string> parseWindows(const std::string &report)
+{
+    struct Best
+    {
+        bool fullscreen = false;
+        double area = -1;
+        std::string output;
+    };
+    std::map<int64_t, Best> best;
+    std::istringstream lines(report);
+    std::string line;
+    while (std::getline(lines, line)) {
+        std::istringstream in(line);
+        int64_t pid = 0;
+        int full = 0;
+        double area = 0;
+        std::string output;
+        if (!(in >> pid >> full >> area >> output) || pid <= 0)
+            continue;
+        Best &b = best[pid];
+        if (b.area >= 0 && (b.fullscreen > bool(full) || (b.fullscreen == bool(full) && b.area >= area)))
+            continue;
+        b = {bool(full), area, output};
+    }
+    std::map<int64_t, std::string> out;
+    for (const auto &[pid, b] : best)
+        out[pid] = b.output;
+    return out;
 }
 
 std::string describe(const Snapshot &snapshot, const Match &m)
@@ -381,7 +430,15 @@ void Outputs::run(int64_t period_ns)
 Snapshot Outputs::latest() const
 {
     const std::lock_guard<std::mutex> lock(m_mutex);
-    return m_latest;
+    Snapshot s = m_latest;
+    s.windows = m_windows;
+    return s;
+}
+
+void Outputs::setWindows(std::map<int64_t, std::string> windows)
+{
+    const std::lock_guard<std::mutex> lock(m_mutex);
+    m_windows = std::move(windows);
 }
 
 } // namespace display

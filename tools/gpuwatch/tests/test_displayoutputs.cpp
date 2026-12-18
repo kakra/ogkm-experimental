@@ -179,6 +179,47 @@ private slots:
         QCOMPARE(m.index, -1);
     }
 
+    void theCompositorTellsTheWindowsOutput()
+    {
+        // Two 4K outputs at different rates: the size leaves a choice,
+        // KWin's report settles it.
+        Card card = twoMonitors(0);
+        card.crtcs[0].mode = uhd60();
+        Snapshot s = outputs({card});
+        Match m = match(s, 3840, 2160, 4242);
+        QCOMPARE(m.index, -1);
+        QVERIFY(undecided(s, m));
+        s.windows = parseWindows("4242 0 480000 DP-1\n"
+                                 "4242 1 8294400 HDMI-A-2\n"
+                                 "4242 0 9000000 DP-1\n"
+                                 "77 1 8294400 DP-1\n"
+                                 "garbage\n");
+        QCOMPARE(s.windows.size(), size_t(2));
+        // The fullscreen window, though another is larger.
+        QCOMPARE(s.windows[4242], std::string("HDMI-A-2"));
+        m = match(s, 3840, 2160, 4242);
+        QCOMPARE(m.index, 1);
+        QVERIFY(m.by == Match::By::Window);
+        QVERIFY(!undecided(s, m));
+        // Another process, or an output that is gone: no help.
+        QCOMPARE(match(s, 3840, 2160, 5).index, -1);
+        s.windows[4242] = "DP-9";
+        QCOMPARE(match(s, 3840, 2160, 4242).index, -1);
+        // Of windows alike, the largest.
+        QCOMPARE(parseWindows("1 0 10 DP-1\n1 0 20 DP-2\n1 0 5 DP-3")[1], std::string("DP-2"));
+    }
+
+    void anOutputsSetWindowsGoIntoItsSnapshot()
+    {
+        auto reader = std::make_unique<FakeReader>();
+        reader->cards = {twoMonitors(0)};
+        Outputs o(std::move(reader));
+        o.readNow();
+        o.setWindows({{4242, "DP-1"}});
+        o.readNow();
+        QCOMPARE(o.latest().windows.at(4242), std::string("DP-1"));
+    }
+
     void aSingleOutputIsTheGames()
     {
         Card card = twoMonitors(0);

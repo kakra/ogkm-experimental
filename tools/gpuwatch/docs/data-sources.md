@@ -329,7 +329,11 @@ the swapchain's size (or, with none of its size and none with VRR on,
 all of them) and they share the refresh rate (within 0.5 %) and the VRR
 state, it does not matter which one it is: the target is the same, and
 gpuwatch names them together ("DP-2 or DP-3, 3840×2160 at 60.00 Hz, VRR
-off"). The tooltip of the Frames
+off"). Where they differ, gpuwatch asks KWin, at most every 5 s while
+the Optimize page or the tooltip needs it: a script loaded over D-Bus
+reports the output the application's window is on (a fullscreen window
+of the process, else its largest), by connector name. Without KWin the
+output stays unknown. The tooltip of the Frames
 page's application choice names the output with its refresh rate and
 VRR state and why it is that one, or why none could be told.
 
