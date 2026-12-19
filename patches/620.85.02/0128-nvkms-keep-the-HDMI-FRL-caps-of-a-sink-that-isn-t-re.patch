@@ -70,10 +70,10 @@ index 29a39778..61a5f636 100644
  NvBool nvHdmiScdcWantsForceFrl(const NVDpyEvoRec *pDpyEvo);
  void nvHdmiRefreshScdcSrcTestConfig(NVDpyEvoPtr pDpyEvo);
 diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
-index 2a457bce..51a4ad7e 100644
+index f6517f60..4ffb4252 100644
 --- a/src/nvidia-modeset/include/nvkms-types.h
 +++ b/src/nvidia-modeset/include/nvkms-types.h
-@@ -2453,7 +2453,22 @@ typedef struct _NVDpyEvoRec {
+@@ -2448,7 +2448,22 @@ typedef struct _NVDpyEvoRec {
          HDMI_SINK_CAPS sinkCaps;
          NvBool reassessFrlLinkCaps             : 1;
          NvU8 scdcSrcTestConfig;

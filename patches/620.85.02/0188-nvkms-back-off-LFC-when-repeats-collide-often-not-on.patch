@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fazzi <faaris.ansari@proton.me>
+Date: Wed, 16 Dec 2026 20:27:05 +0000
+Subject: [PATCH] nvkms: back off LFC when repeats collide often, not only in a
+ row
+
+LFC backed off after NVKMS_VRR_LFC_MAX_COLLISIONS collisions in a row,
+and any frame without a collision reset the count. With frame pacing
+that collides every other frame, LFC never backed off, and kept delaying
+every second frame by up to a scanout.
+
+Keep a score instead: a collision raises it by 2 and a frame without
+one lowers it by 1, and LFC backs off when it reaches
+2 * NVKMS_VRR_LFC_MAX_COLLISIONS. That still backs off after 5
+collisions in a row, and now also when more than about a third of the
+repeated frames collide.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/include/nvkms-types.h |  2 +-
+ src/nvidia-modeset/src/nvkms-vrr.c       | 17 ++++++++++++++---
+ 2 files changed, 15 insertions(+), 4 deletions(-)
+
+diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
+index 53e67be2..55adc656 100644
+--- a/src/nvidia-modeset/include/nvkms-types.h
++++ b/src/nvidia-modeset/include/nvkms-types.h
+@@ -2129,7 +2129,7 @@ typedef struct _NVVrrLfcState {
+     NvU32 frameUs;
+     NvU32 multiplier;
+     NvU32 repeatsLeft;
+-    NvU32 collisions;
++    NvU32 collisionScore;
+     NvBool active;
+ } NVVrrLfcState;
+ 
+diff --git a/src/nvidia-modeset/src/nvkms-vrr.c b/src/nvidia-modeset/src/nvkms-vrr.c
+index 8c62b08b..36d2b60b 100644
+--- a/src/nvidia-modeset/src/nvkms-vrr.c
++++ b/src/nvidia-modeset/src/nvkms-vrr.c
+@@ -1005,7 +1005,14 @@ VrrUnstallTimer(void *dataPtr, NvU32 dataU32)
+ #define NVKMS_VRR_LFC_DRIFT_MARGIN_US 2000
+ #define NVKMS_VRR_LFC_GUARD_US        1000
+ #define NVKMS_VRR_LFC_MAX_FRAME_US    200000
++/*
++ * Collisions raise a score by NVKMS_VRR_LFC_COLLISION_COST and frames without
++ * one lower it by 1, so that LFC backs off when more than about a third of the
++ * repeated frames collide, not only when NVKMS_VRR_LFC_MAX_COLLISIONS collide
++ * in a row.
++ */
+ #define NVKMS_VRR_LFC_MAX_COLLISIONS  5
++#define NVKMS_VRR_LFC_COLLISION_COST  2
+ #define NVKMS_VRR_LFC_BACKOFF_US      2000000
+ /*
+  * How much earlier than a repeat is due to set its timer: about how long the
+@@ -1266,13 +1273,17 @@ void nvVrrLfcNotifyFlip(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+ 
+     if (haveRange && (lastRepeatUs != 0)) {
+         if ((nowUs - lastRepeatUs) >= minUs) {
+-            pLfc->collisions = 0;
++            if (pLfc->collisionScore > 0) {
++                pLfc->collisionScore--;
++            }
+         } else {
+             nvkms_vrr_lfc_event(apiHead, NVKMS_VRR_LFC_EVENT_COLLISION);
+ 
+-            if (++pLfc->collisions >= NVKMS_VRR_LFC_MAX_COLLISIONS) {
++            pLfc->collisionScore += NVKMS_VRR_LFC_COLLISION_COST;
++            if (pLfc->collisionScore >=
++                (NVKMS_VRR_LFC_MAX_COLLISIONS * NVKMS_VRR_LFC_COLLISION_COST)) {
+                 nvkms_vrr_lfc_event(apiHead, NVKMS_VRR_LFC_EVENT_BACKOFF);
+-                pLfc->collisions = 0;
++                pLfc->collisionScore = 0;
+                 pLfc->backoffUntilUs = nowUs + NVKMS_VRR_LFC_BACKOFF_US;
+             }
+         }

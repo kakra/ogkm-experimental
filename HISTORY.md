@@ -5,7 +5,53 @@ numbers refer to `patches/<release>/README.md`.
 
 ## 620.85.02
 
-Fork branch `ogkm/620.85.02`, 184 patches on the upstream tag `620.85.02`.
+Fork branch `ogkm/620.85.02`, 202 patches on the upstream tag `620.85.02`.
+
+### 2026-12-19: Tom's December fixes and fazzi's LFC timing (202)
+
+Head `76b23cc0`. Eighteen patches from
+[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+follow the cursor-move vblank tracking (patch 173), taken as they are.
+Our LFC review fix (patch 111 before) moves behind them, because it
+conflicts with patch 191 and Tom's patches should stay identical. The
+ISR event broadcast and the sysmem patches follow, renumbered.
+
+- 174: a flip that only changes a layer property (LUT, HDR metadata,
+  CSC, position) no longer keeps the sync objects of an older flip,
+  which made the window wait for a released semaphore slot and froze
+  the display until the channel idle timeout.
+- 175 to 183: small fixes: error returns of the CE fault method buffer
+  size and of `nv_drm_grant_sub_ownership()`, the
+  `RMLockingLowPriorityAging` registry key took no effect, override
+  EDID modes on disconnected connectors were never freed, reserved
+  SADs cut the ELD short, teardown after failed LUT allocation or
+  resume, and `nv_in_hardirq()` returned false in hard IRQ context
+  (TLS, 1 Hz callbacks and ISR delay limits relied on it).
+- 184: a wait for a core channel notifier ends after 10 s, so a core
+  channel that stopped after resume no longer hangs the PM notifier and
+  every DRM user behind it.
+- 185 to 191 (fazzi): LFC repeats are timed with a high resolution
+  timer and from when a frame took effect rather than from its submit,
+  back off on frequent rather than only consecutive collisions, keep at
+  least 1 ms hysteresis, and pass the GPU id to the event hook. Module
+  parameter `vrr_lfc_lowest_multiplier` (default off) picks the lowest
+  multiplier instead of the one nearest the middle of the VRR range.
+- 192: the LFC review fix now clears its pending mark when LFC takes the
+  completion notifier event of the last submitted flip, and no longer
+  hooks the event separately; stale events don't clear it.
+
+The `fixes patch` and `extends our patch` references in `sources.tsv`
+were partly stale from older releases; they now follow the `Fixes:`
+trailers of the patches.
+
+Builds with `tools/check-series.sh --build` on 7.3.9. Installed and
+booted on the test system on 2026-12-20 01:03 and in daily use since
+(about 28 hours by 2026-12-21): no Xid, no nvkms errors and no stuck
+core channel in the kernel log; the only NVRM messages are four "can't
+update VA space" events of the known pattern (see
+`analysis/2026-10-28-vaspace-overlap.md`). `fix_hits` counted only
+`hwmon_read_retry` (57). Suspend and resume and LFC on the
+TV are not tested yet.
 
 ### 2026-12-17: review fixes in the CMA reserve and the arena (184)
 

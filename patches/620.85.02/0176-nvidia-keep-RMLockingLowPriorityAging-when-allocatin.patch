@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Fri, 18 Dec 2026 13:05:15 +0100
+Subject: [PATCH] nvidia: keep RMLockingLowPriorityAging when allocating the
+ API lock
+
+_rmapiLockAlloc() read the RMLockingLowPriorityAging registry key into
+g_RmApiLock and then cleared g_RmApiLock with portMemSet(), so the
+setting never took effect. Clear the structure before reading the
+registry.
+
+Taken from upstream PR 1675.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/nvidia/src/kernel/rmapi/rmapi.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/src/nvidia/src/kernel/rmapi/rmapi.c b/src/nvidia/src/kernel/rmapi/rmapi.c
+index 735db031..f9efa4f6 100644
+--- a/src/nvidia/src/kernel/rmapi/rmapi.c
++++ b/src/nvidia/src/kernel/rmapi/rmapi.c
+@@ -516,6 +516,8 @@ _rmapiLockAlloc(void)
+ 
+     NvU32 val = 0;
+ 
++    portMemSet(&g_RmApiLock, 0, sizeof(g_RmApiLock));
++
+     if ((osReadRegistryDword(NULL,
+                             NV_REG_STR_RM_LOCKING_LOW_PRIORITY_AGING,
+                             &val) == NV_OK))
+@@ -530,7 +532,6 @@ _rmapiLockAlloc(void)
+         g_resServ.bUnlockedParamCopy = (val != 0);
+     }
+ 
+-    portMemSet(&g_RmApiLock, 0, sizeof(g_RmApiLock));
+     g_RmApiLock.threadId = ~((NvU64)(0));
+     g_RmApiLock.pLock = portSyncRwLockCreate(portMemAllocatorGetGlobalNonPaged());
+     if (g_RmApiLock.pLock == NULL)

@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Fri, 18 Dec 2026 13:05:15 +0100
+Subject: [PATCH] nvkms: skip restoring the console when the LUTs were never
+ allocated
+
+nvFreeDevEvo() restores the console, which blanks the heads and
+programs the default output LUT. If allocating the LUTs failed there is
+no default LUT. Skip the console restore in that case.
+
+Taken from upstream PR 1662.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/src/nvkms-evo.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/nvidia-modeset/src/nvkms-evo.c b/src/nvidia-modeset/src/nvkms-evo.c
+index cfe6f3ca..b1cb2c6c 100644
+--- a/src/nvidia-modeset/src/nvkms-evo.c
++++ b/src/nvidia-modeset/src/nvkms-evo.c
+@@ -8830,8 +8830,13 @@ NvBool nvFreeDevEvo(NVDevEvoPtr pDevEvo)
+          * DP-MST allows to attach more than one heads/stream to single DP
+          * connector, and there is no way to convey that DP-MST configuration to
+          * next driver load; therefore disallow DP-MST.
++         *
++         * Skip this if allocating the LUTs failed: blanking the heads
++         * programs the default output LUT, which doesn't exist.
+          */
+-        nvEvoRestoreConsole(pDevEvo, FALSE /* allowMST */);
++        if (pDevEvo->lut.defaultLut != NULL) {
++            nvEvoRestoreConsole(pDevEvo, FALSE /* allowMST */);
++        }
+ 
+         nvEvoUnregisterSurface(pDevEvo, pDevEvo->pNvKmsOpenDev,
+                                pDevEvo->fbConsoleSurfaceHandle,

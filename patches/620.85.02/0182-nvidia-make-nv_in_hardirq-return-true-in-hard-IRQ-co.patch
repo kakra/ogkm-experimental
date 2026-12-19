@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Fri, 18 Dec 2026 13:07:03 +0100
+Subject: [PATCH] nvidia: make nv_in_hardirq() return true in hard IRQ context
+
+nv_in_hardirq() returns NvBool, an NvU8, and returned in_hardirq() (or
+in_irq()) as is. Both are preempt_count() & HARDIRQ_MASK, bits 16..19,
+which the conversion to 8 bits drops: the function returned NV_FALSE in
+every context. os_is_isr() returned in_irq() the same way before it
+used nv_in_hardirq(), so on Linux osIsISR() and
+portUtilIsInterruptContext() have never reported hard IRQ context.
+
+The visible consequences:
+ - tlsIsrInit() in the top half saw no ISR and did nothing, so TLS in
+   the ISR used the thread entry of whatever task it interrupted, and
+   could allocate, modify and free that entry's map underneath it.
+ - osRunQueued1HzCallbacksUnderLock() ran the 1 Hz callbacks when the
+   GPU lock was released from the ISR.
+ - nv_delay_us() and nv_sleep_ms() didn't refuse delays longer than
+   NV_MAX_ISR_DELAY_US in hard IRQ context, as they did before they used
+   nv_in_hardirq().
+
+Normalize the mask to 0/1.
+
+Taken from upstream PR 1632.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-time.h | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv-time.h b/kernel-open/common/inc/nv-time.h
+index 85900476..3b577a78 100644
+--- a/kernel-open/common/inc/nv-time.h
++++ b/kernel-open/common/inc/nv-time.h
+@@ -41,13 +41,18 @@
+ /*
+  * in_hardirq() was added in v5.11-rc1 (2020-12-15) to replace in_irq().
+  * Fall back to in_irq() for older kernels that don't have in_hardirq().
++ *
++ * Both macros expand to (preempt_count() & HARDIRQ_MASK), i.e. bits 16..19.
++ * NvBool is NvU8, so the mask must be normalized to 0/1 before it is
++ * returned; otherwise the set bits are truncated away and this function
++ * returns NV_FALSE even in hard IRQ context.
+  */
+ static inline NvBool nv_in_hardirq(void)
+ {
+ #if defined(in_hardirq)
+-    return in_hardirq();
++    return !!in_hardirq();
+ #else
+-    return in_irq();
++    return !!in_irq();
+ #endif
+ }
+ 

@@ -1,0 +1,211 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fazzi <faaris.ansari@proton.me>
+Date: Wed, 16 Dec 2026 20:02:47 +0000
+Subject: [PATCH] nvkms: add an option to use the lowest LFC multiplier
+
+LFC picks the multiplier whose refresh interval is closest to the middle
+of the VRR range, like amdgpu. On a 48-144 Hz display, 30 fps is shown
+at 90 Hz (3 refreshes per frame) rather than at 60 Hz (2 refreshes per
+frame). It also starts LFC NVKMS_VRR_LFC_MAX_MARGIN_US before the
+minimum refresh rate, so on a 48 Hz minimum, 50 fps is already doubled
+to 100 Hz.
+
+Add the vrr_lfc_lowest_multiplier module parameter (off by default).
+With it set, LFC only starts once frames are longer than the minimum
+refresh rate allows, and stops again once they are half the margin
+shorter than that. A frame that still fits in the VRR range is shown
+once. LFC then uses the lowest multiplier whose refresh interval still
+fits below the LFC upper bound. Each frame is repeated as few times as
+possible and the refresh rate stays as low as it can be. This keeps the
+refresh rate steadier and lowers it, which some panels prefer (less
+flicker from changing refresh rates, lower power). The cost is less
+slack before the hardware timer repeats the frame by itself.
+
+To stop a frame rate right at a boundary from switching back and forth,
+LFC only steps down from the current multiplier once the lower one fits
+with NVKMS_VRR_LFC_GUARD_US to spare. The existing clamp that keeps
+refreshes below the maximum refresh rate applies to both choices.
+
+The midpoint selection moves unchanged into LfcMidPointMultiplier(), and
+LfcChooseMultiplier() now picks between the two.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../nvidia-modeset/nvidia-modeset-linux.c     | 12 +++
+ .../nvidia-modeset-os-interface.h             |  1 +
+ .../include/nvidia-modeset-os-interface.h     |  1 +
+ src/nvidia-modeset/src/nvkms-vrr.c            | 85 ++++++++++++++++---
+ 4 files changed, 86 insertions(+), 13 deletions(-)
+
+diff --git a/kernel-open/nvidia-modeset/nvidia-modeset-linux.c b/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
+index 10939752..ea2f85c6 100644
+--- a/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
++++ b/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
+@@ -122,6 +122,13 @@ MODULE_PARM_DESC(vrr_lfc,
+                  "minimum VRR refresh rate, repeat frames at a predicted interval "
+                  "instead of only when the display's minimum refresh rate forces it");
+ 
++static bool vrr_lfc_lowest_multiplier = false;
++module_param_named(vrr_lfc_lowest_multiplier, vrr_lfc_lowest_multiplier, bool, 0644);
++MODULE_PARM_DESC(vrr_lfc_lowest_multiplier,
++                 "Low framerate compensation: repeat each frame as few times as fits "
++                 "in the VRR range (e.g. 30 fps at 60 Hz), instead of choosing the "
++                 "refresh rate closest to the middle of the range");
++
+ /* These parameters are used for fault injection tests.  Normally the defaults
+  * should be used. */
+ MODULE_PARM_DESC(fail_malloc, "Fail the Nth call to nvkms_alloc");
+@@ -317,6 +324,11 @@ NvBool nvkms_vrr_lfc(void)
+     return READ_ONCE(vrr_lfc);
+ }
+ 
++NvBool nvkms_vrr_lfc_lowest_multiplier(void)
++{
++    return READ_ONCE(vrr_lfc_lowest_multiplier);
++}
++
+ noinline void nvkms_vrr_lfc_event(NvU32 apiHead, enum NvKmsVrrLfcEvent event)
+ {
+ }
+diff --git a/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h b/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
+index 9bd7b07e..8513be7c 100644
+--- a/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
++++ b/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
+@@ -131,6 +131,7 @@ NvBool nvkms_enable_overlay_layers(void);
+ NvBool nvkms_opportunistic_flip_sync(void);
+ NvBool nvkms_modeset_changed_heads_only(void);
+ NvBool nvkms_vrr_lfc(void);
++NvBool nvkms_vrr_lfc_lowest_multiplier(void);
+ 
+ /*
+  * What LFC did, for kprobes: functions in the NVKMS core can't be probed.
+diff --git a/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h b/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
+index 9bd7b07e..8513be7c 100644
+--- a/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
++++ b/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
+@@ -131,6 +131,7 @@ NvBool nvkms_enable_overlay_layers(void);
+ NvBool nvkms_opportunistic_flip_sync(void);
+ NvBool nvkms_modeset_changed_heads_only(void);
+ NvBool nvkms_vrr_lfc(void);
++NvBool nvkms_vrr_lfc_lowest_multiplier(void);
+ 
+ /*
+  * What LFC did, for kprobes: functions in the NVKMS core can't be probed.
+diff --git a/src/nvidia-modeset/src/nvkms-vrr.c b/src/nvidia-modeset/src/nvkms-vrr.c
+index 438b078c..1b5a3f15 100644
+--- a/src/nvidia-modeset/src/nvkms-vrr.c
++++ b/src/nvidia-modeset/src/nvkms-vrr.c
+@@ -995,6 +995,11 @@ VrrUnstallTimer(void *dataPtr, NvU32 dataU32)
+  *    fence: it would show up during that repeat's scanout.
+  *  - Stop for a while if new frames keep arriving during repeats, like amdgpu's
+  *    flip interval workaround stops varying the refresh rate.
++ *
++ * With the vrr_lfc_lowest_multiplier module parameter, LFC only starts once
++ * frames are longer than the minimum refresh rate allows, and the multiplier
++ * is the lowest one that fits in the VRR range instead of the one closest to
++ * its middle.
+  */
+ #define NVKMS_VRR_LFC_MAX_MARGIN_US   2500
+ #define NVKMS_VRR_LFC_DRIFT_MARGIN_US 2000
+@@ -1014,19 +1019,11 @@ static NvU32 LfcMidPointDelta(const NvU32 frameUs, const NvU32 multiplier,
+ }
+ 
+ /*!
+- * Choose how many refreshes to split a frame into.
+- *
+- * \param[in] frameUs     The duration of the frame.
+- * \param[in] minUs       The duration of a refresh at the maximum refresh rate.
+- * \param[in] maxUs       The duration of a refresh at the minimum refresh rate.
+- * \param[in] maxFrameUs  The frame duration that LFC is centered on.
+- * \param[in] current     The current multiplier, or 0 if there is none.
+- *
+- * \return  The number of refreshes; less than 2 means no repeats.
++ * Choose the multiplier closest to the middle of the VRR range, like amdgpu.
+  */
+-static NvU32 LfcChooseMultiplier(const NvU32 frameUs, const NvU32 minUs,
+-                                 const NvU32 maxUs, const NvU32 maxFrameUs,
+-                                 const NvU32 current)
++static NvU32 LfcMidPointMultiplier(const NvU32 frameUs, const NvU32 minUs,
++                                   const NvU32 maxUs, const NvU32 maxFrameUs,
++                                   const NvU32 current)
+ {
+     const NvU32 midPointUs = (minUs + maxUs) / 2;
+     const NvU32 minIntervalUs = minUs + NVKMS_VRR_LFC_GUARD_US;
+@@ -1057,6 +1054,57 @@ static NvU32 LfcChooseMultiplier(const NvU32 frameUs, const NvU32 minUs,
+         multiplier = current;
+     }
+ 
++    return multiplier;
++}
++
++/*!
++ * Choose the lowest multiplier whose refresh interval fits below maxFrameUs,
++ * e.g. 30 fps at 60 Hz rather than 90 Hz. That keeps the refresh rate as low
++ * and as steady as possible, at the cost of less slack before the hardware
++ * timer repeats the frame by itself.
++ */
++static NvU32 LfcLowestMultiplier(const NvU32 frameUs, const NvU32 maxFrameUs,
++                                 const NvU32 current)
++{
++    NvU32 multiplier = 1;
++
++    while ((frameUs / multiplier) > maxFrameUs) {
++        multiplier++;
++    }
++
++    /*
++     * Only step down from the current multiplier once the lower one fits with
++     * some room to spare, so that a frame rate right at the boundary doesn't
++     * switch back and forth.
++     */
++    if ((current == (multiplier + 1)) &&
++        ((frameUs / multiplier) + NVKMS_VRR_LFC_GUARD_US > maxFrameUs)) {
++        multiplier = current;
++    }
++
++    return multiplier;
++}
++
++/*!
++ * Choose how many refreshes to split a frame into.
++ *
++ * \param[in] frameUs     The duration of the frame.
++ * \param[in] minUs       The duration of a refresh at the maximum refresh rate.
++ * \param[in] maxUs       The duration of a refresh at the minimum refresh rate.
++ * \param[in] maxFrameUs  The frame duration that LFC is centered on.
++ * \param[in] current     The current multiplier, or 0 if there is none.
++ *
++ * \return  The number of refreshes; less than 2 means no repeats.
++ */
++static NvU32 LfcChooseMultiplier(const NvU32 frameUs, const NvU32 minUs,
++                                 const NvU32 maxUs, const NvU32 maxFrameUs,
++                                 const NvU32 current)
++{
++    const NvU32 minIntervalUs = minUs + NVKMS_VRR_LFC_GUARD_US;
++    NvU32 multiplier = nvkms_vrr_lfc_lowest_multiplier() ?
++        LfcLowestMultiplier(frameUs, maxFrameUs, current) :
++        LfcMidPointMultiplier(frameUs, minUs, maxUs, maxFrameUs, current);
++
+     while ((multiplier > 1) && ((frameUs / multiplier) < minIntervalUs)) {
+         multiplier--;
+     }
+@@ -1240,7 +1288,18 @@ void nvVrrLfcNotifyFlip(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+     marginUs = NV_MIN(maxUs - (2 * minUs), NVKMS_VRR_LFC_MAX_MARGIN_US);
+     maxFrameUs = maxUs - marginUs;
+ 
+-    if ((pLfc->frameUs + (marginUs / 2)) < maxFrameUs) {
++    if (nvkms_vrr_lfc_lowest_multiplier()) {
++        /*
++         * Show a frame that still fits in the VRR range once, e.g. 50 fps at
++         * 50 Hz on a 48 Hz minimum, and only repeat frames that are longer
++         * than the minimum refresh rate allows.
++         */
++        if ((pLfc->frameUs + (marginUs / 2)) < maxUs) {
++            pLfc->active = FALSE;
++        } else if (pLfc->frameUs > maxUs) {
++            pLfc->active = TRUE;
++        }
++    } else if ((pLfc->frameUs + (marginUs / 2)) < maxFrameUs) {
+         pLfc->active = FALSE;
+     } else if (pLfc->frameUs > (maxFrameUs + (marginUs / 2))) {
+         pLfc->active = TRUE;

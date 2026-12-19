@@ -143,10 +143,10 @@ index bdbce3a2..3bc6114e 100644
      drm_kms_helper_hotplug_event(nv_dev->dev);
  }
 diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
-index 0f8f09d7..2a457bce 100644
+index 276e7c42..f6517f60 100644
 --- a/src/nvidia-modeset/include/nvkms-types.h
 +++ b/src/nvidia-modeset/include/nvkms-types.h
-@@ -2453,6 +2453,7 @@ typedef struct _NVDpyEvoRec {
+@@ -2448,6 +2448,7 @@ typedef struct _NVDpyEvoRec {
          HDMI_SINK_CAPS sinkCaps;
          NvBool reassessFrlLinkCaps             : 1;
          NvU8 scdcSrcTestConfig;

@@ -14,7 +14,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 1 insertion(+)
 
 diff --git a/src/nvidia-modeset/src/nvkms-vrr.c b/src/nvidia-modeset/src/nvkms-vrr.c
-index 31906b0e..88ba557c 100644
+index aa45a0e0..744f4cd9 100644
 --- a/src/nvidia-modeset/src/nvkms-vrr.c
 +++ b/src/nvidia-modeset/src/nvkms-vrr.c
 @@ -922,6 +922,7 @@ VrrUnstallTimer(void *dataPtr, NvU32 dataU32)

@@ -37,10 +37,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  4 files changed, 89 insertions(+), 6 deletions(-)
 
 diff --git a/src/nvidia-modeset/include/nvkms-vrr.h b/src/nvidia-modeset/include/nvkms-vrr.h
-index 672ac859..b4217bab 100644
+index 985e298f..e699a0e7 100644
 --- a/src/nvidia-modeset/include/nvkms-vrr.h
 +++ b/src/nvidia-modeset/include/nvkms-vrr.h
-@@ -61,6 +61,7 @@ void nvApplyVrrBaseFlipOverrides(const NVDispEvoRec *pDispEvo, NvU32 head,
+@@ -59,6 +59,7 @@ void nvApplyVrrBaseFlipOverrides(const NVDispEvoRec *pDispEvo, NvU32 head,
                                   const NVFlipChannelEvoHwState *pOld,
                                   NVFlipChannelEvoHwState *pNew);
  void nvTriggerVrrUnstallMoveCursor(NVDispEvoPtr pDispEvo, const NvU32 head);
@@ -148,10 +148,10 @@ index 7612c27c..6b5b4381 100644
       * EVO3 hal simulates USE_CORE_LUT behavior.
       * NVDisplay window channel does allow to change the input LUT
 diff --git a/src/nvidia-modeset/src/nvkms-vrr.c b/src/nvidia-modeset/src/nvkms-vrr.c
-index ccb965ae..31a95c53 100644
+index 02260eb5..438b078c 100644
 --- a/src/nvidia-modeset/src/nvkms-vrr.c
 +++ b/src/nvidia-modeset/src/nvkms-vrr.c
-@@ -1356,6 +1356,35 @@ void nvTriggerVrrUnstallMoveCursor(NVDispEvoPtr pDispEvo, const NvU32 head)
+@@ -1328,6 +1328,35 @@ void nvTriggerVrrUnstallMoveCursor(NVDispEvoPtr pDispEvo, const NvU32 head)
      }
  }
  

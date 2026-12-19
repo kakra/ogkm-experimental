@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Fri, 18 Dec 2026 14:08:48 +0100
+Subject: [PATCH] nvkms: stop waiting for a core notifier when the core channel
+ stops
+
+EvoCheckNotifier() waits for a core channel completion notifier and only
+gives up after NV_EVO_NOTIFIER_SHORT_TIMEOUT_USEC if the channel has
+consumed all of its methods (GET == PUT): then the notification is taken
+as lost and written as done. If the core channel stops executing, GET
+never reaches PUT and the wait never ends. Its callers hold the NVKMS
+lock, often the DRM modeset locks, and on resume run from the PM
+notifier, so a stuck core channel hangs the whole system instead of
+leaving a black screen. This was seen after S3 resume on a tiled 8K
+monitor (two heads): "Lost display notification" once, then
+systemd-sleep spinning in nv_pm_notifier() for hours with every DRM
+user blocked behind it.
+
+Also end the wait after NV_EVO_NOTIFIER_STUCK_TIMEOUT_USEC (10 s) when
+the channel makes no progress, logging an error with GET and PUT. The
+notifier is left as it is, so a later wait on it or a non-blocking check
+still sees the update as not done rather than as completed. A core
+update normally completes within a few frames. One held back by an
+interlocked window channel waits as long as that window's acquire fence,
+so 10 s only passes when that fence never signals or the GPU hangs,
+cases the channel watchdog or a later modeset has to deal with anyway.
+With a channel that really stopped, each further wait
+takes up to 10 s and nvEvoMakeRoom() can still wait once the push buffer
+is full, but the PM notifier finishes and the system stays usable.
+
+Reported as upstream issue 1637.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/src/nvkms-dma.c | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/src/nvidia-modeset/src/nvkms-dma.c b/src/nvidia-modeset/src/nvkms-dma.c
+index fed80fde..885dce1c 100644
+--- a/src/nvidia-modeset/src/nvkms-dma.c
++++ b/src/nvidia-modeset/src/nvkms-dma.c
+@@ -31,6 +31,7 @@
+ 
+ #define NV_DMA_PUSHER_CHASE_PAD 5
+ #define NV_EVO_NOTIFIER_SHORT_TIMEOUT_USEC 3000000 // 3 seconds
++#define NV_EVO_NOTIFIER_STUCK_TIMEOUT_USEC 10000000 // 10 seconds
+ 
+ static void EvoCoreKickoff(NVDmaBufferEvoPtr push_buffer, NvU32 putOffset);
+ 
+@@ -208,6 +209,7 @@ static NvBool EvoCheckNotifier(const NVDispEvoRec *pDispEvo,
+     NVDmaBufferEvoPtr p = &pDevEvo->core->pb;
+     volatile NvU32 *pNotifier = pDevEvo->core->notifierDma.cpuAddress;
+     NvU64 startTime = 0;
++    NvU64 stuckStartTime = 0;
+ 
+     nvAssert(pNotifier != NULL);
+     pNotifier += offset;
+@@ -239,6 +241,23 @@ static NvBool EvoCheckNotifier(const NVDispEvoRec *pDispEvo,
+             return TRUE;
+         }
+ 
++        /*
++         * The core channel stopped executing: GET never reaches PUT, so the
++         * check above never ends the wait. Callers wait with the NVKMS lock
++         * and often DRM locks held, from the PM notifier on resume too, so
++         * waiting forever hangs the system. Give up instead and leave the
++         * notifier as it is; the display may stay black.
++         */
++        if (nvExceedsTimeoutUSec(pDevEvo, &stuckStartTime,
++                                 NV_EVO_NOTIFIER_STUCK_TIMEOUT_USEC)) {
++            nvEvoLogDisp(pDispEvo, EVO_LOG_ERROR,
++                         "Display core channel made no progress "
++                         "(%d:0x%08x, GET 0x%x, PUT 0x%x); "
++                         "giving up waiting for the notification.",
++                         sd, val, EvoCoreReadGet(p), p->put_offset);
++            return TRUE;
++        }
++
+         nvkms_yield();
+     } while (TRUE);
+ }

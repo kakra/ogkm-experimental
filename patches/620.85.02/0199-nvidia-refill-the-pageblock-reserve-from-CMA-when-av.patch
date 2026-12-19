@@ -95,7 +95,7 @@ index a2e414b7..ebd092f2 100644
  } nv_vram_pressure_event_t;
  
 diff --git a/kernel-open/conftest.sh b/kernel-open/conftest.sh
-index cd23bb1d..e3975195 100755
+index 9598f995..45ca4e4b 100755
 --- a/kernel-open/conftest.sh
 +++ b/kernel-open/conftest.sh
 @@ -1327,6 +1327,36 @@ compile_test() {

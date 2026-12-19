@@ -46,10 +46,10 @@ index 61a5f636..b05da260 100644
  NvBool nvHdmiScdcWantsForceFrl(const NVDpyEvoRec *pDpyEvo);
  void nvHdmiRefreshScdcSrcTestConfig(NVDpyEvoPtr pDpyEvo);
 diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
-index 51a4ad7e..cde44f95 100644
+index 4ffb4252..eccb10e5 100644
 --- a/src/nvidia-modeset/include/nvkms-types.h
 +++ b/src/nvidia-modeset/include/nvkms-types.h
-@@ -2456,6 +2456,11 @@ typedef struct _NVDpyEvoRec {
+@@ -2451,6 +2451,11 @@ typedef struct _NVDpyEvoRec {
          /* srcCaps and sinkCaps came from lastTrainedFrl, not an assessment. */
          NvBool frlCapsRestored                 : 1;
          NvU8 frlLinkFailures;

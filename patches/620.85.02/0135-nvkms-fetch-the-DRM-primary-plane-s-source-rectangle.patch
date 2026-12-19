@@ -62,7 +62,7 @@ index 5077486d..7e5af2bd 100644
  
  #ifdef __cplusplus
 diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
-index cde44f95..3a0cf682 100644
+index eccb10e5..a0600071 100644
 --- a/src/nvidia-modeset/include/nvkms-types.h
 +++ b/src/nvidia-modeset/include/nvkms-types.h
 @@ -631,6 +631,12 @@ typedef struct {

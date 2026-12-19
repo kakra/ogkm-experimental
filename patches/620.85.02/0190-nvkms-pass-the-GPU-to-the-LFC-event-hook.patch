@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fazzi <faaris.ansari@proton.me>
+Date: Wed, 16 Dec 2026 20:27:59 +0000
+Subject: [PATCH] nvkms: pass the GPU to the LFC event hook
+
+nvkms_vrr_lfc_event() only took the apiHead. That tells apart the
+displays of one GPU, but not those of different GPUs, which have the
+same apiHeads. Pass the GPU id too, so that a probe on the hook can tell
+which display an event is for on systems with several GPUs.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../nvidia-modeset/nvidia-modeset-linux.c     |  3 ++-
+ .../nvidia-modeset-os-interface.h             |  4 +++-
+ .../include/nvidia-modeset-os-interface.h     |  4 +++-
+ src/nvidia-modeset/src/nvkms-vrr.c            | 20 ++++++++++++++-----
+ 4 files changed, 23 insertions(+), 8 deletions(-)
+
+diff --git a/kernel-open/nvidia-modeset/nvidia-modeset-linux.c b/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
+index aaac2ee7..7729822f 100644
+--- a/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
++++ b/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
+@@ -330,7 +330,8 @@ NvBool nvkms_vrr_lfc_lowest_multiplier(void)
+     return READ_ONCE(vrr_lfc_lowest_multiplier);
+ }
+ 
+-noinline void nvkms_vrr_lfc_event(NvU32 apiHead, enum NvKmsVrrLfcEvent event)
++noinline void nvkms_vrr_lfc_event(NvU32 gpuId, NvU32 apiHead,
++                                  enum NvKmsVrrLfcEvent event)
+ {
+ }
+ 
+diff --git a/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h b/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
+index fd6f6859..5165d095 100644
+--- a/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
++++ b/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
+@@ -135,6 +135,7 @@ NvBool nvkms_vrr_lfc_lowest_multiplier(void);
+ 
+ /*
+  * What LFC did, for kprobes: functions in the NVKMS core can't be probed.
++ * apiHead tells apart the displays of one GPU, gpuId the GPUs.
+  */
+ enum NvKmsVrrLfcEvent {
+     NVKMS_VRR_LFC_EVENT_REPEAT = 0,
+@@ -143,7 +144,8 @@ enum NvKmsVrrLfcEvent {
+     NVKMS_VRR_LFC_EVENT_COLLISION = 3,
+     NVKMS_VRR_LFC_EVENT_BACKOFF = 4,
+ };
+-void nvkms_vrr_lfc_event(NvU32 apiHead, enum NvKmsVrrLfcEvent event);
++void nvkms_vrr_lfc_event(NvU32 gpuId, NvU32 apiHead,
++                         enum NvKmsVrrLfcEvent event);
+ NvBool nvkms_debug_logging(void);
+ void nvkms_extcon_report_hdmi(NvBool state);
+ void nvkms_extcon_report_hdmi_audio(NvBool state);
+diff --git a/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h b/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
+index fd6f6859..5165d095 100644
+--- a/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
++++ b/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
+@@ -135,6 +135,7 @@ NvBool nvkms_vrr_lfc_lowest_multiplier(void);
+ 
+ /*
+  * What LFC did, for kprobes: functions in the NVKMS core can't be probed.
++ * apiHead tells apart the displays of one GPU, gpuId the GPUs.
+  */
+ enum NvKmsVrrLfcEvent {
+     NVKMS_VRR_LFC_EVENT_REPEAT = 0,
+@@ -143,7 +144,8 @@ enum NvKmsVrrLfcEvent {
+     NVKMS_VRR_LFC_EVENT_COLLISION = 3,
+     NVKMS_VRR_LFC_EVENT_BACKOFF = 4,
+ };
+-void nvkms_vrr_lfc_event(NvU32 apiHead, enum NvKmsVrrLfcEvent event);
++void nvkms_vrr_lfc_event(NvU32 gpuId, NvU32 apiHead,
++                         enum NvKmsVrrLfcEvent event);
+ NvBool nvkms_debug_logging(void);
+ void nvkms_extcon_report_hdmi(NvBool state);
+ void nvkms_extcon_report_hdmi_audio(NvBool state);
+diff --git a/src/nvidia-modeset/src/nvkms-vrr.c b/src/nvidia-modeset/src/nvkms-vrr.c
+index 3493aeec..261bf750 100644
+--- a/src/nvidia-modeset/src/nvkms-vrr.c
++++ b/src/nvidia-modeset/src/nvkms-vrr.c
+@@ -1021,6 +1021,15 @@ VrrUnstallTimer(void *dataPtr, NvU32 dataU32)
+  */
+ #define NVKMS_VRR_LFC_TIMER_SLACK_US  100
+ 
++static void LfcEvent(const NVDispEvoRec *pDispEvo, const NvU32 apiHead,
++                     const enum NvKmsVrrLfcEvent event)
++{
++    const NVDevEvoRec *pDevEvo = pDispEvo->pDevEvo;
++
++    nvkms_vrr_lfc_event(pDevEvo->pSubDevices[pDispEvo->displayOwner]->gpuId,
++                        apiHead, event);
++}
++
+ static NvU32 LfcMidPointDelta(const NvU32 frameUs, const NvU32 multiplier,
+                               const NvU32 midPointUs)
+ {
+@@ -1221,7 +1230,8 @@ static void LfcRepeatTimer(void *dataPtr, NvU32 apiHead)
+     }
+ 
+     if (LfcFlipPending(pDispEvo, apiHead)) {
+-        nvkms_vrr_lfc_event(apiHead, NVKMS_VRR_LFC_EVENT_SKIP_FLIP_PENDING);
++        LfcEvent(pDispEvo, apiHead,
++                 NVKMS_VRR_LFC_EVENT_SKIP_FLIP_PENDING);
+         return;
+     }
+ 
+@@ -1229,7 +1239,7 @@ static void LfcRepeatTimer(void *dataPtr, NvU32 apiHead)
+     nowUs = nvkms_get_usec();
+     if ((nowUs + minUs + NVKMS_VRR_LFC_GUARD_US) >
+         (pLfc->lastFlipUs + pLfc->frameUs)) {
+-        nvkms_vrr_lfc_event(apiHead, NVKMS_VRR_LFC_EVENT_SKIP_LATE);
++        LfcEvent(pDispEvo, apiHead, NVKMS_VRR_LFC_EVENT_SKIP_LATE);
+         return;
+     }
+ 
+@@ -1240,7 +1250,7 @@ static void LfcRepeatTimer(void *dataPtr, NvU32 apiHead)
+     }
+ 
+     pLfc->lastRepeatUs = nowUs;
+-    nvkms_vrr_lfc_event(apiHead, NVKMS_VRR_LFC_EVENT_REPEAT);
++    LfcEvent(pDispEvo, apiHead, NVKMS_VRR_LFC_EVENT_REPEAT);
+ 
+     if (--pLfc->repeatsLeft > 0) {
+         LfcScheduleRepeat(pDispEvo, apiHead, nowUs,
+@@ -1278,12 +1288,12 @@ void nvVrrLfcNotifyFlip(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+                 pLfc->collisionScore--;
+             }
+         } else {
+-            nvkms_vrr_lfc_event(apiHead, NVKMS_VRR_LFC_EVENT_COLLISION);
++            LfcEvent(pDispEvo, apiHead, NVKMS_VRR_LFC_EVENT_COLLISION);
+ 
+             pLfc->collisionScore += NVKMS_VRR_LFC_COLLISION_COST;
+             if (pLfc->collisionScore >=
+                 (NVKMS_VRR_LFC_MAX_COLLISIONS * NVKMS_VRR_LFC_COLLISION_COST)) {
+-                nvkms_vrr_lfc_event(apiHead, NVKMS_VRR_LFC_EVENT_BACKOFF);
++                LfcEvent(pDispEvo, apiHead, NVKMS_VRR_LFC_EVENT_BACKOFF);
+                 pLfc->collisionScore = 0;
+                 pLfc->backoffUntilUs = nowUs + NVKMS_VRR_LFC_BACKOFF_US;
+             }

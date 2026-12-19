@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Fri, 18 Dec 2026 13:05:15 +0100
+Subject: [PATCH] nvkms: fail nvRMIdleBaseChannel() cleanly without a main
+ layer
+
+The main layer channel of a head can be NULL if the display channels
+were torn down and never reallocated, e.g. after RM failed to restore
+the GPU on resume. nvRMIdleBaseChannel() dereferenced it. Log an error
+and return FALSE instead.
+
+Taken from upstream PR 1648.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/src/nvkms-rm.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/nvidia-modeset/src/nvkms-rm.c b/src/nvidia-modeset/src/nvkms-rm.c
+index 7c4d7208..ad3b0bf0 100644
+--- a/src/nvidia-modeset/src/nvkms-rm.c
++++ b/src/nvidia-modeset/src/nvkms-rm.c
+@@ -3624,6 +3624,17 @@ NvBool nvRMIdleBaseChannel(NVDevEvoPtr pDevEvo, NvU32 head,
+ 
+     *stoppedBase = FALSE;
+ 
++    /*
++     * The main layer channel can be NULL if the display channels were torn
++     * down and never reallocated, e.g. after RM failed to restore the GPU
++     * on resume.  Fail cleanly instead of dereferencing it.
++     */
++    if (pMainLayerChannel == NULL) {
++        nvEvoLogDev(pDevEvo, EVO_LOG_ERROR,
++                    "No main layer channel allocated for head %d", head);
++        return FALSE;
++    }
++
+     do {
+         if (!pDevEvo->hal->IsChannelMethodPending(pDevEvo,
+                                                   pMainLayerChannel,

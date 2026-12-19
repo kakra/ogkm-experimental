@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Fri, 18 Dec 2026 13:05:15 +0100
+Subject: [PATCH] nvidia: return the error of
+ gpuGetCeFaultMethodBufferSize_KERNEL()
+
+gpuGetCeFaultMethodBufferSize_KERNEL() returned NV_OK even when
+kceGetFaultMethodBufferSize() failed, without writing *size. Its callers
+in kernel_fifo_gv100.c and kernel_channel_group_gv100.c then went on
+with an uninitialized buffer size. Return the status.
+
+Taken from upstream PR 1678.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/nvidia/src/kernel/gpu/gpu.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/nvidia/src/kernel/gpu/gpu.c b/src/nvidia/src/kernel/gpu/gpu.c
+index 614f8b56..fe5c4fd7 100644
+--- a/src/nvidia/src/kernel/gpu/gpu.c
++++ b/src/nvidia/src/kernel/gpu/gpu.c
+@@ -6504,7 +6504,7 @@ NV_STATUS gpuGetCeFaultMethodBufferSize_KERNEL(OBJGPU *pGpu, NvU32 *size)
+     if (status == NV_OK)
+         *size = sz;
+ 
+-    return NV_OK;
++    return status;
+ }
+ 
+ void gpuServiceInterruptsAllGpus_IMPL

@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Sat, 19 Dec 2026 20:16:18 +0100
+Subject: [PATCH] nvkms: ask RM whether an LFC flip is pending only while it
+ can be
+
+The LFC repeat timer runs on the NVKMS thread with nvkms_lock held and, for
+every repeat, asks RM whether the main layer channel is idle.
+NVC370_CTRL_CMD_GET_CHANNEL_INFO is routed to GSP and takes the RM API
+write lock and the GPU lock. LFC is on by default and active whenever a
+game runs below the display's minimum refresh rate, so this adds an RM
+round trip under nvkms_lock to every repeat, which is the stall pattern
+other patches remove from the flip path: flips and vblank callbacks of all
+heads wait on nvkms_lock while its holder waits for the RM API lock, which
+system memory allocations hold for milliseconds under memory pressure. A
+late answer also makes the repeat late, and a late repeat is skipped.
+
+LFC already learns from the completion notifier event of a main layer flip
+when the flip took effect (nvVrrLfcNotifyFlipLatched()), and times the
+repeats from it. Mark a main layer flip pending when LFC is told about its
+submit, and clear the mark once the event of the last submitted flip was
+taken. Ask RM only while the mark is set, and clear it when RM says the
+channel is idle. Flips without that event keep the mark, so this asks
+every time for them, as before. Stale events that LFC ignores don't clear
+the mark.
+
+Not measured; the nvkms_vrr_lfc_event probe shows whether repeats are
+still skipped as pending.
+
+Fixes: 93a9ef62f40b ("nvkms: add low framerate compensation for VRR")
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/include/nvkms-types.h |  5 +++++
+ src/nvidia-modeset/src/nvkms-vrr.c       | 21 +++++++++++++++++++++
+ 2 files changed, 26 insertions(+)
+
+diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
+index e3a045c2..7e6fc434 100644
+--- a/src/nvidia-modeset/include/nvkms-types.h
++++ b/src/nvidia-modeset/include/nvkms-types.h
+@@ -2156,6 +2156,11 @@ typedef struct _NVVrrLfcState {
+     } pendingLatches[NVKMS_VRR_LFC_MAX_PENDING_LATCHES];
+     NvU32 latchesPending;
+     NvBool active;
++    /*
++     * A main layer flip was submitted and its completion notifier event
++     * hasn't arrived yet; only then ask RM whether the channel is idle.
++     */
++    NvBool flipPending;
+ } NVVrrLfcState;
+ 
+ typedef struct _NVDispEvoRec {
+diff --git a/src/nvidia-modeset/src/nvkms-vrr.c b/src/nvidia-modeset/src/nvkms-vrr.c
+index 2a0e021d..1a63186c 100644
+--- a/src/nvidia-modeset/src/nvkms-vrr.c
++++ b/src/nvidia-modeset/src/nvkms-vrr.c
+@@ -1171,12 +1171,24 @@ static NvBool LfcGetRefreshRange(const NVDispEvoRec *pDispEvo,
+ 
+ /*!
+  * Return whether a flip on the main layer of the apiHead is still pending.
++ *
++ * Asking RM takes the RM API lock and goes to GSP, and this runs with
++ * nvkms_lock held for every repeat. So only ask while a main layer flip was
++ * submitted and nvVrrLfcNotifyFlipLatched() hasn't seen it take effect yet.
++ * Repeats are normally timed from that event, so on the common path the
++ * flip is known to be done. Flips without that event (no client asked for
++ * it) leave the mark set, and this asks every time, as before.
+  */
+ static NvBool LfcFlipPending(NVDispEvoPtr pDispEvo, const NvU32 apiHead)
+ {
+     NVDevEvoPtr pDevEvo = pDispEvo->pDevEvo;
++    NVVrrLfcState *pLfc = &pDispEvo->vrr.lfc[apiHead];
+     NvU32 head;
+ 
++    if (!pLfc->flipPending) {
++        return FALSE;
++    }
++
+     FOR_EACH_EVO_HW_HEAD_IN_MASK(pDispEvo->apiHeadState[apiHead].hwHeadsMask, head) {
+         NvBool isIdle = FALSE;
+ 
+@@ -1188,6 +1200,8 @@ static NvBool LfcFlipPending(NVDispEvoPtr pDispEvo, const NvU32 apiHead)
+         }
+     }
+ 
++    pLfc->flipPending = FALSE;
++
+     return FALSE;
+ }
+ 
+@@ -1445,6 +1459,7 @@ void nvVrrLfcNotifyFlip(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+     const NvU64 nowUs = nvkms_get_usec();
+ 
+     LfcRecordSubmit(pLfc, nowUs);
++    pLfc->flipPending = TRUE;
+ 
+     if (!latchEvent) {
+         // Events of earlier flips would come after this frame started.
+@@ -1492,6 +1507,12 @@ void nvVrrLfcNotifyFlipLatched(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+ 
+     tearing = pLfc->pendingLatches[0].tearing;
+     LfcDequeueLatch(pLfc);
++
++    // The last submitted flip took effect: no need to ask RM about it.
++    if (pLfc->latchesPending == 0) {
++        pLfc->flipPending = FALSE;
++    }
++
+     LfcNewFrame(pDispEvo, apiHead, tearing, latchUs);
+ }
+ 

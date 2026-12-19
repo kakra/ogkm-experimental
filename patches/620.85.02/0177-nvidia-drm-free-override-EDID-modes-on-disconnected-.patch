@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Fri, 18 Dec 2026 13:05:15 +0100
+Subject: [PATCH] nvidia-drm: free override EDID modes on disconnected
+ connectors
+
+__nv_drm_detect_encoder() calls drm_edid_override_connector_update() to
+hand an override EDID (drm.edid_firmware or the debugfs edid_override)
+to NVKMS. That helper also adds the override's modes to
+connector->probed_modes, and drm_helper_probe_single_connector_modes()
+only moves probed_modes into connector->modes for a connected
+connector. On a disconnected connector the modes were never freed, and
+the list doubled on every probe, because add_alternate_cea_modes()
+duplicates every CEA mode already on it, the stale ones included.
+
+Free probed_modes in __nv_drm_connector_detect_internal() when the
+connector is reported disconnected. Connected connectors are unaffected.
+
+Taken from upstream PR 1643.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/nvidia-drm/nvidia-drm-connector.c | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-connector.c b/kernel-open/nvidia-drm/nvidia-drm-connector.c
+index 6b811107..7c2c1a49 100644
+--- a/kernel-open/nvidia-drm/nvidia-drm-connector.c
++++ b/kernel-open/nvidia-drm/nvidia-drm-connector.c
+@@ -467,9 +467,21 @@ done:
+ 
+     nv_drm_free(pDetectParams);
+ 
+-    if (status == connector_status_disconnected &&
+-        nv_connector->modeset_permission_filep) {
+-        nv_drm_connector_revoke_permissions(dev, nv_connector);
++    if (status == connector_status_disconnected) {
++        struct drm_display_mode *mode, *tmp;
++
++        /*
++         * An override EDID adds modes to probed_modes, which the probe
++         * helper only drains for connected connectors.
++         */
++        list_for_each_entry_safe(mode, tmp, &connector->probed_modes, head) {
++            list_del(&mode->head);
++            drm_mode_destroy(dev, mode);
++        }
++
++        if (nv_connector->modeset_permission_filep) {
++            nv_drm_connector_revoke_permissions(dev, nv_connector);
++        }
+     }
+ 
+     return status;

@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Fri, 18 Dec 2026 14:07:05 +0100
+Subject: [PATCH] nvidia-drm: return the error of nv_drm_grant_sub_ownership()
+
+nv_drm_grant_sub_ownership() tracked its result in ret but always
+returned 0. DRM_MODESET_LOCK_ALL_BEGIN() takes the modeset locks
+interruptibly, and when a signal interrupts it (-EINTR, e.g. SIGALRM or
+SIGIO for Xorg) it skips straight to DRM_MODESET_LOCK_ALL_END() without
+granting anything. Userspace was told the grant succeeded, so drmIoctl()
+didn't restart it, and Xorg's following NVKMS_IOCTL_ACQUIRE_PERMISSIONS
+failed: "Failed to acquire modesetting permission", "EnterVT failed for
+screen 0", and the X server exits. This was seen on S3 resume with
+nvidia-drm's fbdev holding NVKMS ownership, when the grant contends with
+post-resume fbdev and hotplug modesets.
+
+Return ret, as nv_drm_revoke_sub_ownership() does. A grant that NVKMS
+refuses, or a second grant while one is active, now fails with -EINVAL
+instead of reporting success; the X driver's permission request failed
+in those cases anyway.
+
+Reported as upstream issue 1668.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/nvidia-drm/nvidia-drm-drv.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-drv.c b/kernel-open/nvidia-drm/nvidia-drm-drv.c
+index a3751afb..e205cc35 100644
+--- a/kernel-open/nvidia-drm/nvidia-drm-drv.c
++++ b/kernel-open/nvidia-drm/nvidia-drm-drv.c
+@@ -1729,7 +1729,7 @@ done:
+ #else
+     mutex_unlock(&dev->mode_config.mutex);
+ #endif
+-    return 0;
++    return ret;
+ }
+ 
+ static int nv_drm_grant_permission_ioctl(struct drm_device *dev, void *data,

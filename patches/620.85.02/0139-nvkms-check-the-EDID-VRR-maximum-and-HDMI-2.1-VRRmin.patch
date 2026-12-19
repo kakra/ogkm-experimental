@@ -189,7 +189,7 @@ index bddb26d2..e8fd856f 100644
              pDpyEvo->vrr.type =
                  NVKMS_DPY_VRR_TYPE_ADAPTIVE_SYNC_DEFAULTLISTED;
 diff --git a/src/nvidia-modeset/src/nvkms-vrr.c b/src/nvidia-modeset/src/nvkms-vrr.c
-index 88ba557c..ccb965ae 100644
+index 744f4cd9..02260eb5 100644
 --- a/src/nvidia-modeset/src/nvkms-vrr.c
 +++ b/src/nvidia-modeset/src/nvkms-vrr.c
 @@ -266,6 +266,35 @@ static NvBool GetEdidMinRefreshRate(

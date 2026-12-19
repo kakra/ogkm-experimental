@@ -1,6 +1,6 @@
 # Before offering the sysmem patches upstream
 
-The order-0 sysmem patches (176 to 184 in the 620.85.02 series: whole
+The order-0 sysmem patches (194 to 202 in the 620.85.02 series: whole
 pageblocks, their caching type, the `sysmem` gauge, pool trimming, the
 pageblock reserve with CMA, block tails and the arena) are tested on one
 machine. This list has to be worked through before they are offered to

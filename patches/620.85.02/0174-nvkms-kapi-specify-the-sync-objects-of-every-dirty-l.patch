@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Fri, 18 Dec 2026 13:05:15 +0100
+Subject: [PATCH] nvkms-kapi: specify the sync objects of every dirty layer
+ update
+
+NvKmsKapiPrimaryLayerConfigToKms() and NvKmsKapiOverlayLayerConfigToKms()
+fill in params->layer[].syncObjects.val for every committing update of a
+layer, but only set syncObjects.specified when the surface changes. For a
+flip that only changes another layer property (HDR metadata, transfer
+function, LUT, CSC, position, ...), NVKMS then keeps the layer's previous
+sync objects, and the window acquires the display semaphore of an older
+flip again. That slot was already released (DONE), so the window waits
+for READY forever: the display freezes until the channel idle times out
+or a later fence happens to reuse the slot.
+
+Set syncObjects.specified whenever the layer is dirty, so such a flip
+replaces or clears the sync state. A change of only srcX/srcY on the
+main layer is a head-level viewPortIn update: it still advances the
+completion notifier as before, but doesn't dirty the main layer's sync
+objects.
+
+This is the flip path of the same stale semaphore problem that "don't
+keep a flip's semaphore in later CRTC states" fixed for modesets.
+
+Taken from upstream PR 1664.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/kapi/src/nvkms-kapi.c | 24 ++++++++++++++++++++++--
+ 1 file changed, 22 insertions(+), 2 deletions(-)
+
+diff --git a/src/nvidia-modeset/kapi/src/nvkms-kapi.c b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
+index c2b489ab..c02e3f57 100644
+--- a/src/nvidia-modeset/kapi/src/nvkms-kapi.c
++++ b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
+@@ -3161,6 +3161,14 @@ static NvBool NvKmsKapiOverlayLayerConfigToKms(
+         changed = TRUE;
+     }
+ 
++    /*
++     * A dirty layer update without a new surface must still apply or clear
++     * syncObjects instead of retaining the previous flip's semaphore slot.
++     */
++    if (changed) {
++        params->layer[layer].syncObjects.specified = NV_TRUE;
++    }
++
+     if (commit && changed) {
+         NvU32 nextIndex = NVKMS_KAPI_INC_NOTIFIER_INDEX(
+                 device->layerState[head][layer].
+@@ -3218,6 +3226,7 @@ static NvBool NvKmsKapiPrimaryLayerConfigToKms(
+         &layerRequestedConfig->config;
+ 
+     NvBool changed = FALSE;
++    NvBool viewportChanged = FALSE;
+ 
+     if (layerRequestedConfig->flags.surfaceChanged || bFromKmsSetMode) {
+         params->layer[NVKMS_MAIN_LAYER].surface.specified = NV_TRUE;
+@@ -3253,7 +3262,7 @@ static NvBool NvKmsKapiPrimaryLayerConfigToKms(
+         params->viewPortIn.point.y = layerConfig->srcY;
+         params->viewPortIn.specified = NV_TRUE;
+ 
+-        changed = TRUE;
++        viewportChanged = TRUE;
+     }
+ 
+     if (layerRequestedConfig->flags.dstXYChanged || bFromKmsSetMode) {
+@@ -3369,7 +3378,18 @@ static NvBool NvKmsKapiPrimaryLayerConfigToKms(
+         changed = TRUE;
+     }
+ 
+-    if (commit && changed) {
++    /*
++     * Mark syncObjects.specified on both validation and commit for any dirty
++     * main-layer update so NVKMS replaces or clears the previous flip's
++     * synchronization state instead of retaining a consumed slot. Keep
++     * primary srcXYChanged-only requests as head-level viewPortIn updates
++     * without dirtying NVKMS_MAIN_LAYER.
++     */
++    if (changed) {
++        params->layer[NVKMS_MAIN_LAYER].syncObjects.specified = NV_TRUE;
++    }
++
++    if (commit && (changed || viewportChanged)) {
+         NvU32 nextIndex = NVKMS_KAPI_INC_NOTIFIER_INDEX(
+             device->layerState[head][NVKMS_MAIN_LAYER].
+             currFlipNotifierIndex);

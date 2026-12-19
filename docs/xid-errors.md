@@ -166,7 +166,7 @@ then only reports the recovery action for that UVM error. That
 driver did not. If the option was not set, the cause is open.
 
 **Can the series help?** If the assumption holds, not needed: the driver
-default (`NVreg_InitializeSystemMemoryAllocations=1`) avoids it. Patch 45
+default (`NVreg_InitializeSystemMemoryAllocations=1`) avoids it. Patch 78
 zeroes the RM heap from `os_alloc_mem()`, which covers a related class of
 uninitialized memory, but it does not change GPU system memory allocations;
 the fix for this case is the default setting.

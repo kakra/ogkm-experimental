@@ -62,7 +62,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  3 files changed, 243 insertions(+), 49 deletions(-)
 
 diff --git a/kernel-open/conftest.sh b/kernel-open/conftest.sh
-index e3975195..5323b8ef 100755
+index 45ca4e4b..5158afb1 100755
 --- a/kernel-open/conftest.sh
 +++ b/kernel-open/conftest.sh
 @@ -1357,6 +1357,26 @@ compile_test() {
