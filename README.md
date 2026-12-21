@@ -20,18 +20,6 @@ The main patch source,
 is a community branch maintained by Tom Englund. The patches collected here
 are not meant to be merged upstream as they are.
 
-## gpuwatch
-
-![gpuwatch overview, dark colour scheme](tools/gpuwatch/docs/gpuwatch-overview-dark.png)
-
-[gpuwatch](tools/gpuwatch/README.md) is a live monitor that comes with the
-series: it charts the sensors the patched driver exposes through hwmon, the
-diagnostic counters `vram_pressure` and `fix_hits`, the driver's own
-system memory (`/proc/driver/nvidia/sysmem`), and NVML data such as
-clock event reasons and PCIe traffic. See
-[tools/gpuwatch/README.md](tools/gpuwatch/README.md) for features, building
-and usage.
-
 ## Disclaimer
 
 These patches change a kernel driver. Only use them if you know what you are
@@ -52,6 +40,79 @@ risk. No backup, no mercy. ;-)
 |---|---|---|
 | 620.85.02 | [`patches/620.85.02/`](patches/620.85.02/) | [`ogkm/620.85.02`](https://github.com/kakra/open-gpu-kernel-modules/tree/ogkm/620.85.02) |
 
+## Using a series
+
+The series is built, tested and recommended as a whole, applied in the
+order of its numbering (`patches/<release>/series`). Later patches build
+on earlier ones. The table in `patches/<release>/README.md` documents
+where each patch comes from; taking single patches or groups out of the
+series is possible, e.g. with the help of an AI coding agent, but that is
+untested and not maintained here.
+
+The series changes `src/` as well as `kernel-open/`, so it needs the full
+module source of the matching release. There are three ways to get it
+onto a system, all described in [docs/installing.md](docs/installing.md),
+which is written so that an AI coding agent can follow it as well:
+
+- **Patch the distribution package** that builds the open modules from
+  the full source (e.g. Gentoo user patches, an Arch `PKGBUILD`). The
+  package manager then rebuilds the modules for new kernels and can roll
+  back.
+- **Build the fork branch by hand** and install the modules over those of
+  the packaged driver of the same release, which keeps providing the
+  user-space driver and the GSP firmware.
+- The `kernel-open/` tree of the `.run` installer and of most DKMS
+  packages ships parts of the driver only as prebuilt objects; the series
+  cannot be applied there.
+
+On a clone of the upstream repository:
+
+```sh
+git checkout -b ogkm 620.85.02
+git am /path/to/ogkm-experimental/patches/620.85.02/*.patch
+make modules -j$(nproc)
+```
+
+Or check out the fork branch directly (`git submodule update --init driver`).
+The modules must be used with the GSP firmware and user-space components of
+the same driver release, see the upstream README.
+
+## What the series changes
+
+The series aims at flat frame pacing and fewer stalls under memory
+pressure:
+
+- less fragmentation of system memory by the driver's allocations, which
+  otherwise mixes page types and causes compaction stalls in the kernel,
+  e.g. when games stream world data from the file system; an optional
+  CMA pool keeps the driver's allocations together;
+- fewer allocation stalls through pre-allocated memory pools;
+- VRAM and the system memory fallback ("shared memory") used as the
+  driver intends, instead of allocation requests failing because of
+  driver bugs;
+- fewer missed page flips (stutter and skipped frames) and shorter lock
+  hold times in the display path.
+
+Because allocations that used to fail now succeed, a game may use more
+VRAM and system memory than with the stock driver. Games that kept
+textures at lower resolution or loaded them late may now overflow VRAM
+with settings that seemed to fit before; lowering texture settings a
+little helps where an engine handles the VRAM budget poorly.
+[HISTORY.md](HISTORY.md) and `analysis/` describe each change and how
+it was measured.
+
+## gpuwatch
+
+![gpuwatch overview, dark colour scheme](tools/gpuwatch/docs/gpuwatch-overview-dark.png)
+
+[gpuwatch](tools/gpuwatch/README.md) is a live monitor that comes with the
+series: it charts the sensors the patched driver exposes through hwmon, the
+diagnostic counters `vram_pressure` and `fix_hits`, the driver's own
+system memory (`/proc/driver/nvidia/sysmem`), and NVML data such as
+clock event reasons and PCIe traffic. See
+[tools/gpuwatch/README.md](tools/gpuwatch/README.md) for features, building
+and usage.
+
 ## Layout
 
 | Path | Content |
@@ -64,22 +125,6 @@ risk. No backup, no mercy. ;-)
 | `docs/` | Workflow, building, test system, patch reviews |
 | `tools/` | Export, check and log sanitizing scripts, `vram-pressure.py` for the counters of the series (see [docs/driver-internals.md](docs/driver-internals.md)); `tools/trace/` holds the tracing scripts used for the evidence; [`tools/gpuwatch/`](tools/gpuwatch/README.md) is a live monitor of the GPU sensors and the counters of the series |
 | `HISTORY.md` | What changed in the series per driver release, and why |
-
-## Using a series
-
-On a clone of the upstream repository:
-
-```sh
-git checkout -b ogkm 620.85.02
-git am /path/to/ogkm-experimental/patches/620.85.02/*.patch
-make modules -j$(nproc)
-```
-
-Or check out the fork branch directly (`git submodule update --init driver`).
-The modules must be used with the GSP firmware and user-space components of
-the same driver release, see the upstream README. How to integrate the series
-into a distribution package is described in [docs/installing.md](docs/installing.md),
-written so that an AI coding agent can follow it as well.
 
 ## Background
 
