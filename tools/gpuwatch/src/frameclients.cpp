@@ -122,6 +122,9 @@ std::string FrameClient::swapchainText() const
     const char *space = colorSpaceName(colorSpace);
     s += std::string(", ") + (space ? space : "sRGB");
     s += hdrColorSpace(colorSpace) ? " (HDR)" : " (SDR)";
+    if (unlocked)
+        more += "; the layer's memory is not locked in RAM (RLIMIT_MEMLOCK), "
+                "so it may stall the game under memory pressure";
     return s + more;
 }
 
@@ -622,6 +625,7 @@ void FrameClients::scan(int64_t now_ns)
                 s->client->presentMode = h->present_mode;
                 s->client->colorSpace = h->color_space;
                 s->client->device = FrameClient::deviceOf(*h);
+                s->client->unlocked = (h->flags & GPUWATCH_SHM_FLAG_UNLOCKED) != 0;
             } else if (now_ns - s->openedNs > kInvalidAfterNs) {
                 close(*s, true);
             }
@@ -712,6 +716,7 @@ void FrameClients::sample(int64_t now_ns, int64_t interval_ns)
             c->presentMode = primary->header->present_mode;
             c->colorSpace = primary->header->color_space;
             c->device = FrameClient::deviceOf(*primary->header);
+            c->unlocked = (primary->header->flags & GPUWATCH_SHM_FLAG_UNLOCKED) != 0;
         }
         c->addFrames(now_ns, interval_ns, primary->pending, primary->prevPresentNs, primary->prevPresentSpentNs);
         const gpuwatch_shm_header *h = primary->header;

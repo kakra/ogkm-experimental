@@ -26,6 +26,7 @@
 #include <vulkan/vulkan.h>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -64,6 +65,15 @@ public:
     ~GpuTiming();
     GpuTiming(const GpuTiming &) = delete;
     GpuTiming &operator=(const GpuTiming &) = delete;
+    // In pages of its own, so that it can be locked in RAM alone and
+    // unmapping it unlocks it again.
+    static void *operator new(std::size_t size);
+    static void operator delete(void *p, std::size_t size) noexcept;
+    // Locks it in RAM (mlock): every submit and present writes its frames,
+    // some 180 KiB, and a page swapped out would fault back in on the
+    // application's thread. Fails beyond RLIMIT_MEMLOCK; it then works on
+    // unlocked.
+    bool lockInMemory();
 
     // A queue the application got; protected queues are left alone.
     void addQueue(VkQueue queue, uint32_t family, bool isProtected);

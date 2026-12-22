@@ -547,6 +547,30 @@ private slots:
         h.pci_function = 0;
         QCOMPARE(FrameClient::deviceOf(h).pci, std::string("0000:2b:00.0"));
     }
+
+    // A layer that could not lock its memory says so in its flags; the
+    // tooltip of the swapchain tells it.
+    void tellsWhenTheLayerMemoryIsNotLocked()
+    {
+        QTemporaryDir dir;
+        FrameClients clients(dir.path().toStdString());
+        Writer w(dir.path(), self(), processStartTime(self()), 0, "Game.exe");
+        int64_t t = w.frames(kSecond, 10, 10'000'000);
+        clients.scan(t);
+        t = w.frames(t, 25, 10'000'000);
+        clients.sample(t, kSecond / 4);
+        const FrameClient &c = *clients.clients().front();
+        QVERIFY(!c.unlocked);
+        QVERIFY(c.swapchainText().find("not locked") == std::string::npos);
+        Writer again(dir.path(), self(), processStartTime(self()), 1, "Game.exe");
+        again.h->flags |= GPUWATCH_SHM_FLAG_UNLOCKED;
+        clients.scan(t);
+        t = again.frames(t, 50, 10'000'000);
+        clients.sample(t, kSecond / 4);
+        QVERIFY(c.unlocked);
+        QVERIFY(c.swapchainText().find("; the layer's memory is not locked in RAM (RLIMIT_MEMLOCK)")
+                != std::string::npos);
+    }
 };
 
 QTEST_GUILESS_MAIN(TestFrameClients)

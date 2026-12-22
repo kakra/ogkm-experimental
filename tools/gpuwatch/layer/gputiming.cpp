@@ -4,6 +4,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <new>
+
+#include <sys/mman.h>
+#include <unistd.h>
 
 namespace {
 
@@ -45,6 +49,35 @@ GpuTiming::GpuTiming(VkDevice device, const Functions &functions, double timesta
 {
     if (!m_fn.complete() || !(m_period > 0))
         m_off = true;
+}
+
+namespace {
+
+std::size_t pageRounded(std::size_t size)
+{
+    const std::size_t page = std::size_t(sysconf(_SC_PAGESIZE));
+    return (size + page - 1) / page * page;
+}
+
+} // namespace
+
+void *GpuTiming::operator new(std::size_t size)
+{
+    void *p = mmap(nullptr, pageRounded(size), PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED)
+        throw std::bad_alloc();
+    return p;
+}
+
+void GpuTiming::operator delete(void *p, std::size_t size) noexcept
+{
+    if (p)
+        munmap(p, pageRounded(size));
+}
+
+bool GpuTiming::lockInMemory()
+{
+    return mlock(this, sizeof(*this)) == 0;
 }
 
 GpuTiming::~GpuTiming()

@@ -10,6 +10,9 @@
 
 #include "gputiming.h"
 
+#include <sys/resource.h>
+#include <unistd.h>
+
 namespace {
 
 struct Command
@@ -213,6 +216,21 @@ private slots:
         timing->addQueue(copy, 1, false);
         written.clear();
         record = 0;
+    }
+
+    // In pages of its own, so locking it locks nothing else and freeing
+    // it unlocks it; locked as far as RLIMIT_MEMLOCK allows.
+    void livesInPagesOfItsOwnAndLocks()
+    {
+        const auto page = uintptr_t(sysconf(_SC_PAGESIZE));
+        QCOMPARE(uintptr_t(timing.get()) % page, uintptr_t(0));
+        rlimit limit{};
+        QCOMPARE(getrlimit(RLIMIT_MEMLOCK, &limit), 0);
+        if (limit.rlim_cur != RLIM_INFINITY && limit.rlim_cur < 4 * sizeof(GpuTiming))
+            QSKIP("RLIMIT_MEMLOCK too low to lock");
+        QVERIFY(timing->lockInMemory());
+        submit(graphics);
+        present();
     }
 
     void measuresOnlyWithAReader()

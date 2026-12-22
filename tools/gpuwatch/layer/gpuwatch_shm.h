@@ -40,6 +40,11 @@
 #define GPUWATCH_SHM_FLAG_DEVICE 0x1u
 /* flags: pci_domain to pci_function are written (VK_EXT_pci_bus_info) */
 #define GPUWATCH_SHM_FLAG_PCI 0x2u
+/* flags: the layer could not lock this file or the device's GPU timing in
+ * RAM (mlock, usually beyond RLIMIT_MEMLOCK), so their pages may be
+ * swapped out and fault back in on the application's threads. Older
+ * layers lock nothing and leave it clear. */
+#define GPUWATCH_SHM_FLAG_UNLOCKED 0x4u
 #define GPUWATCH_SHM_HEADER_SIZE 4096u
 #define GPUWATCH_SHM_RECORDS 4096u
 #define GPUWATCH_SHM_GPU_RECORDS 4096u

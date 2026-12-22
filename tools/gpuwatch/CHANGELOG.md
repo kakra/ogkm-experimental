@@ -8,6 +8,16 @@ were pushed to the repository, the newest first, and those not pushed
 yet under Unreleased. The day of the first section, when this file was
 written, also covers everything gpuwatch had before.
 
+## 2026-12-23
+
+### Changed
+
+- The Vulkan layer locks the pages it writes on every frame in RAM (its
+  rings and its GPU timing), so that under memory pressure a page
+  swapped out cannot fault back in on the game's presenting thread.
+  Where `RLIMIT_MEMLOCK` does not allow it, the layer works on unlocked
+  and the tooltip of the application choice says so.
+
 ## 2026-12-21
 
 ### Added

@@ -34,6 +34,10 @@ public:
     } device;
     // The device of a layer's header.
     static Device deviceOf(const gpuwatch_shm_header &h);
+    // The layer could not lock its file or GPU timing in RAM (see
+    // GPUWATCH_SHM_FLAG_UNLOCKED): under memory pressure the measuring
+    // itself may then stall the game's threads.
+    bool unlocked = false;
 
     // Per gpuwatch sample: frames per second, and the frame time in ms as
     // min..max with the mean of the interval.
@@ -67,8 +71,8 @@ public:
     };
     std::vector<Other> others;
     // Its swapchain in full, for a tooltip: "2560×1440, FIFO (vsync),
-    // A2B10G10R10, HDR10", and the others not counted; empty before the
-    // layer reported one.
+    // A2B10G10R10, HDR10", the others not counted, and whether the
+    // layer's memory is not locked; empty before the layer reported one.
     std::string swapchainText() const;
     // "FIFO", "Mailbox", ...; null for a mode without a name here.
     static const char *presentModeName(uint32_t mode);

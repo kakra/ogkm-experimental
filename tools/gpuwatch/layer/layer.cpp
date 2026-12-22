@@ -323,6 +323,12 @@ void openShm(SwapchainData &s)
         unlink(s.path);
         return;
     }
+    // The present path writes the rings in turn, each record about once a
+    // minute at 60 fps: a page swapped out meanwhile would fault back in
+    // on the presenting thread. Locked, some 260 KiB per file against
+    // RLIMIT_MEMLOCK; munmap unlocks. Beyond the limit it goes on
+    // unlocked, and the flags tell gpuwatch.
+    const bool locked = mlock(map, GPUWATCH_SHM_FILE_SIZE) == 0;
     auto *h = static_cast<gpuwatch_shm_header *>(map);
     h->version = GPUWATCH_SHM_VERSION;
     h->header_size = GPUWATCH_SHM_HEADER_SIZE;
@@ -360,6 +366,8 @@ void openShm(SwapchainData &s)
         h->pci_function = d->pciFunction;
         h->flags = d->shmFlags;
     }
+    if (!locked)
+        h->flags |= GPUWATCH_SHM_FLAG_UNLOCKED;
     // The magic last: a reader that sees it sees the rest.
     __atomic_store_n(&h->magic, GPUWATCH_SHM_MAGIC, __ATOMIC_RELEASE);
     s.shm = h;
@@ -546,6 +554,8 @@ VKAPI_ATTR VkResult VKAPI_CALL CreateDevice(VkPhysicalDevice physicalDevice,
             fn.queueSubmit = d.queueSubmit;
             d.gpu = std::make_unique<GpuTiming>(device, fn, double(props.limits.timestampPeriod),
                                                 std::move(timing));
+            if (!d.gpu->lockInMemory())
+                d.shmFlags |= GPUWATCH_SHM_FLAG_UNLOCKED;
         }
         d.key.store(dispatchKey(device), std::memory_order_release);
         break;

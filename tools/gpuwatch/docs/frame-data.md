@@ -36,6 +36,16 @@ the vendor and device ID of its physical device and, where the driver has
 `VK_EXT_pci_bus_info`, its PCI address. gpuwatch uses it to take the
 driver's figures of that GPU for the [Bottleneck](bottleneck.md) verdict.
 
+The layer locks the pages it writes on every present and submit in RAM
+(`mlock`): the file of each swapchain (some 260 KiB) and the GPU timing
+of each device (some 180 KiB). Each record of a ring is written only
+about once a minute at 60 fps, so under memory pressure its page could
+be swapped out meanwhile and fault back in on the game's presenting
+thread, and the measuring would stall the game it measures. Locking
+needs no privileges up to `RLIMIT_MEMLOCK` (usually 8 MiB); beyond it
+the layer works on unlocked, and the tooltip of the application choice
+says that its memory is not locked. Nothing else of the game is locked.
+
 A frame runs from one present's entry to the next, so the time a frame
 was blocked (the Bottleneck page's present wait) is the previous
 present call and the waits since it returned, never more than the frame
