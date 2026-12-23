@@ -962,7 +962,13 @@ void GpuView::updatePauseIcon()
     if (!icon.isNull() && m_pause)
         m_pause->setIcon(tinted(icon, true));
     if (m_shotButton) {
-        QIcon camera = QIcon::fromTheme(QStringLiteral("camera-photo"));
+        // The symbolic one first: Breeze's camera-photo is a full-colour
+        // camera from 24 px on, which KDE's icon engine also takes for a
+        // 20 px button at a scale of 1.25, and which tinted becomes a
+        // filled block. The symbolic one is monochrome at every size.
+        QIcon camera = QIcon::fromTheme(QStringLiteral("camera-photo-symbolic"));
+        if (camera.isNull())
+            camera = QIcon::fromTheme(QStringLiteral("camera-photo"));
         if (camera.isNull())
             camera = QIcon::fromTheme(QStringLiteral("document-save"));
         if (camera.isNull())

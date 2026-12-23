@@ -18,6 +18,12 @@ written, also covers everything gpuwatch had before.
   Where `RLIMIT_MEMLOCK` does not allow it, the layer works on unlocked
   and the tooltip of the application choice says so.
 
+### Fixed
+
+- The screenshot button in the header showed a filled block instead of
+  the camera at a display scale above 1 on Plasma: it now takes the
+  icon theme's symbolic camera, which is monochrome at every size.
+
 ## 2026-12-21
 
 ### Added
