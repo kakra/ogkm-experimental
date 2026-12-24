@@ -91,7 +91,7 @@ index 92ebb22d..a2e414b7 100644
      NV_VRAM_PRESSURE_PAGE_POOL_TRIM,
      NV_VRAM_PRESSURE_EVENT_COUNT
 diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
-index 4a285b93..1d99a6d0 100644
+index a15ee3ad..f4f748b0 100644
 --- a/kernel-open/nvidia/nv-procfs.c
 +++ b/kernel-open/nvidia/nv-procfs.c
 @@ -262,6 +262,7 @@ static const char * const nv_vram_pressure_names[NV_VRAM_PRESSURE_EVENT_COUNT] =

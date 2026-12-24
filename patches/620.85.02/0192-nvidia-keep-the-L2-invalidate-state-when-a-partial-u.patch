@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Yury Zhelezko <yzhelezko@gmail.com>
+Date: Wed, 23 Dec 2026 17:49:48 +0100
+Subject: [PATCH] nvidia: keep the L2 invalidate state when a partial unmap
+ splits a mapping
+
+dmaAllocMapping_GM107() records in the DMA mapping descriptor whether the
+GPU L2 cache has to be invalidated when the mapping goes away
+(bNeedL2InvalidateAtUnmap) and for which aperture. It is set on Ampere and
+later for GPU-cached mappings of system and peer memory, because L2 is
+not coherent with CPU updates to that memory.
+
+virtmemUnmapFrom_IMPL() creates new descriptors for the unmapped part and
+for what is left on either side of it, but didn't copy these two fields,
+so they were zero. dmaFreeMapping_GM107() then skipped the invalidate for
+the partial unmap itself and for every later unmap of the remainders,
+leaving lines of the unmapped memory in L2.
+
+Copy both fields to all three descriptors.
+
+Taken from upstream PR 1705. The rest of that PR overlaps our own partial
+unmap fixes and is not included.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/nvidia/src/kernel/mem_mgr/virtual_mem.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+index 30fa7e3d..91dcb4a6 100644
+--- a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+@@ -1946,6 +1946,8 @@ virtmemUnmapFrom_IMPL
+         pDmaMappingInfoLeft->pMemoryRef         = pDmaMappingInfo->pMemoryRef;
+         pDmaMappingInfoLeft->addressTranslation = pDmaMappingInfo->addressTranslation;
+         pDmaMappingInfoLeft->mapPageSize        = pDmaMappingInfo->mapPageSize;
++        pDmaMappingInfoLeft->aperture           = pDmaMappingInfo->aperture;
++        pDmaMappingInfoLeft->bNeedL2InvalidateAtUnmap = pDmaMappingInfo->bNeedL2InvalidateAtUnmap;
+ 
+         NV_ASSERT_OK_OR_GOTO(status,
+             memdescCreateSubMem(&pDmaMappingInfoLeft->pMemDesc, pDmaMappingInfo->pMemDesc, pGpu,
+@@ -1965,6 +1967,8 @@ virtmemUnmapFrom_IMPL
+         pDmaMappingInfoRight->pMemoryRef         = pDmaMappingInfo->pMemoryRef;
+         pDmaMappingInfoRight->addressTranslation = pDmaMappingInfo->addressTranslation;
+         pDmaMappingInfoRight->mapPageSize        = pDmaMappingInfo->mapPageSize;
++        pDmaMappingInfoRight->aperture           = pDmaMappingInfo->aperture;
++        pDmaMappingInfoRight->bNeedL2InvalidateAtUnmap = pDmaMappingInfo->bNeedL2InvalidateAtUnmap;
+ 
+         NV_ASSERT_OK_OR_GOTO(status,
+             memdescCreateSubMem(&pDmaMappingInfoRight->pMemDesc, pDmaMappingInfo->pMemDesc, pGpu,
+@@ -1985,6 +1989,8 @@ virtmemUnmapFrom_IMPL
+         pDmaMappingInfoUnmap->pMemoryRef         = pDmaMappingInfo->pMemoryRef;
+         pDmaMappingInfoUnmap->addressTranslation = pDmaMappingInfo->addressTranslation;
+         pDmaMappingInfoUnmap->mapPageSize        = pDmaMappingInfo->mapPageSize;
++        pDmaMappingInfoUnmap->aperture           = pDmaMappingInfo->aperture;
++        pDmaMappingInfoUnmap->bNeedL2InvalidateAtUnmap = pDmaMappingInfo->bNeedL2InvalidateAtUnmap;
+ 
+         NV_ASSERT_OK_OR_GOTO(status,
+             memdescCreateSubMem(&pDmaMappingInfoUnmap->pMemDesc, pDmaMappingInfo->pMemDesc, pGpu,

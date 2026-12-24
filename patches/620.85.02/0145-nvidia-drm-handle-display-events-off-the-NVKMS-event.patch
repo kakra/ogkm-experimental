@@ -666,7 +666,7 @@ index d16394ea..9ec8157a 100644
       * @flip_event_wq:
       *
 diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
-index a0600071..53e67be2 100644
+index 2254e87c..236101e0 100644
 --- a/src/nvidia-modeset/include/nvkms-types.h
 +++ b/src/nvidia-modeset/include/nvkms-types.h
 @@ -1707,7 +1707,12 @@ typedef struct _NVConnectorEvoRec {

@@ -134,6 +134,13 @@ fault buffer asks for huge pages and retries with 4 KB
   `_gvaspaceMappingInsert()`) is a stale VA in the user space driver
   (`analysis/2026-10-28-vaspace-overlap.md`); `tools/trace/nv-vaspace-ioctl.bt`
   shows the caller.
+  Another cause, in the Vulkan driver of 620.85.02: under VRAM pressure it
+  unmaps a whole VirtualMemory range at an address shifted by the memory
+  offset of the binding, below the big page size, with the full size, so a
+  part stays mapped and the remap collides. Patch 193 (upstream PR
+  [#1706][pr-1706]) moves such unmaps back, and `fix_hits` counts them as
+  `dma_unmap_shift_normalized`; a message while that counter stays still
+  has the other cause.
 
 ## Counters and sensors of the series
 
@@ -166,31 +173,31 @@ that only run when video memory is short:
 | `sysmem_arena_block` | the arena added a pageblock (bytes of the block) |
 | `sysmem_arena_fallback` | such pages were left to single pages: the arena was at its limit or got no free pageblock |
 
-The system memory counters come from patches 194 to 202 (patch 196 adds
+The system memory counters come from patches 198 to 206 (patch 200 adds
 the `sysmem` file described below):
 
-- 194, "nvidia: allocate large order-0 sysmem from whole pageblocks":
+- 198, "nvidia: allocate large order-0 sysmem from whole pageblocks":
   `sysmem_block` and `sysmem_block_fallback`. An order-0 allocation of a
   pageblock or more takes free pageblocks without direct reclaim and
   splits them, so its pages stay together instead of pinning single
   unmovable pages into many Movable pageblocks.
-- 195 sets the caching type of such pageblocks with one range call per
+- 199 sets the caching type of such pageblocks with one range call per
   run, so the 2 MiB pages of the direct map are no longer split for
   uncached and write-combined allocations.
-- 197, "nvidia: trim idle page pools back to the buddy allocator":
+- 201, "nvidia: trim idle page pools back to the buddy allocator":
   `page_pool_trim`. Every 30 s while a page pool holds more than 32 MiB,
   a pool that saw no take and no put for 60 s gives back a quarter of
   what it holds above 32 MiB, at least 2 MiB, the pages alone or nearly
   alone in their pageblock first; without it, the pools only shrink under
   memory pressure.
-- 198, "nvidia: keep a reserve of free pageblocks for large sysmem
+- 202, "nvidia: keep a reserve of free pageblocks for large sysmem
   allocations": `sysmem_block_reserve`. The reserve (module parameter
   `sysmem_block_reserve_mb`, default 128, 0 disables, single-node systems
   only) is refilled by a worker that may reclaim and compact, outside the
   allocating thread, and given back by a shrinker under memory pressure.
   A taken block is freed and allocated again with the caller's flags, so
   it is charged to the caller's memory cgroup.
-- 199, "nvidia: refill the pageblock reserve from CMA when available":
+- 203, "nvidia: refill the pageblock reserve from CMA when available":
   `sysmem_block_cma`. With `CONFIG_CMA`, `CONFIG_DMA_CMA` and a default
   CMA area (`cma=` on the kernel command line, or `CONFIG_CMA_SIZE_MBYTES`),
   the worker takes blocks from that area with `cma_alloc()` when the buddy
@@ -202,7 +209,7 @@ the `sysmem` file described below):
   before, such a block was lost to the CMA area for good. Such a block
   logs "release deferred" at the info level, only one whose entry could
   not be stored logs "still in use, not released".
-- 200, "nvidia: grow the pageblock reserve from CMA during allocation
+- 204, "nvidia: grow the pageblock reserve from CMA during allocation
   bursts": with a CMA area, an allocation that asked the reserve and got
   nothing, or that leaves it empty, doubles the reserve target, up to half
   of the CMA pages on the node (`reserve_max_pages`). Above the base
@@ -213,7 +220,7 @@ the `sysmem` file described below):
   devices that use dma-direct (no IOMMU, or `iommu=pt`) take coherent
   DMA buffers from the default CMA area first, and the driver should not
   push them back into fragmented memory.
-- 201, "nvidia: serve 2-4 MiB block tails from the pageblock reserve":
+- 205, "nvidia: serve 2-4 MiB block tails from the pageblock reserve":
   `sysmem_block_tail`. The reserve holds pairs of pageblocks, and a rest
   of one to two pageblocks now takes one pageblock out of a buddy pair,
   counted in `sysmem_block_reserve`. A CMA pair cannot be split, so a tail
@@ -221,7 +228,7 @@ the `sysmem` file described below):
   and counts here instead of in `sysmem_block_fallback`, which so only
   shows rests the reserve could not serve. Such a tail does not grow the
   reserve target.
-- 202, "nvidia: serve small order-0 sysmem from an arena of pageblocks":
+- 206, "nvidia: serve small order-0 sysmem from an arena of pageblocks":
   `sysmem_arena`, `sysmem_arena_block`, `sysmem_arena_fallback`.
   Allocations below a pageblock used to scatter single unmovable pages
   over many Movable pageblocks. The arena takes whole pageblocks (from the
@@ -235,7 +242,7 @@ the `sysmem` file described below):
   60 s without demand (one per caching type stays) and through a shrinker
   under memory pressure; empty blocks count as reclaimable.
 
-What patches 194 to 202 are for: they do not aim at frame rate or at the
+What patches 198 to 206 are for: they do not aim at frame rate or at the
 speed of the driver's allocation path. That path is covered by earlier
 patches of the series: 42 and 43 ("nvidia: free uncached and
 write-combined sysmem from a worker", "nvidia: keep uncached and
@@ -326,8 +333,9 @@ patch.
 | `isr_bh_inaccessible` | 162: the ISR bottom half ran for an inaccessible GPU only to release the GPU lock |
 | `aer_recovery_survived` | 163: a GPU survived a failed non-fatal AER recovery and was kept (also logged) |
 | `hwmon_read_retry` | 166: a hwmon read hit a GSP write of the sensor page and was retried |
+| `dma_unmap_shift_normalized` | 194: a full VirtualMemory unmap that the Vulkan driver shifted by a sub-big-page offset was moved back to the start of the allocation by patch 193; the bytes are the part it would have left mapped |
 
-`/proc/driver/nvidia/sysmem` (patch 196, "nvidia: show sysmem use and
+`/proc/driver/nvidia/sysmem` (patch 200, "nvidia: show sysmem use and
 page pools in /proc/driver/nvidia/sysmem") is a gauge, not a counter:
 the values go down as well. The header carries the OS pages the driver
 has allocated through `nv_alloc_system_pages()` right now, by caching
@@ -389,3 +397,5 @@ Struct offsets for `nv_alloc_t` change between releases; check with
 probed: it is built without fentry, and kprobe_events refuses it as notrace.
 For RM API calls, use the ioctl syscall tracepoints and decode the escape
 parameters (`tools/trace/nv-vaspace-ioctl.bt`).
+
+[pr-1706]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1706

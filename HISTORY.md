@@ -5,7 +5,37 @@ numbers refer to `patches/<release>/README.md`.
 
 ## 620.85.02
 
-Fork branch `ogkm/620.85.02`, 202 patches on the upstream tag `620.85.02`.
+Fork branch `ogkm/620.85.02`, 206 patches on the upstream tag `620.85.02`.
+
+### 2026-12-24: the FRL resume fix in Tom's version, unmap fixes (206)
+
+Head `c548f307`. Four new patches of
+[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches),
+taken as they are, and one own counter.
+
+- 129: our fix for issue 2 (the HDMI FRL rate of a display that is off
+  dropped after resume until a hotplug), in the version Tom Englund
+  took into his tree. It replaces our bound of the link assessments of
+  a display that is off (patch 129 before), which he folded in, and
+  also resets that bound when the EDID changes. See
+  [the analysis](analysis/2026-12-23-hdmi-frl-resume-lower-rate.md).
+- 192 (Yury Zhelezko, part of upstream PR 1705): a partial unmap that
+  splits a mapping keeps its L2 invalidate state, so the unmapped parts
+  of GPU-cached system memory are invalidated in L2 again.
+- 193 (Yury Zhelezko, upstream PR 1706): a full VirtualMemory unmap that
+  the Vulkan driver shifted by a sub-big-page offset is moved back to
+  the start of the allocation; before, a part stayed mapped and the
+  remap failed with "can't update VA space".
+- 194: `fix_hits` counts those as `dma_unmap_shift_normalized`, to tell
+  them from the stale unmaps of the CP77 and GotG traces.
+- 195 (upstream issue 1713): runtime PM no longer takes the console lock
+  once the firmware console is gone, which could deadlock against
+  fbcon's modeset on suspend.
+
+The LFC review fix, the ISR event broadcast and the sysmem patches
+follow, renumbered (196 to 206).
+
+Builds with `tools/check-series.sh --build` on 7.3.10; not tested yet.
 
 ### 2026-12-19: Tom's December fixes and fazzi's LFC timing (202)
 

@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Wed, 23 Dec 2026 18:44:23 +0100
+Subject: [PATCH] nvidia: don't take the console lock for runtime PM once the
+ firmware console is gone
+
+rm_transition_dynamic_power() takes the console lock around a runtime
+suspend or resume of a GPU that drives the console. A runtime resume can
+be started by os_ref_dynamic_power(), which holds the dynamic power mutex
+while it waits for the resume. The fbdev emulation of nvidia-drm takes
+the two in the other order: fbcon holds the console lock when it does a
+modeset, and NVKMS then takes a dynamic power reference. This was seen on
+suspend, when the VT switch raced with a client waking up the GPU:
+
+  systemd-logind                     client
+  complete_change_console()          rmapiAllocWithSecInfo()
+  [console lock held]                os_ref_dynamic_power()
+  drm_fb_helper_pan_display()        [dynamic power mutex held]
+  nvRmSetGc6Allowed()                nv_pmops_runtime_resume()
+  os_ref_dynamic_power()             rm_transition_dynamic_power()
+    mutex  <- blocks                   console_lock()  <- blocks
+
+The machine never finishes suspending, and every other user of the
+console lock, NVKMS and RM piles up behind these two.
+
+The console lock keeps writes through the preserved BAR1 mapping of the
+firmware framebuffer away from RM's setup of BAR1. That mapping is gone
+once nvidia-drm has set up its fbdev emulation (fw_console_disabled), so
+don't take the lock then, as rm_power_management() already does.
+
+The commit that added fw_console_disabled left this function alone
+because a runtime PM transition doesn't suspend the fbdev. The console
+lock doesn't keep the fbdev away from BAR1 either, though: fbcon draws
+into a shadow buffer in system memory, and the DRM damage worker copies
+that to the GPU without holding the console lock.
+
+Reported as upstream issue 1713.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/nvidia/arch/nvalloc/unix/src/dynamic-power.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/src/nvidia/arch/nvalloc/unix/src/dynamic-power.c b/src/nvidia/arch/nvalloc/unix/src/dynamic-power.c
+index 6007f8e7..f3b29757 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/dynamic-power.c
++++ b/src/nvidia/arch/nvalloc/unix/src/dynamic-power.c
+@@ -2840,9 +2840,14 @@ NV_STATUS NV_API_CALL rm_transition_dynamic_power(
+         threadStateResetTimeout(pGpu);
+     }
+ 
+-    // Sampled once, so that the unlock below matches.
++    //
++    // Not once the firmware console is gone: the caller can hold the dynamic
++    // power mutex, which NVKMS takes with the console lock held when fbcon does
++    // a modeset. Sampled once, so that the unlock below matches.
++    //
+     bDisableConsoleAccess = nv->client_managed_console &&
+-                            !nv->sysmem_mapped_console;
++                            !nv->sysmem_mapped_console &&
++                            !nv->fw_console_disabled;
+     if (bDisableConsoleAccess)
+     {
+         os_disable_console_access();

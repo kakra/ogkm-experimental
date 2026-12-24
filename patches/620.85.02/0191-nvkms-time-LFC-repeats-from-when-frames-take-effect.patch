@@ -54,7 +54,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  5 files changed, 222 insertions(+), 26 deletions(-)
 
 diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
-index 55adc656..e3a045c2 100644
+index 2258e7c8..e803dde0 100644
 --- a/src/nvidia-modeset/include/nvkms-types.h
 +++ b/src/nvidia-modeset/include/nvkms-types.h
 @@ -2120,16 +2120,41 @@ typedef struct _NVDispVblankApiHeadState {

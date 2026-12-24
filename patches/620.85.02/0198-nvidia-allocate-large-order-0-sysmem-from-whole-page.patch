@@ -68,7 +68,7 @@ index f2e67dd4..8054f898 100644
  } nv_vram_pressure_event_t;
  
 diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
-index 8bd29c36..e7810bfb 100644
+index 200b55e7..ed5c9cd5 100644
 --- a/kernel-open/nvidia/nv-procfs.c
 +++ b/kernel-open/nvidia/nv-procfs.c
 @@ -260,6 +260,8 @@ static const char * const nv_vram_pressure_names[NV_VRAM_PRESSURE_EVENT_COUNT] =

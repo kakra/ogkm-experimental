@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 24 Dec 2026 16:47:13 +0100
+Subject: [PATCH] nvidia: count normalized shifted full unmaps in fix_hits
+
+The previous patch moves a full VirtualMemory unmap that the Vulkan
+driver shifted by a sub-big-page offset back to the start of the
+allocation, and only logs that at the INFO level. Without the patch,
+such an unmap leaves the shifted-off part mapped and the following remap
+fails with "can't update VA space", the same message as the stale unmaps
+of the CP77 and GotG traces, which have another cause.
+
+Count each normalized unmap as dma_unmap_shift_normalized in
+/proc/driver/nvidia/fix_hits, with the bytes the unmap would have left
+mapped, so that it can be told on a workload whether the patch does
+anything and which of the two cases the messages came from.
+
+Diagnostic only, like the other fix_hits counters; drop it together with
+the patch it counts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-fix-hits.h    | 2 ++
+ kernel-open/nvidia/nv-procfs.c          | 1 +
+ src/common/sdk/nvidia/inc/nv-fix-hits.h | 2 ++
+ src/nvidia/src/kernel/rmapi/mapping.c   | 4 ++++
+ 4 files changed, 9 insertions(+)
+
+diff --git a/kernel-open/common/inc/nv-fix-hits.h b/kernel-open/common/inc/nv-fix-hits.h
+index dc3aada6..2729d0c7 100644
+--- a/kernel-open/common/inc/nv-fix-hits.h
++++ b/kernel-open/common/inc/nv-fix-hits.h
+@@ -56,6 +56,8 @@ typedef enum
+     NV_FIX_HIT_AER_RECOVERY_SURVIVED,
+     /* nvidia: a hwmon read hit a GSP write of the sensor page and was retried. */
+     NV_FIX_HIT_HWMON_READ_RETRY,
++    /* RM: a full unmap shifted by a sub-big-page offset was moved back to its start. */
++    NV_FIX_HIT_DMA_UNMAP_SHIFT_NORMALIZED,
+     NV_FIX_HIT_EVENT_COUNT
+ } nv_fix_hit_event_t;
+ 
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 8bd29c36..200b55e7 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -300,6 +300,7 @@ static const char * const nv_fix_hit_names[NV_FIX_HIT_EVENT_COUNT] =
+     [NV_FIX_HIT_ISR_BH_INACCESSIBLE]       = "isr_bh_inaccessible",
+     [NV_FIX_HIT_AER_RECOVERY_SURVIVED]     = "aer_recovery_survived",
+     [NV_FIX_HIT_HWMON_READ_RETRY]          = "hwmon_read_retry",
++    [NV_FIX_HIT_DMA_UNMAP_SHIFT_NORMALIZED] = "dma_unmap_shift_normalized",
+ };
+ 
+ static int
+diff --git a/src/common/sdk/nvidia/inc/nv-fix-hits.h b/src/common/sdk/nvidia/inc/nv-fix-hits.h
+index dc3aada6..2729d0c7 100644
+--- a/src/common/sdk/nvidia/inc/nv-fix-hits.h
++++ b/src/common/sdk/nvidia/inc/nv-fix-hits.h
+@@ -56,6 +56,8 @@ typedef enum
+     NV_FIX_HIT_AER_RECOVERY_SURVIVED,
+     /* nvidia: a hwmon read hit a GSP write of the sensor page and was retried. */
+     NV_FIX_HIT_HWMON_READ_RETRY,
++    /* RM: a full unmap shifted by a sub-big-page offset was moved back to its start. */
++    NV_FIX_HIT_DMA_UNMAP_SHIFT_NORMALIZED,
+     NV_FIX_HIT_EVENT_COUNT
+ } nv_fix_hit_event_t;
+ 
+diff --git a/src/nvidia/src/kernel/rmapi/mapping.c b/src/nvidia/src/kernel/rmapi/mapping.c
+index 8502bdfb..67cea5d3 100644
+--- a/src/nvidia/src/kernel/rmapi/mapping.c
++++ b/src/nvidia/src/kernel/rmapi/mapping.c
+@@ -30,6 +30,7 @@
+ 
+ #include "rmapi/rs_utils.h"
+ #include "rmapi/rmapi_specific.h"
++#include "nv-fix-hits.h"
+ 
+ #include "entry_points.h"
+ #include "gpu_mgr/gpu_mgr.h"
+@@ -289,6 +290,9 @@ serverInterUnmap_Prologue
+                                                      pParams->size) &&
+                     (normalizedOffset == pOnlyMapping->dmaOffset))
+                 {
++                    // Count it with the part the unmap would have left mapped.
++                    os_fix_hit_event(NV_FIX_HIT_DMA_UNMAP_SHIFT_NORMALIZED,
++                                     pParams->dmaOffset - normalizedOffset);
+                     pParams->dmaOffset = normalizedOffset;
+                 }
+             }

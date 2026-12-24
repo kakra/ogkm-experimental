@@ -20,7 +20,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  1 file changed, 43 insertions(+), 22 deletions(-)
 
 diff --git a/src/nvidia-modeset/src/nvkms-hdmi.c b/src/nvidia-modeset/src/nvkms-hdmi.c
-index e8fd856f..441e6946 100644
+index 184bccbc..79491d83 100644
 --- a/src/nvidia-modeset/src/nvkms-hdmi.c
 +++ b/src/nvidia-modeset/src/nvkms-hdmi.c
 @@ -1047,6 +1047,17 @@ static void EnableHdmiAudio(const NVDispEvoRec *pDispEvo,

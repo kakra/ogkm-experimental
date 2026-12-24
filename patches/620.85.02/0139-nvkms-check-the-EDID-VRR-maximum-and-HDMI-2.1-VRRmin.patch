@@ -144,7 +144,7 @@ index b06dfc9d..bfb59222 100644
  // Establish timing enumeration
  NVT_STATUS NvTiming_EnumEST(NvU32 index, NVT_TIMING *pT);
 diff --git a/src/nvidia-modeset/src/nvkms-dpy.c b/src/nvidia-modeset/src/nvkms-dpy.c
-index edb1aef0..d13681b5 100644
+index 28438d31..5c509367 100644
 --- a/src/nvidia-modeset/src/nvkms-dpy.c
 +++ b/src/nvidia-modeset/src/nvkms-dpy.c
 @@ -476,6 +476,15 @@ static void ApplyNewEdid(
@@ -164,7 +164,7 @@ index edb1aef0..d13681b5 100644
          /*
           * check 3D Vision capability
 diff --git a/src/nvidia-modeset/src/nvkms-hdmi.c b/src/nvidia-modeset/src/nvkms-hdmi.c
-index bddb26d2..e8fd856f 100644
+index fd02719c..184bccbc 100644
 --- a/src/nvidia-modeset/src/nvkms-hdmi.c
 +++ b/src/nvidia-modeset/src/nvkms-hdmi.c
 @@ -1635,10 +1635,19 @@ void nvDpyUpdateHdmiVRRCaps(NVDpyEvoPtr pDpyEvo)

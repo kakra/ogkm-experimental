@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Wed, 23 Dec 2026 18:54:50 +0100
+Subject: [PATCH] nvkms: keep the HDMI FRL caps when a display that is off
+ trains lower
+
+On resume from hibernation, an HDMI 2.1 monitor at 3840x2160@144 with
+DSC dropped to 2560x1440 until its cable was replugged. The probe after
+resume assesses the link of the display, which is off, with link
+training. The HDMI library starts at the rate of the EDID and goes down
+until one rate trains. The sink wasn't ready yet: the higher rates failed
+and a low one trained. Assessments a few hundred milliseconds later
+trained at the full rate again.
+
+The caps of the last link training are only restored when training fails
+at every rate. A lower rate counts as the new result: it replaces the
+saved caps and frlCapsRestored stays false, so nothing assesses the link
+again, and the modes that need the higher rate are gone until the sink is
+hotplugged.
+
+When a display that is off trains at a lower rate than the last link
+training with the same EDID, restore that training's caps instead. As
+restored caps, the display is assessed again on the next probes while it
+is off, and the link training of its next modeset decides. If that fails,
+the display is assessed while it is in use, where a lower rate is
+accepted, so a link that really got worse still falls back.
+
+Also bound the assessments of a display that is off with restored caps to
+three. Each one is a link training under nvkms_lock, and so far every
+probe did one for as long as the caps were restored. The count starts
+over when the sink is hotplugged or its EDID changes.
+
+Reported as kakra/ogkm-experimental issue 2.
+
+[Adapted from commit de2152c1757e of kakra/open-gpu-kernel-modules; added
+the bound from the same tree, and its reset when the EDID changes.]
+
+Fixes: ae46fb76 ("nvkms: keep the HDMI FRL caps of a sink that isn't ready for link training")
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/include/nvkms-types.h |  5 +++++
+ src/nvidia-modeset/src/nvkms-dpy.c       | 15 ++++++++++++-
+ src/nvidia-modeset/src/nvkms-hdmi.c      | 28 +++++++++++++++++++-----
+ 3 files changed, 42 insertions(+), 6 deletions(-)
+
+diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
+index 4ffb4252..32ce6df2 100644
+--- a/src/nvidia-modeset/include/nvkms-types.h
++++ b/src/nvidia-modeset/include/nvkms-types.h
+@@ -2451,6 +2451,11 @@ typedef struct _NVDpyEvoRec {
+         /* srcCaps and sinkCaps came from lastTrainedFrl, not an assessment. */
+         NvBool frlCapsRestored                 : 1;
+         NvU8 frlLinkFailures;
++        /*
++         * Link assessments of a display that is off while its caps are
++         * restored, since the caps were restored or the sink was (re)connected.
++         */
++        NvU8 frlRestoredAssessments;
+ 
+         /*
+          * The caps of the last link training that succeeded, and the EDID they
+diff --git a/src/nvidia-modeset/src/nvkms-dpy.c b/src/nvidia-modeset/src/nvkms-dpy.c
+index 704c4438..28438d31 100644
+--- a/src/nvidia-modeset/src/nvkms-dpy.c
++++ b/src/nvidia-modeset/src/nvkms-dpy.c
+@@ -727,6 +727,9 @@ static NvBool GetFixedModeTimings(
+     return TRUE;
+ }
+ 
++/* Link assessments to try while a display is off and its caps are restored. */
++#define MAX_RESTORED_FRL_ASSESSMENTS 3
++
+ static void ReadAndApplyEdidEvo(
+     NVDpyEvoPtr pDpyEvo,
+     struct NvKmsQueryDpyDynamicDataParams *pParams)
+@@ -762,6 +765,7 @@ static void ReadAndApplyEdidEvo(
+          * worrying that this request has different parameters (like CustomEdid
+          * or mode validation overrides).
+          */
++        pDpyEvo->hdmi.frlRestoredAssessments = 0;
+         ApplyNewEdid(pDpyEvo, &edid, pParsedEdid, TRUE /* bSendHdmiCapsToRm */,
+                      &infoString);
+     } else {
+@@ -776,16 +780,25 @@ static void ReadAndApplyEdidEvo(
+              * Note that this also takes care of HDMI FRL link re-assessment
+              * on hotplugs.
+              */
++            pDpyEvo->hdmi.frlRestoredAssessments = 0;
+             nvDpyProbeMaxPixelClock(pDpyEvo);
+         } else if (nvDpyIsHdmiEvo(pDpyEvo) &&
+             nvHdmiDpySupportsFrl(pDpyEvo) &&
+             pDpyEvo->hdmi.frlCapsRestored &&
+-            (pDpyEvo->apiHead == NV_INVALID_HEAD)) {
++            (pDpyEvo->apiHead == NV_INVALID_HEAD) &&
++            (pDpyEvo->hdmi.frlRestoredAssessments <
++             MAX_RESTORED_FRL_ASSESSMENTS)) {
+             /*
+              * The FRL caps are left from an earlier link training because the
+              * link couldn't be assessed. Try again while the display is off;
+              * for a display in use, its next modeset's link training decides.
++             *
++             * Each try is a link training under nvkms_lock and the probe
++             * resets frlLinkFailures, so bound the tries in a counter of
++             * their own. Once they are used up, the restored caps stay until
++             * the sink is reconnected or a modeset trains the link.
+              */
++            pDpyEvo->hdmi.frlRestoredAssessments++;
+             nvDpyProbeMaxPixelClock(pDpyEvo);
+         } else if (nvDpyIsHdmiEvo(pDpyEvo) &&
+             nvHdmiDpySupportsFrl(pDpyEvo) &&
+diff --git a/src/nvidia-modeset/src/nvkms-hdmi.c b/src/nvidia-modeset/src/nvkms-hdmi.c
+index c4b9437c..fd02719c 100644
+--- a/src/nvidia-modeset/src/nvkms-hdmi.c
++++ b/src/nvidia-modeset/src/nvkms-hdmi.c
+@@ -2353,9 +2353,10 @@ static void SaveTrainedFrlCaps(NVDpyEvoPtr pDpyEvo)
+ 
+ /*
+  * Go back to the caps of the last successful link training when the link can't
+- * be assessed. A sink that just woke up may not be ready for link training for
+- * a while, and without FRL caps its FRL-only modes would be gone from the mode
+- * list until the display is probed again.
++ * be assessed, or when a display that is off only trains at a lower rate. A
++ * sink that just woke up may not be ready for link training for a while, and
++ * without these caps its FRL-only modes (or those that need the higher rate)
++ * would be gone from the mode list until the display is probed again.
+  *
+  * The caps stay in use while modesets are failing, because a retry gives a slow
+  * sink more time. Stop after the last failure that is reported, so that clients
+@@ -2388,9 +2389,10 @@ NvBool nvHdmiFrlRestoreTrainedCaps(NVDpyEvoPtr pDpyEvo)
+     pDpyEvo->hdmi.frlCapsRestored = TRUE;
+ 
+     if (!wasRestored) {
++        pDpyEvo->hdmi.frlRestoredAssessments = 0;
+         nvEvoLogDisp(pDpyEvo->pDispEvo, EVO_LOG_WARN,
+-                     "HDMI FRL link assessment failed, "
+-                     "keeping the caps of the last link training.");
++                     "HDMI FRL link assessment didn't reach the rate of the "
++                     "last link training, keeping its caps.");
+     }
+ 
+     return TRUE;
+@@ -2459,6 +2461,22 @@ NvBool nvHdmiFrlAssessLink(NVDpyEvoPtr pDpyEvo)
+             nvHdmiFrlRestoreTrainedCaps(pDpyEvo) : FALSE;
+     }
+ 
++    /*
++     * A sink that is waking up, e.g. on resume, may train at a lower rate only.
++     * For a display that is off, that would replace the caps of the last link
++     * training, and with them the modes that need the higher rate, until the
++     * sink is hotplugged. Keep them instead: as restored caps, the display is
++     * assessed again on the next probes while it is off, and the link training
++     * of its next modeset decides.
++     */
++    if (bPerformLinkTrainingToAssess && !bIsDisplayActive &&
++        pDpyEvo->hdmi.lastTrainedFrl.valid &&
++        (pDpyEvo->hdmi.sinkCaps.linkMaxFRLRate <
++         pDpyEvo->hdmi.lastTrainedFrl.sinkCaps.linkMaxFRLRate) &&
++        nvHdmiFrlRestoreTrainedCaps(pDpyEvo)) {
++        return TRUE;
++    }
++
+     pDpyEvo->hdmi.frlCapsRestored = FALSE;
+ 
+     if (bPerformLinkTrainingToAssess) {

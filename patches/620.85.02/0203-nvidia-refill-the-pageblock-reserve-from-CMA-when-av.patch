@@ -136,7 +136,7 @@ index 9598f995..45ca4e4b 100755
              #
              # Determine if vfio_alloc_device() function is present or not.
 diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
-index 1d99a6d0..a85d9cf4 100644
+index f4f748b0..82182df3 100644
 --- a/kernel-open/nvidia/nv-procfs.c
 +++ b/kernel-open/nvidia/nv-procfs.c
 @@ -264,6 +264,7 @@ static const char * const nv_vram_pressure_names[NV_VRAM_PRESSURE_EVENT_COUNT] =

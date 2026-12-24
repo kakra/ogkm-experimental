@@ -69,7 +69,7 @@ index f7bc9da8..24eeced0 100644
  int         nv_uvm_init                 (void);
  void        nv_uvm_exit                 (void);
 diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
-index e7810bfb..f2d5fbe3 100644
+index ed5c9cd5..b4df215a 100644
 --- a/kernel-open/nvidia/nv-procfs.c
 +++ b/kernel-open/nvidia/nv-procfs.c
 @@ -288,6 +288,18 @@ nv_procfs_read_vram_pressure(
@@ -91,7 +91,7 @@ index e7810bfb..f2d5fbe3 100644
  /*
   * Diagnostic: how often fixes of the ogkm series took the path that the
   * unpatched driver got wrong (nv-fix-hits.h). Same format as vram_pressure.
-@@ -1512,6 +1524,10 @@ int nv_procfs_init(void)
+@@ -1513,6 +1525,10 @@ int nv_procfs_init(void)
      if (!entry)
          goto failed;
  
