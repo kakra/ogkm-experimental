@@ -17,6 +17,7 @@ open questions. Raw data is in `evidence/`.
 | [2026-11-20-external-review-check](2026-11-20-external-review-check.md) | Check of an external diff-only review of the 620.73.04 series against the source | verified at cee76fcb; one known limitation, one hardening (patch 107 at f1ec5d55) |
 | [2026-12-08-sysmem-pageblock-mixing](2026-12-08-sysmem-pageblock-mixing.md) | NVIDIA sysmem as single 4 KB pages in Movable pageblocks after VRAM overflow | measured at 44d310d9 in five ETS2 runs, no patch; cause of the 4 KB requests open |
 | [2026-12-08-cve-2026-65152](2026-12-08-cve-2026-65152.md) | CVE-2026-65152, the read-only hardening of 620.73.04, checked against the 620.85.02 series | source review at 44d310d9, no patch weakens the checks |
+| [2026-12-23-hdmi-frl-resume-lower-rate](2026-12-23-hdmi-frl-resume-lower-rate.md) | HDMI FRL rate drops after resume until the sink is hotplugged (issue 2) | fix in the series (patch 129, Tom's version), built, not tested |
 
 ## Open findings without an analysis yet
 
