@@ -6,7 +6,8 @@
  *   WOULD_FIX  the map this line records would have been preceded by an unmap at the live mapping's VA
  *   MISSED     the map was refused by RM and the shim would not have acted
  * Record layout as in va-collide.c (comm may contain spaces; fixed fields are counted from the end).
- * usage: vashim-replay TRACE
+ * -s: the traced kernel module carried the ogkm fix dma_unmap_shift_normalized (vs_set_shift_normalized).
+ * usage: vashim-replay [-s] TRACE
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Andrew Kapica
@@ -24,10 +25,13 @@ static uint64_t hx(const char *s) { return strtoull(s, NULL, 16); }
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "usage: %s TRACE\n", argv[0]);
+    int sn = argc == 3 && strcmp(argv[1], "-s") == 0;
+    if (argc != 2 + sn) {
+        fprintf(stderr, "usage: %s [-s] TRACE\n", argv[0]);
         return 2;
     }
+    vs_set_shift_normalized(sn);
+    argv += sn;
     trace_file tf;
     if (trace_read(argv[1], &tf) != 0) {
         perror(argv[1]);
@@ -90,10 +94,11 @@ int main(int argc, char **argv)
            "missed=%ld\n", tf.lines, bad, refused, would, would_refused, would_ok, missed);
     trace_free(&tf);
     printf("CORE maps=%llu maps_failed=%llu unmaps=%llu unmaps_not_found=%llu unmaps_other_fail=%llu frees=%llu "
-           "stale_dropped=%llu armed=%llu live_end=%llu live_max=%llu full=%d disabled=%d\n",
+           "stale_dropped=%llu shift_dropped=%llu armed=%llu live_end=%llu live_max=%llu full=%d disabled=%d\n",
            (unsigned long long)s.maps, (unsigned long long)s.maps_failed, (unsigned long long)s.unmaps,
            (unsigned long long)s.unmaps_not_found, (unsigned long long)s.unmaps_other_fail,
-           (unsigned long long)s.frees, (unsigned long long)s.stale_dropped, (unsigned long long)s.armed,
+           (unsigned long long)s.frees, (unsigned long long)s.stale_dropped, (unsigned long long)s.shift_dropped,
+           (unsigned long long)s.armed,
            (unsigned long long)s.live, (unsigned long long)s.live_max, s.full, s.disabled);
     return 0;
 }

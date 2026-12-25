@@ -20,15 +20,17 @@ and [issue #1][issue-1].
 Written and provided by Andrew Kapica ([GoblinFlash][goblinflash]) as
 `2026-12-05-vashim-mit.tar.gz`, SHA-256
 `d4ad2039e1ddc90b7c709e1fc8d1b173fe0f22dc90c2504929481e2c8c652f2c`. MIT
-license, copyright (c) 2026 Andrew Kapica, see [LICENSE](LICENSE). The
-sources and `LICENSE` are unchanged from the archive; `meson.build` and this
-README were added here. The archive's prebuilt binaries and its own README
+license, copyright (c) 2026 Andrew Kapica, see [LICENSE](LICENSE).
+`meson.build` and this README were added here. The sources were imported
+unchanged; later changes made here are in the Git history of this directory
+(the first: [Kernel fix `dma_unmap_shift_normalized`](#kernel-fix-dma_unmap_shift_normalized)). The archive's prebuilt binaries and its own README
 are not included; its results are summarized in the analysis.
 
 | File | Content |
 |---|---|
 | `vashim.c`, `vashim-core.c`, `vashim-core.h` | The library; `vashim-core.c` holds the decision logic, shared with `vashim-replay` |
 | `test-vashim.c` | Test of the library against a model of RM's map, unmap and free rules, no GPU needed |
+| `test-core.c` | Test of the decision core's rule for normalized shifted unmaps, at its boundaries |
 | `trace-rm-map.bt` | bpftrace script: every RM DMA map, unmap and object free with handles, VA, flags and returned status |
 | `va-collide.c` | Explains every refused map in a trace: the mapping that still occupies the VA object and the unmaps sent for it |
 | `vashim-replay.c` | Runs the library's decision logic over a trace and reports where it would have acted |
@@ -53,6 +55,21 @@ map, unmap or free arrives wrapped in `NV_ESC_IOCTL_XFER_CMD`, or the table
 fills up, it stops acting for the rest of the process and only passes calls
 through.
 
+### Kernel fix `dma_unmap_shift_normalized`
+
+The kernel modules of this series turn a full-length unmap whose VA lies less
+than one big page above the start of the VA object's only mapping into an
+unmap of that mapping, and report success. The library sent its own copy of
+the request to the table, which named no tracked VA, so the entry stayed;
+after the remap that follows, the object counted two mappings and the
+library never acted on it again. When `/proc/driver/nvidia/fix_hits` has a
+`dma_unmap_shift_normalized` line, the library now applies the same rule
+(exactly one tracked mapping, same length, VA above its start by less than
+128 KiB) and drops that entry. The `START` line says whether the fix was
+found (`shift_normalized 1`), `STATS`/`END` count the dropped entries
+(`shift_dropped`), and `vashim-replay -s` replays a trace recorded with these
+modules.
+
 ## Build and test
 
 ```sh
@@ -63,10 +80,11 @@ meson test -C build
 
 The build gives `libndx12vashim.so`, the diagnostic `libndx12vashim-sites.so`
 (also logs which code location sends the NVIDIA ioctls), and `va-collide`,
-`vashim-replay` and `vashim-check`. The three tests (17, 20 and 20 checks)
-build the library with `-DVASHIM_TEST`, which sends the NVIDIA requests to the
-RM model in `test-vashim.c` instead of the kernel; they need no GPU and write
-their logs below `build/test-logs/`.
+`vashim-replay` and `vashim-check`. The tests `linked`, `sites-plt` and
+`sites-mem` (22, 25 and 25 checks) build the library with `-DVASHIM_TEST`,
+which sends the NVIDIA requests to the RM model in `test-vashim.c` instead of
+the kernel; `core` (9 checks) runs the decision core's shift rule at its
+boundaries. None needs a GPU; the logs go below `build/test-logs/`.
 
 ## Use with Steam
 

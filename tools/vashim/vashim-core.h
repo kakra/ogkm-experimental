@@ -10,6 +10,12 @@
  * In that case the caller first sends the unmap the driver meant, at L's real VA, then the original map.
  * Not thread-safe: the caller serialises every call.
  *
+ * With vs_set_shift_normalized(1) (the kernel module carries the ogkm fix dma_unmap_shift_normalized) a successful
+ * unmap that names no tracked VA is matched against the kernel's rule: when the VA object holds exactly one mapping,
+ * the unmap has that mapping's length, and its VA lies above the mapping's start by less than SHIFT_MAX, the kernel
+ * unmapped that whole mapping at its start, so its entry is dropped too. Without it the entry stayed, and the remap
+ * that follows made the object count two mappings, which turned fixes off for that object for good.
+ *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Andrew Kapica
  */
@@ -38,6 +44,7 @@ typedef struct {
 typedef struct {
     uint64_t maps, maps_failed, unmaps, unmaps_not_found, unmaps_other_fail, frees;
     uint64_t stale_dropped; /* RM said "not found" at a VA the shim held: entry dropped */
+    uint64_t shift_dropped; /* a shifted full unmap the kernel normalized: the mapping's entry dropped */
     uint64_t armed, fixes, fixes_failed;
     uint64_t live, live_max;
     int full;     /* the mapping table overflowed once: fixes are off for good */
@@ -50,6 +57,7 @@ void vs_after_free(uint32_t client, uint32_t obj, uint32_t status);
 /* 1: send fix->unmap before this map, then report its status with vs_fix_done. 0: forward the map unchanged. */
 int vs_before_map(uint32_t tid, const vs_map_req *r, vs_fix *fix);
 void vs_fix_done(const vs_fix *fix, uint32_t status);
+void vs_set_shift_normalized(int on); /* the kernel normalizes shifted full unmaps (see above) */
 void vs_disable(void); /* the caller saw a request it cannot track: stop fixing for good */
 void vs_get_stats(vs_stats *s);
 

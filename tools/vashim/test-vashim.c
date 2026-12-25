@@ -15,12 +15,15 @@
  *   case 8            only with -DVASHIM_SITES, the shim built as a shared library and this program linked to it:
  *                      the call sites are found in this program, called the way EXPECT_HOW says ("plt" by default,
  *                      "mem" when this program is built with -fno-plt) through a slot that holds the shim's function,
- *                      and the fixes of cases 1 and 6 are counted at the ioctl() and the syscall() site
+ *                      and the fixes of cases 1 and 11 are counted at the ioctl() site, case 6 at the syscall() site
  *   case 9             the shim's log can be read by its owner only (mode 0600), also when a file of that name was
  *                      left with mode 0644 by an earlier process with this PID, and its START line names the program
  *                      by argv[0] alone, without this program's argument
  *   case 10            a symlink in the log's place (in a child process, so with another PID) is refused: the file
  *                      it points to gets no log lines and keeps its mode
+ *   case 11 (positive) the kernel normalizes a shifted full unmap (ogkm fix dma_unmap_shift_normalized, announced in
+ *                      the fix_hits file the test names): the shim drops that mapping too, so after a remap the
+ *                      object still counts one mapping and the stale-unmap pattern of case 1 is fixed
  * usage: test-vashim LOGDIR   (exit 0 = all cases pass)
  *
  * SPDX-License-Identifier: MIT
@@ -66,7 +69,11 @@ typedef struct {
 
 /* ---- model of RM ---- */
 static struct { uint32_t dma, mem; uint64_t va; int used; } m[16];
-static int unmaps_at_real; /* successful unmaps at VA_R in R */
+/* volatile: main() reads and sets these around ioctl()/syscall() calls, which glibc declares leaf (__THROW), so the
+ * compiler may assume those calls never reach vashim_test_raw() in this file and keep the values in registers. */
+static volatile int unmaps_at_real; /* successful unmaps at VA_R in R */
+static volatile int normalize;      /* 1: an unmap of the full length up to 64 KiB above a mapping's start unmaps it
+                                     * (case 11) */
 
 static uint64_t base_of(uint32_t dma) { return dma == R ? VA_R : VA_T; }
 
@@ -95,7 +102,9 @@ long vashim_test_raw(int fd, unsigned long req, void *arg)
     if (req == NV_IOC(0x58, sizeof(nvos47))) {
         nvos47 *p = arg;
         for (int i = 0; i < 16; i++)
-            if (m[i].used && m[i].dma == p->hDma && m[i].va == p->dmaOffset) {
+            if (m[i].used && m[i].dma == p->hDma &&
+                (m[i].va == p->dmaOffset || (normalize && p->size == LEN && p->dmaOffset > m[i].va &&
+                                             p->dmaOffset - m[i].va < 0x10000))) {
                 m[i].used = 0;
                 p->status = 0;
                 if (p->hDma == R && p->dmaOffset == VA_R)
@@ -141,11 +150,13 @@ static uint32_t map(uint32_t dma, uint32_t mem, uint32_t flags, uint64_t *va)
     return p.status;
 }
 
-static uint32_t unmap(uint32_t dma, uint64_t va)
+static uint32_t unmap_sz(uint32_t dma, uint64_t va, uint64_t size)
 {
-    nvos47 p = { .hClient = CL, .hDevice = DEV, .hDma = dma, .dmaOffset = va };
+    nvos47 p = { .hClient = CL, .hDevice = DEV, .hDma = dma, .dmaOffset = va, .size = size };
     return nv_call(NV_IOC(0x58, sizeof p), &p) != 0 ? 0xdead : p.status;
 }
+
+static uint32_t unmap(uint32_t dma, uint64_t va) { return unmap_sz(dma, va, 0); }
 
 static uint32_t free_obj(uint32_t obj)
 {
@@ -235,7 +246,8 @@ static void check_sites(const char *dir)
         fclose(f);
     check(new_i == 1 && new_s == 1 && new_other == 0,
           "case 8: two sites, both in this program, called via " EXPECT_HOW " through a slot holding the shim");
-    check(fix_i == 1 && fix_s == 1, "case 8: the fix of case 1 counted at the ioctl() site, case 6 at syscall()");
+    check(fix_i == 2 && fix_s == 1,
+          "case 8: the fixes of cases 1 and 11 counted at the ioctl() site, case 6 at syscall()");
     check(x57_i && x57_s, "case 8: the stale unmaps (0x57) counted at both sites");
 }
 #endif
@@ -247,6 +259,15 @@ int main(int argc, char **argv)
         return 2;
     }
     setenv("NDX12_VASHIM_LOG", argv[1], 1);
+    /* case 11 needs the shim to see the kernel fix; read once, at the first tracked call */
+    char fixhits[512];
+    snprintf(fixhits, sizeof fixhits, "%s/fix_hits", argv[1]);
+    FILE *fh = fopen(fixhits, "w");
+    if (fh) {
+        fputs("# fix count bytes last_ns now_ns=1\ndma_unmap_shift_normalized 0 0 0\n", fh);
+        fclose(fh);
+    }
+    setenv("VASHIM_TEST_FIX_HITS", fixhits, 1);
     uint64_t va = 0;
     uint32_t st;
     char path[512], target[512];
@@ -334,6 +355,22 @@ int main(int argc, char **argv)
     errno = 0;
     r7 = syscall(SYS_ioctl, -1, TIOCGWINSZ, &ws);
     check(r7 == -1 && errno == EBADF, "case 7: syscall(SYS_ioctl) on fd -1 gives -1 with errno EBADF");
+
+    /* case 11: a normalized shifted full unmap, then case 1's pattern on the same object */
+    reset();
+    normalize = 1;
+    check(map(R, 0x2de, 0x200, &va) == 0 && va == VA_R, "case 11: R mapped at its real VA");
+    check(unmap_sz(R, VA_R + 0x1000, LEN) == 0, "case 11: the shifted full unmap succeeds (normalized by the kernel)");
+    map(TMP, 0x2a5, 0x208, NULL);
+    unmap(TMP, VA_T);
+    free_obj(TMP);
+    check(map(R, 0x2a5, 0, &va) == 0 && va == VA_R, "case 11: the remap into R succeeds");
+    check(unmap(R, VA_T) == 0x57, "case 11: the driver's unmap at the temporary VA fails (0x57)");
+    int before = unmaps_at_real;
+    st = map(R, 0x2a5, 0x40000208, &va);
+    check(unmaps_at_real == before + 1 && st == 0 && va == VA_R,
+          "case 11: the shim still tracks R as one mapping: unmapped at the real VA, the remap succeeds");
+    normalize = 0;
 
     /* case 9: the log file */
     char line[1024] = "", want[600];

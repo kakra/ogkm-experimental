@@ -63,3 +63,6 @@ test_mem = executable('test-vashim-sites-mem', 'test-vashim.c',
   export_dynamic : true,
   dependencies : threads_dep)
 test('sites-mem', test_mem, args : [test_logs / 'sites-mem'])
+
+# 4: the decision core's rule for normalized shifted unmaps, at its boundaries
+test('core', executable('test-core', 'test-core.c', 'vashim-core.c'))

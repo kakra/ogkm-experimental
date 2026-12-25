@@ -11,6 +11,9 @@
 
 #define CAP (1u << 16) /* live mappings held at once */
 #define NB (1u << 16)  /* hash buckets per index */
+/* Upper bound of the shift the kernel normalizes: it requires shift < the VA space's big page size (64 KiB or
+ * 128 KiB on the GPUs it applies to); the shim takes the larger bound and relies on the OK status for the rest. */
+#define SHIFT_MAX 0x20000ull
 
 typedef struct {
     uint64_t offset, length, va;
@@ -23,7 +26,7 @@ typedef struct {
 
 static ent e[CAP];
 static int32_t head_dma[NB], head_mem[NB], free_head = -1;
-static int ready, off;
+static int ready, off, shift_norm;
 static vs_stats st;
 
 static uint32_t hash(uint32_t client, uint32_t h)
@@ -133,6 +136,14 @@ void vs_after_unmap(uint32_t tid, const vs_unmap_req *r, uint32_t status)
         int32_t i = find_at(r->client, r->dma, r->va);
         if (i >= 0)
             drop(i);
+        else if (shift_norm && r->size != 0) {
+            int32_t one = -1;
+            if (in_dma(r->client, r->dma, &one) == 1 && r->va > e[one].va && r->va - e[one].va < SHIFT_MAX &&
+                r->size == e[one].length) {
+                drop(one);
+                st.shift_dropped++;
+            }
+        }
         disarm(r->client, r->dma);
         return;
     }
@@ -227,6 +238,8 @@ void vs_fix_done(const vs_fix *fix, uint32_t status)
     if (i >= 0)
         drop(i);
 }
+
+void vs_set_shift_normalized(int on) { shift_norm = on != 0; }
 
 void vs_disable(void) { off = 1; }
 

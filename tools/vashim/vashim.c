@@ -12,6 +12,9 @@
  *
  * If a map, unmap or free arrives wrapped in NV_ESC_IOCTL_XFER_CMD, the shim cannot follow it, and it stops fixing
  * for the rest of the process (the calls still pass through).
+ * Kernel modules with the ogkm fix dma_unmap_shift_normalized (a line of that name in /proc/driver/nvidia/fix_hits)
+ * turn a shifted full unmap into an unmap at the mapping's start; the shim then drops that mapping's entry as well
+ * (vs_set_shift_normalized), so the object stays fixable. The START line says whether it found the fix.
  * Log: NDX12_VASHIM_LOG=<dir> appends to <dir>/vashim-<pid>.log, readable by its owner only (START with the
  * program name, argv[0], but not its arguments; every FIX; STATS every 8192 tracked calls; END). Times are
  * CLOCK_MONOTONIC ns, the clock bpftrace's nsecs uses.
@@ -175,7 +178,29 @@ static int env_at_exec(const char *name, char *out, size_t cap)
     return 0;
 }
 
-static void log_open(void)
+/* Whether the kernel module normalizes shifted full unmaps (see the top of this file). Read once. */
+static int shift_norm_detect(void)
+{
+#ifdef VASHIM_TEST /* test-vashim.c names a file in the fix_hits format, or none */
+    const char *path = getenv("VASHIM_TEST_FIX_HITS");
+    if (!path)
+        return 0;
+#else
+    const char *path = "/proc/driver/nvidia/fix_hits";
+#endif
+    char b[4096];
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    ssize_t n = read(fd, b, sizeof b - 1);
+    close(fd);
+    if (n <= 0)
+        return 0;
+    b[n] = '\0';
+    return strstr(b, "\ndma_unmap_shift_normalized ") != NULL;
+}
+
+static void log_open(int shift_norm)
 {
     char dir[400];
     const char *src = "proc_environ";
@@ -215,8 +240,9 @@ static void log_open(void)
     }
     struct timespec rt;
     clock_gettime(CLOCK_REALTIME, &rt);
-    say("START pid %d mono_ns %llu realtime %lld.%09ld log_dir_from %s getenv_now [%.200s] argv0 %s\n",
-        (int)getpid(), mono_ns(), (long long)rt.tv_sec, rt.tv_nsec, src, d ? d : "(null)", argv0);
+    say("START pid %d mono_ns %llu realtime %lld.%09ld log_dir_from %s getenv_now [%.200s] shift_normalized %d "
+        "argv0 %s\n",
+        (int)getpid(), mono_ns(), (long long)rt.tv_sec, rt.tv_nsec, src, d ? d : "(null)", shift_norm, argv0);
 }
 
 static void log_init(void)
@@ -225,7 +251,9 @@ static void log_init(void)
         return;
     pthread_mutex_lock(&mu);
     if (!log_ready) {
-        log_open();
+        int sn = shift_norm_detect();
+        vs_set_shift_normalized(sn);
+        log_open(sn);
         __atomic_store_n(&log_ready, 1, __ATOMIC_RELEASE);
     }
     pthread_mutex_unlock(&mu);
@@ -240,12 +268,13 @@ static void say_stats(const char *tag)
     pthread_mutex_unlock(&mu);
     say("%s pid %d mono_ns %llu maps %llu maps_failed %llu unmaps %llu unmaps_not_found %llu unmaps_other_fail %llu "
         "frees %llu stale_dropped %llu armed %llu fixes %llu fixes_failed %llu live %llu live_max %llu full %d "
-        "disabled %d xfer_untracked %d\n",
+        "disabled %d xfer_untracked %d shift_dropped %llu\n",
         tag, (int)getpid(), mono_ns(), (unsigned long long)s.maps, (unsigned long long)s.maps_failed,
         (unsigned long long)s.unmaps, (unsigned long long)s.unmaps_not_found,
         (unsigned long long)s.unmaps_other_fail, (unsigned long long)s.frees, (unsigned long long)s.stale_dropped,
         (unsigned long long)s.armed, (unsigned long long)s.fixes, (unsigned long long)s.fixes_failed,
-        (unsigned long long)s.live, (unsigned long long)s.live_max, s.full, s.disabled, xfer);
+        (unsigned long long)s.live, (unsigned long long)s.live_max, s.full, s.disabled, xfer,
+        (unsigned long long)s.shift_dropped);
 #ifdef VASHIM_SITES
     say_sites();
 #endif
