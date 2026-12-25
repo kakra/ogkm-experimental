@@ -1,9 +1,9 @@
 # HDMI FRL rate drops after resume until the sink is hotplugged
 
 - **Status:** fix in the series as patch 129 (`548043ed8`), in the
-  version of `gulafaran/patches` (`f363de77`), built, not tested. The
-  maintainer does not use suspend or hibernate; a test on the reporter's
-  system is pending.
+  version of `gulafaran/patches` (`f363de77`). Runs on the maintainer's
+  system, where a TV that wakes up goes through the same code; the resume
+  case is not tested, a test on the reporter's system is pending.
 - **Evidence:** none in this repository yet. The kernel log excerpts below
   are from the report ([issue 2][issue-2]); full logs with the fix are
   pending.
@@ -142,6 +142,37 @@ The report includes three patches; none of them is taken:
   at the assessment on probe, so the 4K mode is not offered for a modeset
   at all. It also sleeps under `nvkms_lock`, while the series reports a
   failed link training to the compositor, which retries.
+
+## Observation on the maintainer's system
+
+2026-12-25, with `c548f307`: a TV (HDMI 2.1, up to 3840x2160@119.88)
+on an active optical HDMI cable, disabled in KWin. Switching the TV on
+sends a hotplug, and about a second later the log shows the warning once:
+
+```
+nvidia-modeset: WARNING: GPU:0: HDMI FRL link assessment didn't reach the rate of the last link training, keeping its caps.
+```
+
+A second hotplug followed two seconds after the first. The 119.88 Hz
+modes stayed in the mode list, and enabling the TV at 3840x2160@119.88
+afterwards trained without any FRL message.
+
+What this shows and what it doesn't:
+
+- The warning is the same for a link that trains at a lower rate and one
+  that trains at no rate. The second case was already handled by patch
+  128, so this doesn't show that the new part of patch 129 kicked in.
+- A successful assessment isn't logged, so whether the second hotplug
+  trained at the full rate is unknown.
+- It's a sink waking up from standby, not resume of the host. It fits the
+  cause of the report (the link isn't ready right after the sink wakes
+  up), but it isn't the reporter's case. An active cable adds converters
+  on both ends that have to come up as well; that it delays the first
+  training is a guess.
+- The warning now shows on every power-on of such a sink without anything
+  being wrong. Separate texts for the two cases, at a lower level than
+  WARNING, would tell them apart; not changed, to keep the patch the same
+  as Tom's.
 
 ## Open questions
 
