@@ -91,6 +91,21 @@ always use the `ogkm/` prefix for branches.
 - Helping someone install a series on their system: follow
   `docs/installing.md`. It starts with getting the user's explicit
   acceptance of the disclaimer in `README.md`; no other step before that.
+- Diagnosing a driver problem or preparing a report for NVIDIA: follow
+  `skills/nvidia-bug-report/SKILL.md`; it has the archive collected
+  (`nvidia-bug-report.log.gz`) in the same boot, before any analysis.
+  A series from this repository is installed when
+  `/proc/driver/nvidia/fix_hits` exists (the unpatched driver has no
+  such file). With a series, also add its counters (`fix_hits`,
+  `vram_pressure`, `sysmem` in the same directory) and reproduce on the
+  unpatched driver before reporting to NVIDIA. Look up Xids in
+  `docs/xid-errors.md`; results of an investigation go to `evidence/`
+  and `analysis/` (below).
+  Issues in this repository use the forms in `.github/ISSUE_TEMPLATE/`:
+  `bug.yml` (with the series applied, including the memory state and the
+  module options it asks for), `regression.yml` (one patch narrowed
+  down) and `evidence.yml` (measurements for an analysis).
+  The skill is generic and has no rules of this repository; keep it so.
 - Background on the driver: `docs/driver-internals.md`; general settings:
   `docs/tuning.md`. Update both when a new finding generalizes.
 - An agent may run inside a container (distrobox) that shares the home

@@ -124,6 +124,7 @@ and usage.
 | `analysis/` | Summaries and evaluations that tie evidence, code paths and patches together |
 | `docs/` | Workflow, building, test system, patch reviews |
 | `tools/` | Export, check and log sanitizing scripts, `vram-pressure.py` for the counters of the series (see [docs/driver-internals.md](docs/driver-internals.md)); `tools/trace/` holds the tracing scripts used for the evidence; [`tools/gpuwatch/`](tools/gpuwatch/README.md) is a live monitor of the GPU sensors and the counters of the series |
+| `skills/` | [Agent skills](skills/README.md) that work outside this repository, such as diagnosing NVIDIA driver problems and preparing bug reports |
 | `HISTORY.md` | What changed in the series per driver release, and why |
 
 ## Background
