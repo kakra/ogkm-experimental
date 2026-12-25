@@ -164,7 +164,7 @@ index 28438d31..5c509367 100644
          /*
           * check 3D Vision capability
 diff --git a/src/nvidia-modeset/src/nvkms-hdmi.c b/src/nvidia-modeset/src/nvkms-hdmi.c
-index fd02719c..184bccbc 100644
+index 011546b4..9bae5991 100644
 --- a/src/nvidia-modeset/src/nvkms-hdmi.c
 +++ b/src/nvidia-modeset/src/nvkms-hdmi.c
 @@ -1635,10 +1635,19 @@ void nvDpyUpdateHdmiVRRCaps(NVDpyEvoPtr pDpyEvo)

@@ -5,7 +5,22 @@ numbers refer to `patches/<release>/README.md`.
 
 ## 620.85.02
 
-Fork branch `ogkm/620.85.02`, 206 patches on the upstream tag `620.85.02`.
+Fork branch `ogkm/620.85.02`, 207 patches on the upstream tag `620.85.02`.
+
+### 2026-12-25: tell the two cases of kept FRL caps apart (207)
+
+Head `4d60f3cb`. One own patch after Tom's version of the issue 2 fix:
+
+- 130: a display that is off and keeps the caps of the last link
+  training logs whether the assessment trained at no rate or at a lower
+  one, the latter with both rates, at info level instead of a warning.
+  A TV that is switched on while disabled hit this on every power-on
+  with the same warning for both cases. A separate commit, so that
+  patch 129 stays the same as Tom's.
+
+All later patches move up by one (131 to 207).
+
+Builds with `tools/check-series.sh --build` on 7.3.10; not tested yet.
 
 ### 2026-12-24: the FRL resume fix in Tom's version, unmap fixes (206)
 
