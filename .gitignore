@@ -5,3 +5,6 @@
 
 # Python bytecode of the tools
 __pycache__/
+
+# Archives of nvidia-bug-report.sh (private data, never commit)
+nvidia-bug-report.log*
