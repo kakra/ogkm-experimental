@@ -1,16 +1,21 @@
 #!/bin/bash
-# Remove private data from logs before they are added to evidence/.
+# Remove private data from logs before they are shared or uploaded.
 #
-# Usage: tools/sanitize-log.sh [-n] <file>...
+# Usage: sanitize-log.sh [-n] <file>...
 #
-# Edits the files in place (.xz files are decompressed and recompressed) and
-# prints every replaced line to stderr for review. With -n, only reports.
+# Edits the files in place (.xz and .gz files are decompressed and
+# recompressed) and prints every replaced line to stderr for review. With
+# -n, only reports and changes nothing.
 #
 # Replaced: the host name, the user name and home directory, mail
 # addresses, MAC addresses, file system and partition UUIDs, serial numbers
 # (dmidecode, nvidia-smi, USB, disk), the machine id and Steam user ids.
 # Add more with SANITIZE_EXTRA, a file of
-# "pattern<TAB>replacement" lines (Perl regex).
+# "pattern<TAB>replacement" lines (Perl regex). SANITIZE_HOST,
+# SANITIZE_USER and SANITIZE_HOME override the values of the current
+# system, for logs taken on another machine or as another user.
+#
+# This is a best effort: review the result before sharing it.
 
 set -euo pipefail
 
@@ -75,6 +80,11 @@ for f in "$@"; do
 		tmp=$(mktemp "$f.XXXXXX")
 		xz -dc -- "$f" | perl -ne "$filter; print" >"$tmp"
 		if [[ -n $dry ]]; then rm -f "$tmp"; else xz -9 -c "$tmp" >"$f" && rm -f "$tmp"; fi
+		;;
+	*.gz)
+		tmp=$(mktemp "$f.XXXXXX")
+		gzip -dc -- "$f" | perl -ne "$filter; print" >"$tmp"
+		if [[ -n $dry ]]; then rm -f "$tmp"; else gzip -9 -c "$tmp" >"$f" && rm -f "$tmp"; fi
 		;;
 	*)
 		if [[ -n $dry ]]; then
