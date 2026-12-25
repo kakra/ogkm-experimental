@@ -145,7 +145,7 @@ The report includes three patches; none of them is taken:
 
 ## Observation on the maintainer's system
 
-2026-12-25, with `c548f307`: a TV (HDMI 2.1, up to 3840x2160@119.88)
+2026-12-25, with `c548f307` (before patch 130): a TV (HDMI 2.1, up to 3840x2160@119.88)
 on an active optical HDMI cable, disabled in KWin. Switching the TV on
 sends a hotplug, and about a second later the log shows the warning once:
 
@@ -170,9 +170,10 @@ What this shows and what it doesn't:
   on both ends that have to come up as well; that it delays the first
   training is a guess.
 - The warning now shows on every power-on of such a sink without anything
-  being wrong. Separate texts for the two cases, at a lower level than
-  WARNING, would tell them apart; not changed, to keep the patch the same
-  as Tom's.
+  being wrong. Patch 130 (`4d60f3cb` and later) logs the two
+  cases with their own text at info level, the lower rate with both
+  rates, so the next power-on shows which case it is. It is a separate
+  commit, so that patch 129 stays the same as Tom's.
 
 ## Open questions
 
