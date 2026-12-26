@@ -36,6 +36,10 @@ for the overview.
   commit that links it, and the branches here are force-pushed often. A
   bare `#1234` would link to this repository. Commits are referenced by hash
   only.
+- Issues of this repository (kakra/ogkm-experimental) are linked in commit
+  messages with a trailer, `Link: https://github.com/kakra/ogkm-experimental/issues/<n>`,
+  or `Closes:`/`Fixes:` with that URL when the commit resolves the issue.
+  Only `main` gets these, and `main` is never force-pushed.
 - A fix for another author's patch stays a separate commit, placed directly
   after the patch it fixes, with a `Fixes: <12-char hash> ("subject")`
   trailer naming the original commit in its source repository. No `fixup!`
