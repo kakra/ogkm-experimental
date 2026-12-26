@@ -15,7 +15,8 @@
  *   case 8            only with -DVASHIM_SITES, the shim built as a shared library and this program linked to it:
  *                      the call sites are found in this program, called the way EXPECT_HOW says ("plt" by default,
  *                      "mem" when this program is built with -fno-plt) through a slot that holds the shim's function,
- *                      and the fixes of cases 1 and 11 are counted at the ioctl() site, case 6 at the syscall() site
+ *                      and the fixes of cases 1, 11, 13 and 14 are counted at the ioctl() site, case 6 at the syscall()
+ *                      site
  *   case 9             the shim's log can be read by its owner only (mode 0600), also when a file of that name was
  *                      left with mode 0644 by an earlier process with this PID, and its START line names the program
  *                      by argv[0] alone, without this program's argument
@@ -24,6 +25,13 @@
  *   case 11 (positive) the kernel normalizes a shifted full unmap (ogkm fix dma_unmap_shift_normalized, announced in
  *                      the fix_hits file the test names): the shim drops that mapping too, so after a remap the
  *                      object still counts one mapping and the stale-unmap pattern of case 1 is fixed
+ *   case 12 (negative) case 1's pattern while another thread's unmap of R is still in the kernel (held in the model):
+ *                      the shim's state of R may be stale, so no fix (counted as skipped); the map is refused as in
+ *                      stock and does not wait
+ *   case 13 (positive) case 1 in a thread whose corrective unmap, and then its remap, are held in the model: another
+ *                      thread's unmap of R waits until the remap returned, then passes; the fix and the remap succeed
+ *   case 14            case 13, but the waiting thread is cancelled while it waits at the gate: the fixing thread still
+ *                      finishes (a thread cancelled inside the shim left its lock held)
  * usage: test-vashim LOGDIR   (exit 0 = all cases pass)
  *
  * SPDX-License-Identifier: MIT
@@ -41,7 +49,10 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
+
+unsigned long long vashim_test_skipped_busy(void); /* vashim.c, built with -DVASHIM_TEST */
 
 #define NV_IOC(nr, size) ((3ul << 30) | ((unsigned long)(size) << 16) | ((unsigned long)'F' << 8) | (nr))
 
@@ -74,10 +85,58 @@ static struct { uint32_t dma, mem; uint64_t va; int used; } m[16];
 static volatile int unmaps_at_real; /* successful unmaps at VA_R in R */
 static volatile int normalize;      /* 1: an unmap of the full length up to 64 KiB above a mapping's start unmaps it
                                      * (case 11) */
+static pthread_mutex_t mm = PTHREAD_MUTEX_INITIALIZER; /* the model is called from several threads (cases 12, 13) */
+
+/* Cases 12 and 13 hold one request in the model, before it takes mm, until the test releases it. */
+#define VA_Q (VA_T + 0x200000ull) /* case 12: an unmap at this VA is held */
+#define VA_P (VA_T + 0x100000ull) /* case 13: the probe unmap's VA */
+static pthread_mutex_t hm = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t hc = PTHREAD_COND_INITIALIZER;
+static int hold_q, hold_fix, hold_remap, held, released, probe_seen;
+
+/* Holds the calling request until release() raised `released` to its stage: stage 1 for the first held request,
+ * stage 2 for case 13's remap. */
+static void hold(int stage)
+{
+    pthread_mutex_lock(&hm);
+    held = stage;
+    pthread_cond_broadcast(&hc);
+    while (released < stage)
+        pthread_cond_wait(&hc, &hm);
+    pthread_mutex_unlock(&hm);
+}
+
+static long model(int fd, unsigned long req, void *arg);
 
 static uint64_t base_of(uint32_t dma) { return dma == R ? VA_R : VA_T; }
 
 long vashim_test_raw(int fd, unsigned long req, void *arg)
+{
+    pthread_mutex_lock(&hm);
+    int h = 0;
+    if (req == NV_IOC(0x58, sizeof(nvos47)) && hold_q && ((nvos47 *)arg)->dmaOffset == VA_Q)
+        h = 1;
+    if (req == NV_IOC(0x58, sizeof(nvos47)) && hold_fix && ((nvos47 *)arg)->hDma == R &&
+        ((nvos47 *)arg)->dmaOffset == VA_R)
+        h = 1;
+    if (req == NV_IOC(0x57, sizeof(nvos46)) && hold_remap && ((nvos46 *)arg)->hDma == R) {
+        h = 2;
+        hold_remap = 0;
+    }
+    if (req == NV_IOC(0x58, sizeof(nvos47)) && ((nvos47 *)arg)->dmaOffset == VA_P)
+        probe_seen++;
+    pthread_mutex_unlock(&hm);
+    if (h)
+        hold(h);
+    pthread_mutex_lock(&mm);
+    long r = model(fd, req, arg);
+    int e = errno;
+    pthread_mutex_unlock(&mm);
+    errno = e;
+    return r;
+}
+
+static long model(int fd, unsigned long req, void *arg)
 {
     if (req == NV_IOC(0x57, sizeof(nvos46))) {
         nvos46 *p = arg;
@@ -183,6 +242,53 @@ static void *stale_unmap_thread(void *a)
     return NULL;
 }
 
+static void *held_unmap_thread(void *a) /* case 12 (a map would disarm R before the gate is checked) */
+{
+    (void)a;
+    unmap(R, VA_Q);
+    return NULL;
+}
+
+static uint32_t fix_st;
+static uint64_t fix_va;
+static void *fixing_thread(void *a) /* case 13: case 1's stale unmap and remap, from one thread */
+{
+    (void)a;
+    unmap(R, VA_T);
+    fix_st = map(R, 0x2a5, 0x40000208, &fix_va);
+    return NULL;
+}
+
+static void *probe_thread(void *a) /* case 13 */
+{
+    (void)a;
+    unmap(R, VA_P);
+    return NULL;
+}
+
+static void wait_held(int stage)
+{
+    pthread_mutex_lock(&hm);
+    while (held < stage)
+        pthread_cond_wait(&hc, &hm);
+    pthread_mutex_unlock(&hm);
+}
+
+static void release(int stage)
+{
+    pthread_mutex_lock(&hm);
+    released = stage;
+    pthread_cond_broadcast(&hc);
+    pthread_mutex_unlock(&hm);
+}
+
+static void hold_reset(void)
+{
+    pthread_mutex_lock(&hm);
+    hold_q = hold_fix = hold_remap = held = released = probe_seen = 0;
+    pthread_mutex_unlock(&hm);
+}
+
 static void reset(void)
 {
     memset(m, 0, sizeof m);
@@ -246,8 +352,8 @@ static void check_sites(const char *dir)
         fclose(f);
     check(new_i == 1 && new_s == 1 && new_other == 0,
           "case 8: two sites, both in this program, called via " EXPECT_HOW " through a slot holding the shim");
-    check(fix_i == 2 && fix_s == 1,
-          "case 8: the fixes of cases 1 and 11 counted at the ioctl() site, case 6 at syscall()");
+    check(fix_i == 4 && fix_s == 1,
+          "case 8: the fixes of cases 1, 11, 13 and 14 counted at the ioctl() site, case 6 at syscall()");
     check(x57_i && x57_s, "case 8: the stale unmaps (0x57) counted at both sites");
 }
 #endif
@@ -371,6 +477,85 @@ int main(int argc, char **argv)
     check(unmaps_at_real == before + 1 && st == 0 && va == VA_R,
           "case 11: the shim still tracks R as one mapping: unmapped at the real VA, the remap succeeds");
     normalize = 0;
+
+    /* case 12: another thread's unmap of R is in flight while the armed map arrives */
+    reset();
+    relocate(0x2a5);
+    check(unmap(R, VA_T) == 0x57, "case 12: the driver's unmap at the temporary VA fails (0x57)");
+    hold_reset();
+    hold_q = 1;
+    pthread_t tb;
+    pthread_create(&tb, NULL, held_unmap_thread, NULL);
+    wait_held(1);
+    before = unmaps_at_real;
+    unsigned long long skipped = vashim_test_skipped_busy();
+    st = map(R, 0x2a5, 0x40000208, &va);
+    check(unmaps_at_real == before && st == 0x1f,
+          "case 12: a request of R in flight: no fix, the map is refused (0x1f) as in stock, without waiting");
+    check(vashim_test_skipped_busy() == skipped + 1, "case 12: the skipped fix is counted (fixes_skipped_busy)");
+    release(1);
+    pthread_join(tb, NULL);
+    hold_reset();
+
+    /* case 13: a request of R arriving while the corrective unmap is in flight waits for it */
+    reset();
+    relocate(0x2a5);
+    hold_reset();
+    hold_fix = 1;
+    hold_remap = 1;
+    pthread_t ta, tc;
+    pthread_create(&ta, NULL, fixing_thread, NULL);
+    wait_held(1); /* the corrective unmap is in the model */
+    pthread_create(&tc, NULL, probe_thread, NULL);
+    struct timespec ns = { 0, 200 * 1000 * 1000 };
+    nanosleep(&ns, NULL);
+    pthread_mutex_lock(&hm);
+    int seen = probe_seen;
+    pthread_mutex_unlock(&hm);
+    check(seen == 0, "case 13: the other thread's unmap of R waits while the corrective unmap is in flight");
+    release(1);
+    wait_held(2); /* the remap is in the model */
+    nanosleep(&ns, NULL);
+    pthread_mutex_lock(&hm);
+    seen = probe_seen;
+    pthread_mutex_unlock(&hm);
+    check(seen == 0, "case 13: it still waits while the remap is in flight");
+    release(2);
+    pthread_join(ta, NULL);
+    pthread_join(tc, NULL);
+    pthread_mutex_lock(&hm);
+    seen = probe_seen;
+    pthread_mutex_unlock(&hm);
+    check(seen == 1, "case 13: it passes once the remap returned");
+    check(unmaps_at_real == 2 && fix_st == 0 && fix_va == VA_R,
+          "case 13: unmapped at the real VA, the remap succeeds");
+    hold_reset();
+
+    /* case 14: a thread cancelled while it waits at the gate */
+    reset();
+    relocate(0x2a5);
+    hold_reset();
+    hold_fix = 1;
+    pthread_create(&ta, NULL, fixing_thread, NULL);
+    wait_held(1);
+    pthread_create(&tc, NULL, probe_thread, NULL);
+    nanosleep(&ns, NULL); /* the probe waits at the gate */
+    pthread_cancel(tc);
+    nanosleep(&ns, NULL);
+    release(1);
+    struct timespec dl;
+    clock_gettime(CLOCK_REALTIME, &dl);
+    dl.tv_sec += 3;
+    int jr = pthread_timedjoin_np(ta, NULL, &dl);
+    check(jr == 0 && fix_st == 0 && fix_va == VA_R,
+          "case 14: a thread cancelled at the gate does not block the fixing thread, the remap succeeds");
+    if (jr != 0) { /* the shim's lock is lost for this process: the later cases would hang */
+        printf("TEST_FAIL case 14 deadlocked\n");
+        fflush(stdout);
+        _exit(1);
+    }
+    pthread_join(tc, NULL);
+    hold_reset();
 
     /* case 9: the log file */
     char line[1024] = "", want[600];

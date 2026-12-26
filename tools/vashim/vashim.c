@@ -15,6 +15,11 @@
  * Kernel modules with the ogkm fix dma_unmap_shift_normalized (a line of that name in /proc/driver/nvidia/fix_hits)
  * turn a shifted full unmap into an unmap at the mapping's start; the shim then drops that mapping's entry as well
  * (vs_set_shift_normalized), so the object stays fixable. The START line says whether it found the fix.
+ * Threads: the core decides under one mutex, but the requests themselves go to the kernel outside it. So that no other
+ * thread's map or unmap into the same VA object runs between the decision and the corrective unmap, every map and
+ * unmap passes a gate per VA object (hashed): a fix is only sent when no other request of that object is in flight
+ * (else it is skipped and counted as fixes_skipped_busy), and while it and the original map are sent, new requests of
+ * that object wait.
  * Log: NDX12_VASHIM_LOG=<dir> appends to <dir>/vashim-<pid>.log, readable by its owner only (START with the
  * program name, argv[0], but not its arguments; every FIX; STATS every 8192 tracked calls; END). Times are
  * CLOCK_MONOTONIC ns, the clock bpftrace's nsecs uses.
@@ -83,6 +88,13 @@ static int log_ready; /* not pthread_once: that needs GLIBC_2.34, the shim keeps
 static int log_fd = -1;
 static uint64_t tracked;
 static int xfer_seen;
+/* Gates per VA object, hashed by (client, hDma): requests in flight, and a corrective unmap in flight. A shared bucket
+ * only makes a fix skip or a request wait without need. Guarded by mu. */
+#define GATES 4096u
+static uint32_t gate_busy[GATES];
+static uint8_t gate_fixing[GATES];
+static pthread_cond_t gate_cv = PTHREAD_COND_INITIALIZER;
+static unsigned long long fixes_skipped_busy;
 #ifdef VASHIM_SITES
 static _Thread_local unsigned long long t_fixes; /* corrective unmaps sent by this thread (on_map) */
 static void say_sites(void);
@@ -265,19 +277,44 @@ static void say_stats(const char *tag)
     pthread_mutex_lock(&mu);
     vs_get_stats(&s);
     int xfer = xfer_seen; /* read with the counters, so that "disabled" and "xfer_untracked" agree */
+    unsigned long long skipped = fixes_skipped_busy;
     pthread_mutex_unlock(&mu);
     say("%s pid %d mono_ns %llu maps %llu maps_failed %llu unmaps %llu unmaps_not_found %llu unmaps_other_fail %llu "
         "frees %llu stale_dropped %llu armed %llu fixes %llu fixes_failed %llu live %llu live_max %llu full %d "
-        "disabled %d xfer_untracked %d shift_dropped %llu\n",
+        "disabled %d xfer_untracked %d shift_dropped %llu fixes_skipped_busy %llu\n",
         tag, (int)getpid(), mono_ns(), (unsigned long long)s.maps, (unsigned long long)s.maps_failed,
         (unsigned long long)s.unmaps, (unsigned long long)s.unmaps_not_found,
         (unsigned long long)s.unmaps_other_fail, (unsigned long long)s.frees, (unsigned long long)s.stale_dropped,
         (unsigned long long)s.armed, (unsigned long long)s.fixes, (unsigned long long)s.fixes_failed,
         (unsigned long long)s.live, (unsigned long long)s.live_max, s.full, s.disabled, xfer,
-        (unsigned long long)s.shift_dropped);
+        (unsigned long long)s.shift_dropped, skipped);
 #ifdef VASHIM_SITES
     say_sites();
 #endif
+}
+
+static unsigned gate_of(uint32_t client, uint32_t dma)
+{
+    uint64_t k = (uint64_t)client << 32 | dma;
+    return (unsigned)((k * 0x9e3779b97f4a7c15ull) >> 52) & (GATES - 1);
+}
+
+#ifdef VASHIM_TEST /* test-vashim.c checks the count of skipped fixes */
+__attribute__((visibility("default"))) unsigned long long vashim_test_skipped_busy(void)
+{
+    pthread_mutex_lock(&mu);
+    unsigned long long n = fixes_skipped_busy;
+    pthread_mutex_unlock(&mu);
+    return n;
+}
+#endif
+
+/* With mu held: wait while a corrective unmap of this gate is in flight, then count this request in. */
+static void gate_enter_locked(unsigned g)
+{
+    while (gate_fixing[g])
+        pthread_cond_wait(&gate_cv, &mu);
+    gate_busy[g]++;
 }
 
 static void tick(void)
@@ -293,8 +330,16 @@ static int on_map(int fd, unsigned long req, nvos46 *p)
     vs_map_req r = { .client = p->hClient, .device = p->hDevice, .dma = p->hDma, .mem = p->hMemory,
                      .flags = p->flags, .offset = p->offset, .length = p->length };
     vs_fix fix;
+    unsigned g = gate_of(r.client, r.dma);
     pthread_mutex_lock(&mu);
+    gate_enter_locked(g);
     int want = vs_before_map(t, &r, &fix);
+    if (want && gate_busy[g] != 1) { /* another request of this object is in flight: the state may be stale */
+        want = 0;
+        fixes_skipped_busy++;
+    }
+    if (want)
+        gate_fixing[g] = 1;
     pthread_mutex_unlock(&mu);
 #ifdef VASHIM_SITES
     if (want)
@@ -323,13 +368,19 @@ static int on_map(int fd, unsigned long req, nvos46 *p)
         vs_fix_done(&fix, ust);
         pthread_mutex_unlock(&mu);
     }
+    /* The gate stays closed until the original map returned: a request of the object let in between the corrective
+     * unmap and the map could take the VA back or change the state the fix was decided on. */
     long rc = raw(fd, req, p);
     int err = errno;
-    if (rc == 0) {
-        pthread_mutex_lock(&mu);
+    pthread_mutex_lock(&mu);
+    if (rc == 0)
         vs_after_map(&r, p->dmaOffset, p->status);
-        pthread_mutex_unlock(&mu);
+    if (want) {
+        gate_fixing[g] = 0;
+        pthread_cond_broadcast(&gate_cv);
     }
+    gate_busy[g]--;
+    pthread_mutex_unlock(&mu);
     if (want)
         say("FIX pid %d tid %u mono_ns %llu client %x device %x hDma %x hMemory %x length %llx map_flags %x "
             "unmap_at %llx driver_unmap_was_at %llx unmap_rc %ld errno %d unmap_status %x map_rc %ld map_status %x "
@@ -348,14 +399,18 @@ static int on_unmap(int fd, unsigned long req, nvos47 *p)
     log_init();
     vs_unmap_req r = { .client = p->hClient, .device = p->hDevice, .dma = p->hDma, .mem = p->hMemory,
                        .flags = p->flags, .va = p->dmaOffset, .size = p->size };
+    unsigned g = gate_of(r.client, r.dma);
+    pthread_mutex_lock(&mu);
+    gate_enter_locked(g);
+    pthread_mutex_unlock(&mu);
     long rc = raw(fd, req, p);
     int err = errno;
-    if (rc == 0) {
-        uint32_t t = tid();
-        pthread_mutex_lock(&mu);
+    uint32_t t = rc == 0 ? tid() : 0;
+    pthread_mutex_lock(&mu);
+    if (rc == 0)
         vs_after_unmap(t, &r, p->status);
-        pthread_mutex_unlock(&mu);
-    }
+    gate_busy[g]--;
+    pthread_mutex_unlock(&mu);
     tick();
     errno = err;
     return (int)rc;
@@ -393,19 +448,34 @@ static void check_xfer(const nv_xfer *x)
             tid(), mono_ns(), nr);
 }
 
+static long dispatch_tracked(int fd, unsigned long req, void *arg)
+{
+    if (req == NV_IOC(ESC_MAP, sizeof(nvos46)))
+        return on_map(fd, req, arg);
+    if (req == NV_IOC(ESC_UNMAP, sizeof(nvos47)))
+        return on_unmap(fd, req, arg);
+    if (req == NV_IOC(ESC_FREE, sizeof(nvos00)))
+        return on_free(fd, req, arg);
+    check_xfer(arg);
+    return raw(fd, req, arg);
+}
+
 static long dispatch(int fd, unsigned long req, void *arg)
 {
-    if (arg) {
-        if (req == NV_IOC(ESC_MAP, sizeof(nvos46)))
-            return on_map(fd, req, arg);
-        if (req == NV_IOC(ESC_UNMAP, sizeof(nvos47)))
-            return on_unmap(fd, req, arg);
-        if (req == NV_IOC(ESC_FREE, sizeof(nvos00)))
-            return on_free(fd, req, arg);
-        if (req == NV_IOC(ESC_XFER, sizeof(nv_xfer)))
-            check_xfer(arg);
-    }
-    return raw(fd, req, arg);
+    if (!arg ||
+        (req != NV_IOC(ESC_MAP, sizeof(nvos46)) && req != NV_IOC(ESC_UNMAP, sizeof(nvos47)) &&
+         req != NV_IOC(ESC_FREE, sizeof(nvos00)) && req != NV_IOC(ESC_XFER, sizeof(nv_xfer))))
+        return raw(fd, req, arg);
+    /* No cancellation while the shim handles the request: pthread_cond_wait() at the gate and write() of a log line
+     * are cancellation points, and a thread cancelled there would leave mu locked or a gate counted busy, which blocks
+     * every later tracked request of the process. The request itself is a raw syscall, not a cancellation point. */
+    int cs, unused;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cs);
+    long r = dispatch_tracked(fd, req, arg);
+    int e = errno;
+    pthread_setcancelstate(cs, &unused);
+    errno = e;
+    return r;
 }
 
 #ifdef VASHIM_SITES

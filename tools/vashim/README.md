@@ -81,7 +81,7 @@ meson test -C build
 The build gives `libndx12vashim.so`, the diagnostic `libndx12vashim-sites.so`
 (also logs which code location sends the NVIDIA ioctls), and `va-collide`,
 `vashim-replay` and `vashim-check`. The tests `linked`, `sites-plt` and
-`sites-mem` (22, 25 and 25 checks) build the library with `-DVASHIM_TEST`,
+`sites-mem` (30, 33 and 33 checks) build the library with `-DVASHIM_TEST`,
 which sends the NVIDIA requests to the RM model in `test-vashim.c` instead of
 the kernel; `core` (9 checks) runs the decision core's shift rule at its
 boundaries. None needs a GPU; the logs go below `build/test-logs/`.
@@ -104,14 +104,30 @@ LD_PRELOAD=$LD_PRELOAD:/path/to/libndx12vashim.so NDX12_VASHIM_LOG=/path/to/logd
   `END` at exit. If the log cannot be opened, the error goes to stderr and
   the calls still pass through.
 
+## Threads
+
+Every map and unmap passes a gate of its VA object (4096 buckets hashed by
+client and handle). A fix is only sent when no other request of the object
+is in the kernel at that moment; otherwise it is skipped, the map goes out
+as in stock, and `STATS`/`END` count it as `fixes_skipped_busy`. While a
+corrective unmap is in the kernel, new maps and unmaps of the object wait for
+it and for the original map that follows. The traces showed the driver
+sending these requests one at a time per object, so the counter should stay
+at 0; objects sharing a bucket only make a request wait or a fix skip without
+need. Test cases 12 and 13 hold requests in the RM model to check both
+directions. A thread is not cancelled while the library handles one of its
+requests (case 14): it would leave the lock held or a gate counted busy.
+
 ## Known limits
 
 From the review of the sources; none of these was seen in Andrew
 Kapica's test sessions:
 
-- The decision, the corrective unmap and the map are not atomic across
-  threads. The library assumes that the driver serialises map and unmap per
-  VA object, as it did in the traces.
+- The core decides under the lock, the requests go to the kernel outside
+  it. Since the gate per VA object (see "Threads" above) no other map or
+  unmap of the object runs between the decision and the original map; a
+  free of the object or of its memory is not gated, but then the corrective
+  unmap only fails.
 - A partial unmap drops the whole mapping from the table while RM keeps the
   rest; with a second mapping in the same VA object the corrective unmap
   could be sent while the remainder still blocks the map.
