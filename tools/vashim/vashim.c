@@ -14,7 +14,8 @@
  * for the rest of the process (the calls still pass through).
  * Kernel modules with the ogkm fix dma_unmap_shift_normalized (a line of that name in /proc/driver/nvidia/fix_hits)
  * turn a shifted full unmap into an unmap at the mapping's start; the shim then drops that mapping's entry as well
- * (vs_set_shift_normalized), so the object stays fixable. The START line says whether it found the fix.
+ * (vs_set_shift_normalized), so the object stays fixable. The START line says whether it found the fix (-1: not read
+ * yet, then a SHIFT line says it at the first tracked request).
  * Threads: the core decides under one mutex, but the requests themselves go to the kernel outside it. So that no other
  * thread's map or unmap into the same VA object runs between the decision and the corrective unmap, every map and
  * unmap passes a gate per VA object (hashed): a fix is only sent when no other request of that object is in flight
@@ -24,15 +25,17 @@
  * program name, argv[0], but not its arguments; every FIX; STATS every 8192 tracked calls; END). Times are
  * CLOCK_MONOTONIC ns, the clock bpftrace's nsecs uses.
  * Struct layouts: public nvos.h of 620.73.04 (NVOS00, NVOS46, NVOS47), x86_64; ioctl numbers: _IOWR('F', nr, size).
- * build: cc -std=c11 -O2 -fPIC -shared -fvisibility=hidden -o libndx12vashim.so vashim.c vashim-core.c -lpthread
+ * build: cc -std=c11 -O2 -fPIC -shared -fvisibility=hidden -o libvashim.so vashim.c vashim-core.c -lpthread
  * Diagnostic build: add -DVASHIM_SITES to also log which code sends the NVIDIA ioctls ("Call sites" below).
  *
  * SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Andrew Kapica
  */
 #define _GNU_SOURCE
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <link.h>
 #include <pthread.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -88,6 +91,7 @@ static int log_ready; /* not pthread_once: that needs GLIBC_2.34, the shim keeps
 static int log_fd = -1;
 static uint64_t tracked;
 static int xfer_seen;
+static int passive; /* another copy of the shim is active in this process (instance_init); set before any call */
 /* Gates per VA object, hashed by (client, hDma): requests in flight, and a corrective unmap in flight. A shared bucket
  * only makes a fix skip or a request wait without need. Guarded by mu. */
 #define GATES 4096u
@@ -257,18 +261,37 @@ static void log_open(int shift_norm)
         (int)getpid(), mono_ns(), (long long)rt.tv_sec, rt.tv_nsec, src, d ? d : "(null)", shift_norm, argv0);
 }
 
+static int sn_ready, sn_state = -1; /* -1: not read yet */
+
 static void log_init(void)
 {
     if (__atomic_load_n(&log_ready, __ATOMIC_ACQUIRE))
         return;
     pthread_mutex_lock(&mu);
     if (!log_ready) {
-        int sn = shift_norm_detect();
-        vs_set_shift_normalized(sn);
-        log_open(sn);
+        log_open(sn_state);
         __atomic_store_n(&log_ready, 1, __ATOMIC_RELEASE);
     }
     pthread_mutex_unlock(&mu);
+}
+
+/* Before the first tracked RM request: whether the kernel module normalizes shifted unmaps. Read then and not when
+ * the log opens, which in the layer build happens before the driver may even have loaded the module; START then says
+ * shift_normalized -1 and a SHIFT line follows. */
+static void rm_init(void)
+{
+    if (!__atomic_load_n(&sn_ready, __ATOMIC_ACQUIRE)) {
+        pthread_mutex_lock(&mu);
+        if (!sn_ready) {
+            sn_state = shift_norm_detect();
+            vs_set_shift_normalized(sn_state);
+            __atomic_store_n(&sn_ready, 1, __ATOMIC_RELEASE);
+            if (log_ready)
+                say("SHIFT pid %d mono_ns %llu shift_normalized %d\n", (int)getpid(), mono_ns(), sn_state);
+        }
+        pthread_mutex_unlock(&mu);
+    }
+    log_init();
 }
 
 static void say_stats(const char *tag)
@@ -325,7 +348,7 @@ static void tick(void)
 
 static int on_map(int fd, unsigned long req, nvos46 *p)
 {
-    log_init();
+    rm_init();
     uint32_t t = tid();
     vs_map_req r = { .client = p->hClient, .device = p->hDevice, .dma = p->hDma, .mem = p->hMemory,
                      .flags = p->flags, .offset = p->offset, .length = p->length };
@@ -396,7 +419,7 @@ static int on_map(int fd, unsigned long req, nvos46 *p)
 
 static int on_unmap(int fd, unsigned long req, nvos47 *p)
 {
-    log_init();
+    rm_init();
     vs_unmap_req r = { .client = p->hClient, .device = p->hDevice, .dma = p->hDma, .mem = p->hMemory,
                        .flags = p->flags, .va = p->dmaOffset, .size = p->size };
     unsigned g = gate_of(r.client, r.dma);
@@ -418,7 +441,7 @@ static int on_unmap(int fd, unsigned long req, nvos47 *p)
 
 static int on_free(int fd, unsigned long req, nvos00 *p)
 {
-    log_init();
+    rm_init();
     uint32_t client = p->hRoot, obj = p->hObjectOld;
     long rc = raw(fd, req, p);
     int err = errno;
@@ -462,7 +485,7 @@ static long dispatch_tracked(int fd, unsigned long req, void *arg)
 
 static long dispatch(int fd, unsigned long req, void *arg)
 {
-    if (!arg ||
+    if (!arg || passive ||
         (req != NV_IOC(ESC_MAP, sizeof(nvos46)) && req != NV_IOC(ESC_UNMAP, sizeof(nvos47)) &&
          req != NV_IOC(ESC_FREE, sizeof(nvos00)) && req != NV_IOC(ESC_XFER, sizeof(nv_xfer))))
         return raw(fd, req, arg);
@@ -665,7 +688,7 @@ static site *site_get(uintptr_t ra, char via)
 
 static long site_call(int fd, unsigned long req, void *arg, uintptr_t ra, char via)
 {
-    if (((req >> 8) & 0xffu) != 'F')
+    if (passive || ((req >> 8) & 0xffu) != 'F')
         return dispatch(fd, req, arg);
     log_init();
     site *s = site_get(ra, via);
@@ -716,7 +739,11 @@ static void say_sites(void)
 }
 #endif
 
-__attribute__((visibility("default"))) int ioctl(int fd, unsigned long req, ...)
+/* The entry points. Built for LD_PRELOAD (without -DVASHIM_LAYER, or with -DVASHIM_PRELOAD as well) the library also
+ * exports them as ioctl() and syscall(), which replaces libc's for the whole process; the layer code points the NVIDIA
+ * libraries' GOT slots at the hidden names (vashim_got_patch below). The exported names are aliases, so a slot bound
+ * to the exported ioctl() already holds the address the layer code would store. */
+__attribute__((visibility("hidden"))) int vashim_ioctl(int fd, unsigned long req, ...)
 {
     va_list ap;
     va_start(ap, req);
@@ -730,7 +757,7 @@ __attribute__((visibility("default"))) int ioctl(int fd, unsigned long req, ...)
 }
 
 /* Like glibc's syscall(): always six arguments, the unused ones are whatever the caller left in place. */
-__attribute__((visibility("default"))) long syscall(long n, ...)
+__attribute__((visibility("hidden"))) long vashim_syscall(long n, ...)
 {
     va_list ap;
     va_start(ap, n);
@@ -746,9 +773,291 @@ __attribute__((visibility("default"))) long syscall(long n, ...)
     return sys_result(raw6(n, a1, a2, a3, a4, a5, a6));
 }
 
+#if !defined(VASHIM_LAYER) || defined(VASHIM_PRELOAD)
+int ioctl(int fd, unsigned long req, ...) __attribute__((alias("vashim_ioctl"), visibility("default")));
+long syscall(long n, ...) __attribute__((alias("vashim_syscall"), visibility("default")));
+#endif
+
+#ifdef VASHIM_LAYER
+/*
+ * GOT patching (layer build): the NVIDIA libraries that send the RM requests call ioctl() and syscall() through their
+ * PLT, i.e. through a JUMP_SLOT (or, built with -fno-plt, a GLOB_DAT) slot in their own GOT. vashim_got_patch() finds
+ * those slots in every loaded object whose file name starts with one of the names below and stores the shim's entry
+ * points in them; other code of the process keeps calling libc. A slot under RELRO (BIND_NOW libraries) is made
+ * writable for the store and read-only again. Each patched slot gets a GOT line in the log; patching again is a no-op.
+ * The active copy pins its own library (RTLD_NODELETE) when it is loaded, and no slot is patched unless that worked:
+ * the Vulkan loader unloads a layer's library when the last instance is destroyed, and the patched slots would then
+ * point into unmapped memory.
+ * Libraries loaded after the call stay unpatched until the next call.
+ */
+#include <elf.h>
+#include <sys/mman.h>
+
+static const char *const got_libs[] = { "libnvidia-glcore.so", "libcuda.so", NULL };
+
+typedef struct {
+    const char *when;
+    int patched, already, failed, lost; /* lost: patched before, found reset, patched again */
+} got_ctx;
+
+static int got_wanted(const char *path)
+{
+    const char *b = strrchr(path, '/');
+    b = b ? b + 1 : path;
+#ifdef VASHIM_TEST /* test-got.c names its own target library */
+    const char *t = getenv("VASHIM_TEST_GOT_LIB");
+    if (t && strncmp(b, t, strlen(t)) == 0)
+        return 1;
+#endif
+    for (int i = 0; got_libs[i]; i++)
+        if (strncmp(b, got_libs[i], strlen(got_libs[i])) == 0)
+            return 1;
+    return 0;
+}
+
+/* glibc stores most d_ptr values of a loaded object already relocated; other loaders leave them as offsets. */
+static uintptr_t dyn_ptr(const struct dl_phdr_info *info, ElfW(Addr) v)
+{
+    return v < info->dlpi_addr ? info->dlpi_addr + v : v;
+}
+
+/* Slots this copy patched, so that a later pass can tell a slot that was reset (e.g. by the lazy resolver of a call
+ * that was already resolving when the slot was patched) from one never seen. Guarded by gm. */
+#define GOT_SEEN_MAX 256
+static uintptr_t got_seen[GOT_SEEN_MAX];
+static int got_seen_n;
+
+static int got_seen_has(uintptr_t slot)
+{
+    for (int i = 0; i < got_seen_n; i++)
+        if (got_seen[i] == slot)
+            return 1;
+    return 0;
+}
+
+static void got_store(const struct dl_phdr_info *info, uintptr_t slot, uintptr_t to, const char *sym, got_ctx *c)
+{
+    uintptr_t *p = (uintptr_t *)slot;
+    if (__atomic_load_n(p, __ATOMIC_RELAXED) == to) {
+        c->already++;
+        return;
+    }
+    int lost = got_seen_has(slot);
+    /* glibc protects RELRO from the page of its start to the page of its end, both rounded down (_dl_protect_relro):
+     * a slot on the first page below p_vaddr is read-only, one on the last, partial page is writable. */
+    uintptr_t relro_lo = 0, relro_hi = 0;
+    for (int i = 0; i < info->dlpi_phnum; i++)
+        if (info->dlpi_phdr[i].p_type == PT_GNU_RELRO) {
+            uintptr_t start = info->dlpi_addr + info->dlpi_phdr[i].p_vaddr;
+            relro_lo = start & ~(uintptr_t)4095u;
+            relro_hi = (start + info->dlpi_phdr[i].p_memsz) & ~(uintptr_t)4095u;
+        }
+    int relro = slot >= relro_lo && slot < relro_hi;
+    uintptr_t pg = slot & ~(uintptr_t)4095u;
+    if (relro && mprotect((void *)pg, 4096, PROT_READ | PROT_WRITE) != 0) {
+        c->failed++;
+        say("GOT_FAIL pid %d when %s obj %s sym %s slot_off %lx mprotect errno %d\n", (int)getpid(), c->when,
+            info->dlpi_name, sym, (unsigned long)(slot - info->dlpi_addr), errno);
+        return;
+    }
+    __atomic_store_n(p, to, __ATOMIC_RELEASE); /* one aligned store: a concurrent caller sees the old or the new */
+    if (relro && mprotect((void *)pg, 4096, PROT_READ) != 0)
+        say("GOT_FAIL pid %d when %s obj %s sym %s slot_off %lx relro page left writable, mprotect errno %d\n",
+            (int)getpid(), c->when, info->dlpi_name, sym, (unsigned long)(slot - info->dlpi_addr), errno);
+    c->patched++;
+    if (lost)
+        c->lost++;
+    else if (got_seen_n < GOT_SEEN_MAX)
+        got_seen[got_seen_n++] = slot;
+    say("GOT pid %d mono_ns %llu when %s obj %s sym %s slot_off %lx relro %d%s\n", (int)getpid(), mono_ns(), c->when,
+        info->dlpi_name, sym, (unsigned long)(slot - info->dlpi_addr), relro, lost ? " was_reset 1" : "");
+}
+
+static void got_scan(const struct dl_phdr_info *info, const ElfW(Rela) *r, size_t bytes, const ElfW(Sym) *symtab,
+                     const char *strtab, got_ctx *c)
+{
+    for (size_t k = 0; k < bytes / sizeof *r; k++) {
+        unsigned t = (unsigned)ELF64_R_TYPE(r[k].r_info);
+        if (t != R_X86_64_JUMP_SLOT && t != R_X86_64_GLOB_DAT)
+            continue;
+        const char *name = strtab + symtab[ELF64_R_SYM(r[k].r_info)].st_name;
+        uintptr_t to;
+        if (strcmp(name, "ioctl") == 0)
+            to = (uintptr_t)&vashim_ioctl;
+        else if (strcmp(name, "syscall") == 0)
+            to = (uintptr_t)&vashim_syscall;
+        else
+            continue;
+        got_store(info, info->dlpi_addr + r[k].r_offset, to, name, c);
+    }
+}
+
+static int got_obj(struct dl_phdr_info *info, size_t size, void *data)
+{
+    (void)size;
+    if (!info->dlpi_name || !*info->dlpi_name || !got_wanted(info->dlpi_name))
+        return 0;
+    const ElfW(Dyn) *dyn = NULL;
+    for (int i = 0; i < info->dlpi_phnum; i++)
+        if (info->dlpi_phdr[i].p_type == PT_DYNAMIC)
+            dyn = (const ElfW(Dyn) *)(info->dlpi_addr + info->dlpi_phdr[i].p_vaddr);
+    if (!dyn)
+        return 0;
+    const ElfW(Sym) *symtab = NULL;
+    const char *strtab = NULL;
+    const ElfW(Rela) *jmprel = NULL, *rela = NULL;
+    size_t jmpsz = 0, relasz = 0;
+    int pltrel = 0;
+    for (; dyn->d_tag != DT_NULL; dyn++)
+        switch (dyn->d_tag) {
+        case DT_SYMTAB: symtab = (const ElfW(Sym) *)dyn_ptr(info, dyn->d_un.d_ptr); break;
+        case DT_STRTAB: strtab = (const char *)dyn_ptr(info, dyn->d_un.d_ptr); break;
+        case DT_JMPREL: jmprel = (const ElfW(Rela) *)dyn_ptr(info, dyn->d_un.d_ptr); break;
+        case DT_PLTRELSZ: jmpsz = dyn->d_un.d_val; break;
+        case DT_PLTREL: pltrel = dyn->d_un.d_val == DT_RELA; break;
+        case DT_RELA: rela = (const ElfW(Rela) *)dyn_ptr(info, dyn->d_un.d_ptr); break;
+        case DT_RELASZ: relasz = dyn->d_un.d_val; break;
+        }
+    if (!symtab || !strtab)
+        return 0;
+    if (jmprel && pltrel)
+        got_scan(info, jmprel, jmpsz, symtab, strtab, data);
+    if (rela)
+        got_scan(info, rela, relasz, symtab, strtab, data);
+    return 0;
+}
+
+/* Keeps this library loaded for the rest of the process. 0 if that failed: then nothing may be patched. */
+static int pinned;
+static int pin_self(void)
+{
+    if (__atomic_load_n(&pinned, __ATOMIC_ACQUIRE))
+        return 1;
+    Dl_info di;
+    if (!dladdr((void *)&pin_self, &di) || !di.dli_fname)
+        return 0;
+#ifdef VASHIM_TEST /* linked into the test program, which is never unloaded */
+    if (strcmp(di.dli_fname, "") == 0 || !strstr(di.dli_fname, ".so"))
+        return __atomic_store_n(&pinned, 1, __ATOMIC_RELEASE), 1;
+#endif
+    void *h = dlopen(di.dli_fname, RTLD_NOW | RTLD_NOLOAD | RTLD_NODELETE);
+    if (!h) {
+        say("GOT_FAIL pid %d cannot pin %s: %s\n", (int)getpid(), di.dli_fname, dlerror());
+        return 0;
+    }
+    __atomic_store_n(&pinned, 1, __ATOMIC_RELEASE);
+    return 1; /* the handle stays open on purpose */
+}
+
+static int got_patch(const char *when);
+
+/* Returns the number of slots changed by this call. Not cancellable, for the reason given at dispatch(). */
+__attribute__((visibility("hidden"))) int vashim_got_patch(const char *when)
+{
+    int cs, unused;
+    pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, &cs);
+    int n = got_patch(when);
+    pthread_setcancelstate(cs, &unused);
+    return n;
+}
+
+static int got_patch(const char *when)
+{
+    if (passive)
+        return 0;
+    log_init();
+    got_ctx c = { when, 0, 0, 0, 0 };
+    /* Normally pinned by the constructor already. Not under gm: dlopen() takes the loader's lock, which a thread
+     * running a library constructor holds, and that constructor may reach a layer entry point and wait for gm. */
+    if (!pin_self())
+        return 0;
+    /* gm serializes the patch passes. dl_iterate_phdr takes only the loader's list lock, which is not held while
+     * constructors run. Not mu: an ioctl from inside the loader must not wait for a patch pass. */
+    static pthread_mutex_t gm = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&gm);
+    dl_iterate_phdr(got_obj, &c);
+    pthread_mutex_unlock(&gm);
+    if (c.patched || c.failed)
+        say("GOT_DONE pid %d mono_ns %llu when %s patched %d already %d failed %d was_reset %d\n", (int)getpid(),
+            mono_ns(), when, c.patched, c.already, c.failed, c.lost);
+    return c.patched;
+}
+#endif
+
+/*
+ * One shim per process. The dynamic loader maps a library file only once: a second dlopen() of the same file, also
+ * under another path or name, returns the object already loaded (glibc compares device and inode). So the preload
+ * library loaded again as the Vulkan layer is one instance. A second copy of the shim (another file: another build, a
+ * copy in a container) is mapped again and would track the same requests with tables of its own, and its GOT patches
+ * would take the NVIDIA libraries' requests away from the first copy. Every copy therefore exports the marker
+ * vashim_instance. A copy marks itself active in its constructor unless it finds another loaded object whose marker
+ * is already marked active; then it stays passive: it passes every call through untracked, patches nothing, and logs
+ * one SKIP line naming the active copy. Constructors run one at a time, under the loader's lock, so of copies loaded
+ * together (e.g. two preloaded) the first constructor wins, and only it. Copies from before the active flag carry
+ * another magic and are not recognised.
+ */
+typedef struct {
+    char magic[8];
+    int active; /* set once, by the constructor of the copy that wins */
+} vs_marker;
+__attribute__((visibility("default"))) vs_marker vashim_instance = { "vashim2", 0 };
+/* This copy's own marker. A reference to the exported name binds to the first definition in the global scope, which
+ * in a second copy is the first copy's marker. */
+extern vs_marker own_instance __attribute__((alias("vashim_instance"), visibility("hidden")));
+
+#define INST_MAX 512
+static char inst_names[INST_MAX][256];
+static int inst_n;
+
+static int inst_collect(struct dl_phdr_info *info, size_t size, void *self_base)
+{
+    (void)size;
+    if (info->dlpi_name && info->dlpi_name[0] && (void *)info->dlpi_addr != self_base && inst_n < INST_MAX)
+        snprintf(inst_names[inst_n++], sizeof inst_names[0], "%s", info->dlpi_name);
+    return 0;
+}
+
+__attribute__((constructor)) static void instance_init(void)
+{
+    Dl_info self;
+    if (!dladdr((void *)&own_instance, &self))
+        return;
+    dl_iterate_phdr(inst_collect, self.dli_fbase); /* names first: dlopen() inside the callback could deadlock */
+    for (int i = 0; i < inst_n && !passive; i++) {
+        void *h = dlopen(inst_names[i], RTLD_LAZY | RTLD_NOLOAD);
+        if (!h)
+            continue;
+        const vs_marker *m = dlsym(h, "vashim_instance");
+        Dl_info o;
+        if (m && m != &own_instance && memcmp(m->magic, own_instance.magic, sizeof m->magic) == 0 &&
+            __atomic_load_n(&m->active, __ATOMIC_ACQUIRE) && dladdr((const void *)m, &o) &&
+            o.dli_fbase != self.dli_fbase) {
+            passive = 1;
+            log_init();
+            say("SKIP pid %d mono_ns %llu self %s active %s: another copy of the shim is loaded, this one passes "
+                "every call through\n",
+                (int)getpid(), mono_ns(), self.dli_fname, o.dli_fname ? o.dli_fname : "(unknown)");
+        }
+        dlclose(h);
+    }
+    if (passive)
+        return;
+    __atomic_store_n(&own_instance.active, 1, __ATOMIC_RELEASE);
+#ifdef VASHIM_LAYER
+    /* Pinned here, where the loader's lock is held anyway, so that a patch pass never needs to take it. */
+    pin_self();
+#endif
+}
+
 __attribute__((destructor)) static void fini(void)
 {
     /* log_fd is published by log_init()'s release store of log_ready: read it only after the matching acquire. */
-    if (__atomic_load_n(&log_ready, __ATOMIC_ACQUIRE) && log_fd >= 0)
+    if (!__atomic_load_n(&log_ready, __ATOMIC_ACQUIRE) || log_fd < 0)
+        return;
+    if (!passive)
         say_stats("END");
+    else { /* a passive copy can be unloaded (it is not pinned), and loaded again: each load would open the log again */
+        close(log_fd);
+        log_fd = -1;
+    }
 }

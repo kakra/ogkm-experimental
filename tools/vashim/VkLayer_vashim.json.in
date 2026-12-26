@@ -1,0 +1,22 @@
+{
+    "file_format_version": "1.0.0",
+    "layer": {
+        "name": "VK_LAYER_OGKM_vashim",
+        "type": "GLOBAL",
+        "library_path": "@library_path@",
+        "api_version": "1.4.0",
+        "implementation_version": "1",
+        "description": "vashim: works around stale-VA unmaps of the NVIDIA user-space driver",
+        "functions": {
+            "vkNegotiateLoaderLayerInterfaceVersion": "vkNegotiateLoaderLayerInterfaceVersion",
+            "vkGetInstanceProcAddr": "vashim_GetInstanceProcAddr",
+            "vkGetDeviceProcAddr": "vashim_GetDeviceProcAddr"
+        },
+        "enable_environment": {
+            "VASHIM_ENABLE": "1"
+        },
+        "disable_environment": {
+            "VASHIM_DISABLE": "1"
+        }
+    }
+}

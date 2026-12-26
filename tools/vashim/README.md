@@ -29,7 +29,10 @@ are not included; its results are summarized in the analysis.
 | File | Content |
 |---|---|
 | `vashim.c`, `vashim-core.c`, `vashim-core.h` | The library; `vashim-core.c` holds the decision logic, shared with `vashim-replay` |
+| `vashim-layer.c`, `VkLayer_vashim.json.in` | The library's second role, an implicit Vulkan layer that patches the NVIDIA libraries' GOT slots instead of `LD_PRELOAD` |
 | `test-vashim.c` | Test of the library against a model of RM's map, unmap and free rules, no GPU needed |
+| `test-got.c`, `test-got-target.c` | Test of the layer build's GOT patching, no GPU needed |
+| `test-instance.c`, `test-instance-pair.c` | Test of the one-shim-per-process rule |
 | `test-core.c` | Test of the decision core's rule for normalized shifted unmaps, at its boundaries |
 | `trace-rm-map.bt` | bpftrace script: every RM DMA map, unmap and object free with handles, VA, flags and returned status |
 | `va-collide.c` | Explains every refused map in a trace: the mapping that still occupies the VA object and the unmaps sent for it |
@@ -65,8 +68,11 @@ after the remap that follows, the object counted two mappings and the
 library never acted on it again. When `/proc/driver/nvidia/fix_hits` has a
 `dma_unmap_shift_normalized` line, the library now applies the same rule
 (exactly one tracked mapping, same length, VA above its start by less than
-128 KiB) and drops that entry. The `START` line says whether the fix was
-found (`shift_normalized 1`), `STATS`/`END` count the dropped entries
+128 KiB) and drops that entry. It reads the file before the first tracked
+request; the `START` line says whether the fix was found
+(`shift_normalized 1`), or, when the log was opened before that (the layer
+opens it in `vkCreateInstance`), says `-1` and a `SHIFT` line follows with
+the value. `STATS`/`END` count the dropped entries
 (`shift_dropped`), and `vashim-replay -s` replays a trace recorded with these
 modules.
 
@@ -78,20 +84,91 @@ ninja -C build
 meson test -C build
 ```
 
-The build gives `libndx12vashim.so`, the diagnostic `libndx12vashim-sites.so`
-(also logs which code location sends the NVIDIA ioctls), and `va-collide`,
-`vashim-replay` and `vashim-check`. The tests `linked`, `sites-plt` and
-`sites-mem` (30, 33 and 33 checks) build the library with `-DVASHIM_TEST`,
-which sends the NVIDIA requests to the RM model in `test-vashim.c` instead of
-the kernel; `core` (9 checks) runs the decision core's shift rule at its
-boundaries. None needs a GPU; the logs go below `build/test-logs/`.
+The build gives `libvashim.so`, the diagnostic `libvashim-sites.so` (also
+logs which code location sends the NVIDIA ioctls, `LD_PRELOAD` only),
+`va-collide`, `vashim-replay` and `vashim-check`. `libvashim.so` works both
+with `LD_PRELOAD` and, if the Vulkan headers are found (option
+`vulkan_layer`), as a Vulkan layer; the build then also writes the layer's
+manifest.
+The tests `linked`, `sites-plt` and `sites-mem` (30, 33 and 33 checks)
+build the library with `-DVASHIM_TEST`, which sends the NVIDIA requests to
+the RM model in `test-vashim.c` instead of the kernel; `got-lazy`, `got-now`
+and `got-noplt` (8, 9 and 9 checks) patch the GOT of a small library that is
+lazily bound and still unresolved, under RELRO, and built with `-fno-plt`
+(`GLOB_DAT` slots), for `ioctl()` and `syscall()`; `instance` (7 checks)
+loads several builds of the library; `core` (9 checks) runs the decision
+core's shift rule at its boundaries. None needs a GPU; the logs go below
+`build/test-logs/`.
 
-## Use with Steam
+## One shim per process
+
+The dynamic loader maps a library file only once: `dlopen()` of a file that is
+already loaded, also under another path or a hard link, returns the loaded
+object (glibc compares device and inode). So `libvashim.so` preloaded and
+then loaded again by the Vulkan loader as the layer is one instance, with one
+table, one gate and one log; the layer's GOT patches find the slots already
+pointing at the preloaded `ioctl()` and change nothing.
+
+A second copy of the library (another file: another build, a copy in a
+container) would be mapped again, track the same requests in tables of its
+own, and its GOT patches would take the NVIDIA libraries' requests away from
+the first copy. Every copy therefore exports the marker `vashim_instance`
+with an active flag. A copy sets the flag in its constructor unless another
+loaded copy has set it already; then it stays passive: it passes every call
+through untracked, patches nothing, writes no `END` line, closes its log when
+it is unloaded, and logs one `SKIP` line that names itself and the active
+copy. Constructors run one at a time, so of copies loaded together (two
+preloaded, say) exactly the first constructor wins. Copies from before the
+active flag carry another marker and are not recognised.
+
+## Use as a Vulkan layer
+
+The layer puts the library into the processes that create a Vulkan
+instance, through the Vulkan loader instead of `LD_PRELOAD`, and changes only
+the NVIDIA libraries: it stores its `ioctl()` and `syscall()` in the GOT slots
+of `libnvidia-glcore` and `libcuda` (the call sites the diagnostic build
+found), so every other library of the process keeps calling libc and
+processes without Vulkan are not touched. It patches when the first layer's
+`vkCreateInstance` is called (the loader has opened the driver's libraries by
+then, the driver has sent no request of the instance yet), and again after
+every instance and device was created, for libraries loaded meanwhile; it
+changes no Vulkan call. Each patched slot gets a `GOT` line in the log, each
+pass that changed or failed a slot a `GOT_DONE` line. A slot under RELRO is
+made writable for the store (by the same page rounding glibc uses) and
+read-only again; a failed `mprotect` gives a `GOT_FAIL` line. A call that was
+already in the lazy resolver when its slot was patched writes libc's address
+back when it finishes; a later pass then patches the slot again and marks it
+`was_reset 1`. The active library pins itself in memory when it is loaded,
+since the loader unloads a layer when its last instance is destroyed. A
+library loaded after the last instance or device was created (e.g. `libcuda`
+opened late) stays unpatched.
+
+The manifest enables the layer only when `VASHIM_ENABLE=1` is set
+(`VASHIM_DISABLE=1` overrides it). Install it for the own user:
+
+```sh
+meson setup --prefix ~/.local -Dlibdir=lib64 build tools/vashim
+meson install -C build
+```
+
+This installs `~/.local/lib64/libvashim.so` and
+`~/.local/share/vulkan/implicit_layer.d/VkLayer_vashim.json`; the Steam Linux
+Runtime takes both into the container. Launch options of the game:
+
+```
+VASHIM_ENABLE=1 NDX12_VASHIM_LOG=/path/to/logdir %command%
+```
+
+For a try from the build directory, without installing, write a manifest
+whose `library_path` names `build/libvashim.so` into a directory of
+its own and pass that directory in `VK_ADD_IMPLICIT_LAYER_PATH`.
+
+## Use with Steam (LD_PRELOAD)
 
 Launch options of the game:
 
 ```
-LD_PRELOAD=$LD_PRELOAD:/path/to/libndx12vashim.so NDX12_VASHIM_LOG=/path/to/logdir %command%
+LD_PRELOAD=$LD_PRELOAD:/path/to/libvashim.so NDX12_VASHIM_LOG=/path/to/logdir %command%
 ```
 
 - `$LD_PRELOAD` keeps the Steam overlay in the list. The library path must
@@ -127,16 +204,22 @@ Kapica's test sessions:
   it. Since the gate per VA object (see "Threads" above) no other map or
   unmap of the object runs between the decision and the original map; a
   free of the object or of its memory is not gated, but then the corrective
-  unmap only fails.
+  unmap only fails. Since a free is not gated, its table update can also
+  come after a map that follows it in the kernel; if RM reused the freed
+  handle for that map, the update would drop the new entry (not seen, and
+  not checked whether RM reuses handles that fast).
 - A partial unmap drops the whole mapping from the table while RM keeps the
   rest; with a second mapping in the same VA object the corrective unmap
   could be sent while the remainder still blocks the map.
-- A forked child inherits the table, the lock and the log descriptor.
+- A forked child inherits the table, the lock and the log descriptor; a
+  fork while another thread held the lock or a gate leaves the child's
+  tracked requests blocked (no `pthread_atfork` handlers).
 - An NVIDIA ioctl from a signal handler that interrupted the library while it
   held its lock would deadlock.
 - A free of a client handle scans the whole table.
-- `syscall()` is replaced for every system call of the process, not only the
-  NVIDIA ones.
+- With `LD_PRELOAD`, `syscall()` is replaced for every system call of the
+  process, not only the NVIDIA ones; the layer build replaces it only for
+  `libnvidia-glcore` and `libcuda`.
 
 The library does not hold its lock across the ioctl, and outside of
 corrections it writes a log line only every 8192 tracked calls, so it is not
