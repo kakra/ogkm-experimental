@@ -8,7 +8,8 @@
   on an RTX 3090 with stock modules and an RM recovery attempt (contributed):
   `evidence/2026-12-05-cp77-va-space-3090-stock-vs-rm-reconcile/`; its
   public source and a later request-level trace: [issue #1][issue-1] of this
-  repository
+  repository; Star Wars Jedi: Survivor with and without vashim:
+  `evidence/2026-12-25-swjs-vashim/`
 
 ## Symptom
 
@@ -209,12 +210,16 @@ Limits: one GPU in a VM with passthrough, one game, the benchmark only.
 - 2026-12-05: the ioctl trace of Cyberpunk 2077 shows the same sequence as
   Guardians of the Galaxy in every collision (see above).
 - 2026-12-05: the LD_PRELOAD workaround is in `tools/vashim/`.
+- 2026-12-25: Star Wars Jedi: Survivor shows the same refusals on the test
+  system (32 in three sessions); with vashim (LD_PRELOAD and the Vulkan layer)
+  none in eight sessions, 63 corrections, all accepted
+  (`evidence/2026-12-25-swjs-vashim/`). The game's Xid 13/31 faults also
+  happened with vashim and are a separate problem.
 - Open: whether intercepting the ioctl of `libnvidia-glcore` from a chain
   loader instead of LD_PRELOAD works; not tested.
 - Open: the FPS effect of the workaround, with alternating sessions.
-- Open: whether other D3D12 games show the same sequence, and whether the
-  higher GPU load after the errors comes from system memory placement or from
-  the moves themselves.
+- Open: whether the higher GPU load after the errors comes from system memory
+  placement or from the moves themselves.
 
 [pr-1483]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1483
 [issue-1282]: https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1282

@@ -8,10 +8,13 @@ and [issue #1][issue-1].
 
 - **A workaround, not a fix.** The stale VA comes from the closed user space
   driver; the kernel modules cannot fix it (see the analysis).
-- **Experimental.** Tested by Andrew Kapica with one game (Cyberpunk 2077 2.5,
-  built-in benchmark), one GPU (RTX 3090 in a VM) and one driver version
-  (620.73.04, stock open modules). Not tested with this series, on other
-  GPUs, other games, gameplay or 32-bit processes.
+- **Experimental.** Tested by Andrew Kapica with Cyberpunk 2077 2.5 (built-in
+  benchmark) on an RTX 3090 in a VM with 620.73.04 and stock open modules,
+  and on the [test system](../../docs/system.md) with Star Wars Jedi:
+  Survivor in gameplay on an RTX 3080 Ti with 620.85.02 and this series
+  ([evidence](../../evidence/2026-12-25-swjs-vashim/), earlier stands of
+  this code, LD_PRELOAD and layer). Not tested on other GPUs, with other
+  games or with 32-bit processes.
 - **x86-64 only.** It forwards system calls with the `syscall` instruction;
   the build refuses other architectures.
 
