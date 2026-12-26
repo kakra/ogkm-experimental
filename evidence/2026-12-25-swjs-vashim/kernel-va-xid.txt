@@ -1,0 +1,181 @@
+[75399.039252] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1a600000
+[75399.075871] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x147d30000
+[75399.092519] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x3aa30000
+[75399.125880] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x72800000
+[75399.677602] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1c0150000
+[75399.682690] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1e7a30000
+[75399.709350] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1e6e30000
+[75423.975869] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 0, TPC 2, SM 0): MMU Fault
+[75423.976243] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 0, TPC 2, SM 0): Multiple Warp Errors
+[75423.976250] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x505730=0x8060017 0x505734=0x4 0x505728=0xf812b60 0x50572c=0x1104
+[75423.989144] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 0, TPC 4, SM 1): MMU Fault
+[75423.989234] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 0, TPC 4, SM 1): Multiple Warp Errors
+[75423.989242] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x5067b0=0x8050017 0x5067b4=0x4 0x5067a8=0xf812b60 0x5067ac=0x1104
+[75424.002473] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 1, TPC 2, SM 0): MMU Fault
+[75424.002519] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 1, TPC 2, SM 0): Multiple Warp Errors
+[75424.002528] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x50d730=0x8020017 0x50d734=0x4 0x50d728=0xf812b60 0x50d72c=0x1104
+[75424.013147] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 1, TPC 4, SM 1): MMU Fault
+[75424.015799] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 1, TPC 4, SM 1): Multiple Warp Errors
+[75424.015848] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x50e7b0=0x80f0017 0x50e7b4=0x4 0x50e7a8=0xf812b60 0x50e7ac=0x1104
+[75424.029152] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 2, TPC 2, SM 0): MMU Fault
+[75424.029240] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 2, TPC 2, SM 0): Multiple Warp Errors
+[75424.029251] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x515730=0x80f0017 0x515734=0x4 0x515728=0xf812b60 0x51572c=0x1104
+[75424.042472] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 2, TPC 4, SM 1): MMU Fault
+[75424.042518] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 2, TPC 4, SM 1): Multiple Warp Errors
+[75424.042527] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x5167b0=0x8050017 0x5167b4=0x4 0x5167a8=0xf812b60 0x5167ac=0x1104
+[75424.055805] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 3, TPC 1, SM 0): MMU Fault
+[75424.055847] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 3, TPC 1, SM 0): Multiple Warp Errors
+[75424.055865] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x51cf30=0x80a0017 0x51cf34=0x4 0x51cf28=0xf812b60 0x51cf2c=0x1104
+[75424.069142] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 3, TPC 3, SM 1): MMU Fault
+[75424.069213] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 3, TPC 3, SM 1): Multiple Warp Errors
+[75424.069224] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x51dfb0=0x8090017 0x51dfb4=0x4 0x51dfa8=0xf812b60 0x51dfac=0x1104
+[75424.082471] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 4, TPC 0, SM 0): MMU Fault
+[75424.082526] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 4, TPC 0, SM 0): Multiple Warp Errors
+[75424.082689] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x524730=0x8010017 0x524734=0x4 0x524728=0xf812b60 0x52472c=0x1104
+[75424.092468] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 4, TPC 2, SM 1): MMU Fault
+[75424.092655] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 4, TPC 2, SM 1): Multiple Warp Errors
+[75424.092666] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x5257b0=0x8060017 0x5257b4=0x4 0x5257a8=0xf812b60 0x5257ac=0x1104
+[75424.105801] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 4, TPC 5, SM 0): MMU Fault
+[75424.105980] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 4, TPC 5, SM 0): Multiple Warp Errors
+[75424.106111] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x526f30=0x80a0017 0x526f34=0x4 0x526f28=0xf812b60 0x526f2c=0x1104
+[75424.119140] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 5, TPC 1, SM 1): MMU Fault
+[75424.119185] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 5, TPC 1, SM 1): Multiple Warp Errors
+[75424.119200] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x52cfb0=0x8090017 0x52cfb4=0x4 0x52cfa8=0xf812b60 0x52cfac=0x1104
+[75424.132468] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 5, TPC 4, SM 0): MMU Fault
+[75424.132511] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 5, TPC 4, SM 0): Multiple Warp Errors
+[75424.132519] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x52e730=0x8020017 0x52e734=0x4 0x52e728=0xf812b60 0x52e72c=0x1104
+[75424.145801] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 6, TPC 0, SM 1): MMU Fault
+[75424.145859] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 6, TPC 0, SM 1): Multiple Warp Errors
+[75424.145870] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x5347b0=0x8060017 0x5347b4=0x4 0x5347a8=0xf812b60 0x5347ac=0x1104
+[75424.159139] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 6, TPC 3, SM 0): MMU Fault
+[75424.159209] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 6, TPC 3, SM 0): Multiple Warp Errors
+[75424.159384] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x535f30=0x8020017 0x535f34=0x4 0x535f28=0xf812b60 0x535f2c=0x1104
+[75424.172471] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 6, TPC 5, SM 1): MMU Fault
+[75424.172516] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 6, TPC 5, SM 1): Multiple Warp Errors
+[75424.172523] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: ESR 0x536fb0=0x80e0017 0x536fb4=0x4 0x536fa8=0xf812b60 0x536fac=0x1104
+[75424.192478] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2172005, name=JediSurvivor.ex, Graphics Exception: channel 0x00000032, Class 0000c7c0, Offset 00000000, Data 00000000
+[75426.015807] host kernel: NVRM: Xid (PCI:0000:01:00): 31, pid=2172005, name=JediSurvivor.ex, channel 0x02000033, intr 00000000. MMU Fault: ENGINE CE3 HUBCLIENT_CE1 faulted @ 0x1_a9280000. Fault is of type FAULT_PTE ACCESS_TYPE_VIRT_READ
+[75977.437525] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x2504d0000
+[75977.439117] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1a600000
+[75977.445940] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x146060000
+[75977.449114] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x395f0000
+[75977.449134] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x5e410000
+[75977.679151] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x17c790000
+[75977.679397] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x19b980000
+[76051.042407] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2189545, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 5, TPC 5, SM 1): MMU Fault
+[76051.042480] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2189545, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 5, TPC 5, SM 1): Multiple Warp Errors
+[76051.042489] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2189545, name=JediSurvivor.ex, Graphics Exception: ESR 0x52efb0=0x8000017 0x52efb4=0x4 0x52efa8=0xf812b60 0x52efac=0x1104
+[76051.045735] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2189545, name=JediSurvivor.ex, Graphics Exception: channel 0x00000037, Class 0000c7c0, Offset 00000000, Data 00000000
+[77168.196446] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1a600000
+[77168.212437] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x42760000
+[77260.637582] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xcc6e0000
+[77276.026121] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x5b9d0000
+[77287.895720] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x5b9d0000
+[77287.901234] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xfc220000
+[77306.722282] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 0, TPC 2, SM 0): MMU Fault
+[77306.722756] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 0, TPC 2, SM 0): Multiple Warp Errors
+[77306.722771] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x505730=0x80e0017 0x505734=0x4 0x505728=0xf812b60 0x50572c=0x1104
+[77306.742283] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 0, TPC 4, SM 1): MMU Fault
+[77306.742329] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 0, TPC 4, SM 1): Multiple Warp Errors
+[77306.742337] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x5067b0=0x80e0017 0x5067b4=0x4 0x5067a8=0xf812b60 0x5067ac=0x1104
+[77306.762277] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 1, TPC 2, SM 0): MMU Fault
+[77306.762310] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 1, TPC 2, SM 0): Multiple Warp Errors
+[77306.762319] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x50d730=0x8050017 0x50d734=0x4 0x50d728=0xf812b60 0x50d72c=0x1104
+[77306.782281] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 1, TPC 4, SM 1): MMU Fault
+[77306.782327] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 1, TPC 4, SM 1): Multiple Warp Errors
+[77306.782346] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x50e7b0=0x8020017 0x50e7b4=0x4 0x50e7a8=0xf812b60 0x50e7ac=0x1104
+[77306.802277] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 2, TPC 2, SM 0): MMU Fault
+[77306.802305] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 2, TPC 2, SM 0): Multiple Warp Errors
+[77306.802480] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x515730=0x8030017 0x515734=0x4 0x515728=0xf812b60 0x51572c=0x1104
+[77306.822275] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 2, TPC 4, SM 1): MMU Fault
+[77306.822300] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 2, TPC 4, SM 1): Multiple Warp Errors
+[77306.822307] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x5167b0=0x8040017 0x5167b4=0x4 0x5167a8=0xf812b60 0x5167ac=0x1104
+[77306.842276] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 3, TPC 1, SM 0): MMU Fault
+[77306.842302] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 3, TPC 1, SM 0): Multiple Warp Errors
+[77306.845609] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x51cf30=0x8030017 0x51cf34=0x4 0x51cf28=0xf812b60 0x51cf2c=0x1104
+[77306.862275] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 3, TPC 3, SM 1): MMU Fault
+[77306.862302] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 3, TPC 3, SM 1): Multiple Warp Errors
+[77306.865607] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x51dfb0=0x80e0017 0x51dfb4=0x4 0x51dfa8=0xf812b60 0x51dfac=0x1104
+[77306.882275] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 4, TPC 0, SM 0): MMU Fault
+[77306.885608] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 4, TPC 0, SM 0): Multiple Warp Errors
+[77306.885624] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x524730=0x80d0017 0x524734=0x4 0x524728=0xf812b60 0x52472c=0x1104
+[77306.902275] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 4, TPC 2, SM 1): MMU Fault
+[77306.902295] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 4, TPC 2, SM 1): Multiple Warp Errors
+[77306.905607] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x5257b0=0x8090017 0x5257b4=0x4 0x5257a8=0xf812b60 0x5257ac=0x1104
+[77306.922275] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 4, TPC 5, SM 0): MMU Fault
+[77306.925608] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 4, TPC 5, SM 0): Multiple Warp Errors
+[77306.925631] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x526f30=0x8020017 0x526f34=0x4 0x526f28=0xf812b60 0x526f2c=0x1104
+[77306.942276] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 5, TPC 1, SM 1): MMU Fault
+[77306.945610] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 5, TPC 1, SM 1): Multiple Warp Errors
+[77306.945628] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x52cfb0=0x8090017 0x52cfb4=0x4 0x52cfa8=0xf812b60 0x52cfac=0x1104
+[77306.965608] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 5, TPC 4, SM 0): MMU Fault
+[77306.965627] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 5, TPC 4, SM 0): Multiple Warp Errors
+[77306.965637] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x52e730=0x8000017 0x52e734=0x4 0x52e728=0xf812b60 0x52e72c=0x1104
+[77306.982276] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 6, TPC 0, SM 1): MMU Fault
+[77306.985608] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 6, TPC 0, SM 1): Multiple Warp Errors
+[77306.985629] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x5347b0=0x80c0017 0x5347b4=0x4 0x5347a8=0xf812b60 0x5347ac=0x1104
+[77307.005608] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 6, TPC 3, SM 0): MMU Fault
+[77307.005880] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 6, TPC 3, SM 0): Multiple Warp Errors
+[77307.005891] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x535f30=0x80a0017 0x535f34=0x4 0x535f28=0xf812b60 0x535f2c=0x1104
+[77307.025608] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 6, TPC 5, SM 1): MMU Fault
+[77307.025626] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 6, TPC 5, SM 1): Multiple Warp Errors
+[77307.025638] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: ESR 0x536fb0=0x8090017 0x536fb4=0x4 0x536fa8=0xf812b60 0x536fac=0x1104
+[77307.042276] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2196984, name=JediSurvivor.ex, Graphics Exception: channel 0x0000003e, Class 0000c7c0, Offset 00000000, Data 00000000
+[77307.172284] host kernel: NVRM: Xid (PCI:0000:01:00): 31, pid=2196984, name=JediSurvivor.ex, channel 0x0200003b, intr 00000000. MMU Fault: ENGINE CE3 HUBCLIENT_CE1 faulted @ 0x1_5c45e000. Fault is of type FAULT_PTE ACCESS_TYPE_VIRT_READ
+[77677.045879] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x1a600000
+[77677.045904] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x62280000
+[77677.045937] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0xff820000
+[77677.047954] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x3b580000
+[77677.109007] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x4e7b0000
+[77677.109027] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x53750000
+[77677.152298] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x8c200000
+[77708.172703] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x141800000
+[77708.172871] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x4cb50000
+[77709.225647] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x60680000
+[77722.558982] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x65be0000
+[77841.010558] host kernel: NVRM: dmaAllocMapping_GM107: can't update VA space for mapping @vaddr=0x2dd6b0000
+[78260.732218] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 0, TPC 4, SM 1): MMU Fault
+[78260.735560] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 0, TPC 4, SM 1): Multiple Warp Errors
+[78260.735588] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x5067b0=0x8040017 0x5067b4=0x4 0x5067a8=0xf812b60 0x5067ac=0x1104
+[78260.745556] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 1, TPC 2, SM 0): MMU Fault
+[78260.745613] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 1, TPC 2, SM 0): Multiple Warp Errors
+[78260.745623] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x50d730=0x8080017 0x50d734=0x4 0x50d728=0xf812b60 0x50d72c=0x1104
+[78260.755552] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 1, TPC 4, SM 1): MMU Fault
+[78260.756068] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 1, TPC 4, SM 1): Multiple Warp Errors
+[78260.756089] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x50e7b0=0x80d0017 0x50e7b4=0x4 0x50e7a8=0xf812b60 0x50e7ac=0x1104
+[78260.765548] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 2, TPC 2, SM 0): MMU Fault
+[78260.765579] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 2, TPC 2, SM 0): Multiple Warp Errors
+[78260.765644] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x515730=0x8020017 0x515734=0x4 0x515728=0xf812b60 0x51572c=0x1104
+[78260.775546] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 2, TPC 4, SM 1): MMU Fault
+[78260.775570] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x5167b0=0x8030017 0x5167b4=0x0 0x5167a8=0xf812b60 0x5167ac=0x1104
+[78260.785550] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 3, TPC 1, SM 0): MMU Fault
+[78260.785584] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 3, TPC 1, SM 0): Multiple Warp Errors
+[78260.785597] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x51cf30=0x8000017 0x51cf34=0x4 0x51cf28=0xf812b60 0x51cf2c=0x1104
+[78260.795551] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 3, TPC 3, SM 1): MMU Fault
+[78260.798880] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 3, TPC 3, SM 1): Multiple Warp Errors
+[78260.798909] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x51dfb0=0x8030017 0x51dfb4=0x4 0x51dfa8=0xf812b60 0x51dfac=0x1104
+[78260.808881] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 4, TPC 0, SM 0): MMU Fault
+[78260.808913] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 4, TPC 0, SM 0): Multiple Warp Errors
+[78260.808927] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x524730=0x8010017 0x524734=0x4 0x524728=0xf812b60 0x52472c=0x1104
+[78260.818878] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 4, TPC 2, SM 1): MMU Fault
+[78260.818911] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 4, TPC 2, SM 1): Multiple Warp Errors
+[78260.818926] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x5257b0=0x8070017 0x5257b4=0x4 0x5257a8=0xf812b60 0x5257ac=0x1104
+[78260.828877] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 4, TPC 5, SM 0): MMU Fault
+[78260.828907] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x526f30=0x80b0017 0x526f34=0x0 0x526f28=0xf812b60 0x526f2c=0x1104
+[78260.838879] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 5, TPC 1, SM 1): MMU Fault
+[78260.838967] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 5, TPC 1, SM 1): Multiple Warp Errors
+[78260.838979] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x52cfb0=0x80e0017 0x52cfb4=0x4 0x52cfa8=0xf812b60 0x52cfac=0x1104
+[78260.848884] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 5, TPC 4, SM 0): MMU Fault
+[78260.848912] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 5, TPC 4, SM 0): Multiple Warp Errors
+[78260.848927] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x52e730=0x8010017 0x52e734=0x4 0x52e728=0xf812b60 0x52e72c=0x1104
+[78260.858880] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 6, TPC 0, SM 1): MMU Fault
+[78260.858908] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 6, TPC 0, SM 1): Multiple Warp Errors
+[78260.862224] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x5347b0=0x80e0017 0x5347b4=0x4 0x5347a8=0xf812b60 0x5347ac=0x1104
+[78260.868887] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 6, TPC 3, SM 0): MMU Fault
+[78260.872219] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 6, TPC 3, SM 0): Multiple Warp Errors
+[78260.872495] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x535f30=0x8020017 0x535f34=0x4 0x535f28=0xf812b60 0x535f2c=0x1104
+[78260.882216] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Warp Exception on (GPC 6, TPC 5, SM 1): MMU Fault
+[78260.882250] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics SM Global Exception on (GPC 6, TPC 5, SM 1): Multiple Warp Errors
+[78260.882272] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: ESR 0x536fb0=0x8010017 0x536fb4=0x4 0x536fa8=0xf812b60 0x536fac=0x1104
+[78260.898884] host kernel: NVRM: Xid (PCI:0000:01:00): 13, pid=2204991, name=JediSurvivor.ex, Graphics Exception: channel 0x00000054, Class 0000c7c0, Offset 00000000, Data 00000000
+[78260.982195] host kernel: NVRM: Xid (PCI:0000:01:00): 31, pid=2204991, name=JediSurvivor.ex, channel 0x02000034, intr 00000000. MMU Fault: ENGINE CE3 HUBCLIENT_CE1 faulted @ 0x0_91d45000. Fault is of type FAULT_PTE ACCESS_TYPE_VIRT_READ
