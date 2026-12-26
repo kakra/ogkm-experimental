@@ -77,6 +77,31 @@ fault buffer asks for huge pages and retries with 4 KB
 (every game, every Steam Fossilize process) therefore logs three
 `NV_ERR_NO_MEMORY` lines on a fragmented system, although nothing failed.
 
+### Limits
+
+The reserve, CMA and the arena are sized for allocation bursts, not for a
+game that keeps several GiB of its working set in system memory. Star Wars
+Jedi: Survivor at 3840×2160 on a 12 GB RTX 3080 Ti is such a case:
+
+- Driver sysmem reached 12 GiB in the middle of a 67-minute session
+  (page_owner: 11 GiB from `nv_alloc_system_pages`). A reserve of 128 MiB
+  and a CMA area of 1 GiB cover only the start of such a burst; the rest
+  falls back to single pages. At that point 2.05 GiB of driver pages sat in
+  7663 mixed Movable pageblocks.
+- After the game exited and the idle pools were trimmed, 82.5 MiB were
+  left in mixed Movable pageblocks.
+- The cost of an allocation under this load is direct reclaim in the
+  fallback, not the driver: 10891 order-0 requests took 21.3 s in total,
+  5.2 s of it in direct reclaim and none in compaction. The longest single
+  request took 519 ms, 494 ms of it in direct reclaim. Without reclaim a
+  request costs about 1.8 µs per page.
+- The 64 KiB attempt that RM logs as "Sysmem alloc ... with page size
+  0x10000 failed, retrying with page size 0x1000" is cheap: 438 attempts,
+  42 of them failed, took 305 ms together.
+
+Under this kind of load the lever is the amount of memory the game places in
+system memory, not the allocation path of the driver.
+
 ## Caching types and PAT
 
 - Write-combined and uncached sysmem changes the PAT memtype of every page:
