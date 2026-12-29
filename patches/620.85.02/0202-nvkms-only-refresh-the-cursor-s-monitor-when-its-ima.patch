@@ -1,0 +1,189 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fazzi <faaris.ansari@proton.me>
+Date: Sun, 27 Dec 2026 15:57:18 +0000
+Subject: [PATCH] nvkms: only refresh the cursor's monitor when its image
+ changes
+
+The cursor image is programmed through the core channel, and RELEASE_ELV on
+a core update reaches every VRR head. With the cursor on one monitor, each
+change of its shape added a refresh on a VRR monitor next to it.
+
+Track when a core update only contains cursor images. If a VRR head not
+showing the cursor would be refreshed by it, don't release ELV on the core
+channel, and release it through the cursor channel of the VRR heads that
+show the cursor instead, like cursor motion does.
+
+The two channels aren't interlocked, so wait up to 200 us for the core
+channel to fetch the image first. If it's still late, the image is shown on
+the head's next refresh.
+
+This only covers flips. NVKMS_IOCTL_SET_CURSOR_IMAGE also programs the core
+channel notifier, so it still releases ELV on every VRR head.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/include/nvkms-dma.h   | 16 +++++++++
+ src/nvidia-modeset/include/nvkms-types.h |  9 +++++
+ src/nvidia-modeset/src/nvkms-evo3.c      | 46 ++++++++++++++++++++++--
+ src/nvidia-modeset/src/nvkms-evo4.c      |  2 +-
+ 4 files changed, 69 insertions(+), 4 deletions(-)
+
+diff --git a/src/nvidia-modeset/include/nvkms-dma.h b/src/nvidia-modeset/include/nvkms-dma.h
+index 2e92b6bc..2803e680 100644
+--- a/src/nvidia-modeset/include/nvkms-dma.h
++++ b/src/nvidia-modeset/include/nvkms-dma.h
+@@ -121,6 +121,22 @@ static inline void nvUpdateUpdateState(NVDevEvoPtr pDevEvo,
+                                        const NVEvoChannel *pChannel)
+ {
+     updateState->subdev[0].channelMask |= pChannel->channelMask;
++
++    if (pChannel == pDevEvo->core) {
++        updateState->subdev[0].coreNonCursorMethods = TRUE;
++    }
++}
++
++/*
++ * Like nvUpdateUpdateState() for the core channel, for methods which only
++ * change the cursor image on the given head.
++ */
++static inline void nvCursorImageUpdateState(NVDevEvoPtr pDevEvo,
++                                            NVEvoUpdateState *updateState,
++                                            const NvU32 head)
++{
++    updateState->subdev[0].channelMask |= pDevEvo->core->channelMask;
++    updateState->subdev[0].coreCursorHeadMask |= NVBIT(head);
+ }
+ 
+ /*
+diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
+index 91a8abba..d45c0e1a 100644
+--- a/src/nvidia-modeset/include/nvkms-types.h
++++ b/src/nvidia-modeset/include/nvkms-types.h
+@@ -382,6 +382,15 @@ typedef struct {
+     struct {
+         NVEvoChannelMask channelMask;
+         NVEvoChannelMask noCoreInterlockMask;
++
++        /*
++         * Heads whose cursor image was programmed in the core channel, and
++         * whether anything else was. Used to only release ELV on the VRR heads
++         * which show the cursor.
++         */
++        NvU32 coreCursorHeadMask;
++        NvBool coreNonCursorMethods;
++
+         /* Each channel in this mask was programmed with a "flip lock
+          * qualifying" flip. */
+         NVEvoChannelMask flipLockQualifyingMask;
+diff --git a/src/nvidia-modeset/src/nvkms-evo3.c b/src/nvidia-modeset/src/nvkms-evo3.c
+index bf1e9271..b11e0733 100644
+--- a/src/nvidia-modeset/src/nvkms-evo3.c
++++ b/src/nvidia-modeset/src/nvkms-evo3.c
+@@ -3097,9 +3097,11 @@ static NvU32 GetVrrOneShotHeadMaskC3(const NVDevEvoRec *pDevEvo, NvU32 sd)
+ static NVEvoChannelMask ComputeVrrReleaseElvMaskC3(
+     const NVDevEvoRec *pDevEvo,
+     NvU32 vrrOneShotHeadMask,
++    NvU32 cursorOnlyHeadMask,
+     NVEvoChannelMask updateChannelMask,
+     NVEvoChannelMask coreInterlockMask,
+-    NVEvoChannelMask *pVrrWinMask)
++    NVEvoChannelMask *pVrrWinMask,
++    NvU32 *pCursorElvHeadMask)
+ {
+     NVEvoChannelMask releaseElvMask = updateChannelMask;
+     NVEvoChannelMask vrrWinMask = 0;
+@@ -3154,6 +3156,19 @@ static NVEvoChannelMask ComputeVrrReleaseElvMaskC3(
+         releaseElvMask &= ~DRF_DEF64(_EVO, _CHANNEL_MASK, _CORE, _ENABLE);
+     }
+ 
++    /*
++     * RELEASE_ELV on the Core channel reaches every head. If Core only has
++     * cursor images, that would add a refresh on the VRR heads not showing
++     * them, so release ELV through the cursor channels of the heads that do.
++     */
++    if (hasInterlockedCore && (cursorOnlyHeadMask != 0) &&
++        ((vrrOneShotHeadMask & ~interlockedVrrHeadMask &
++          ~cursorOnlyHeadMask) != 0)) {
++        releaseElvMask &= ~DRF_DEF64(_EVO, _CHANNEL_MASK, _CORE, _ENABLE);
++        *pCursorElvHeadMask = vrrOneShotHeadMask & ~interlockedVrrHeadMask &
++                              cursorOnlyHeadMask;
++    }
++
+     *pVrrWinMask = vrrWinMask;
+     return releaseElvMask;
+ }
+@@ -3174,6 +3189,7 @@ static void EvoUpdateC3(NVDevEvoPtr pDevEvo,
+             updateChannelMask & ~noCoreInterlockMask;
+         NVEvoChannelMask releaseElvMask;
+         NVEvoChannelMask vrrWinMask = 0;
++        NvU32 cursorElvHeadMask = 0;
+         NvU32 flipLockPin = NVC37E_UPDATE_FLIP_LOCK_PIN_LOCK_PIN_NONE;
+ 
+         if (updateState->subdev[sd].flipLockQualifyingMask) {
+@@ -3198,12 +3214,18 @@ static void EvoUpdateC3(NVDevEvoPtr pDevEvo,
+                 GetVrrOneShotHeadMaskC3(pDevEvo, sd);
+ 
+             if (vrrOneShotHeadMask != 0) {
++                const NvU32 cursorOnlyHeadMask =
++                    updateState->subdev[sd].coreNonCursorMethods ?
++                        0 : updateState->subdev[sd].coreCursorHeadMask;
++
+                 releaseElvMask = ComputeVrrReleaseElvMaskC3(
+                     pDevEvo,
+                     vrrOneShotHeadMask,
++                    cursorOnlyHeadMask,
+                     updateChannelMask,
+                     coreInterlockMask,
+-                    &vrrWinMask);
++                    &vrrWinMask,
++                    &cursorElvHeadMask);
+             }
+         }
+ 
+@@ -3250,6 +3272,24 @@ static void EvoUpdateC3(NVDevEvoPtr pDevEvo,
+                                 winImmInterlockMask, releaseElv);
+             }
+         }
++
++        if (cursorElvHeadMask != 0) {
++            NvU64 startTime = 0;
++            NvU32 head;
++
++            /*
++             * Give the core channel a moment to fetch the new image, so the
++             * refresh shows it. If it doesn't, the next refresh will.
++             */
++            nvEvoPollForEmptyChannel(pDevEvo->core, sd, &startTime,
++                                     200 /* usec */);
++
++            for (head = 0; head < pDevEvo->numHeads; head++) {
++                if ((cursorElvHeadMask & NVBIT(head)) != 0) {
++                    pDevEvo->cursorHal->ReleaseElv(pDevEvo, head);
++                }
++            }
++        }
+     }
+ }
+ 
+@@ -6329,7 +6369,7 @@ static void EvoSetCursorImageC3(NVDevEvoPtr pDevEvo, const int head,
+         nvAssert(pSurfaceEvo == NULL);
+     }
+ 
+-    nvUpdateUpdateState(pDevEvo, updateState, pChannel);
++    nvCursorImageUpdateState(pDevEvo, updateState, head);
+     nvAssert(pCursorCompParams->colorKeySelect ==
+                 NVKMS_COMPOSITION_COLOR_KEY_SELECT_DISABLE);
+     nvAssert(NVBIT(pCursorCompParams->blendingMode[1]) &
+diff --git a/src/nvidia-modeset/src/nvkms-evo4.c b/src/nvidia-modeset/src/nvkms-evo4.c
+index a350cceb..faa4e869 100644
+--- a/src/nvidia-modeset/src/nvkms-evo4.c
++++ b/src/nvidia-modeset/src/nvkms-evo4.c
+@@ -989,7 +989,7 @@ static void EvoSetCursorImageC9(NVDevEvoPtr pDevEvo, const int head,
+     NvU32 headSetControlCursorValue = 0;
+     NvBool ret;
+ 
+-    nvUpdateUpdateState(pDevEvo, updateState, pChannel);
++    nvCursorImageUpdateState(pDevEvo, updateState, head);
+     nvAssert(pCursorCompParams->colorKeySelect ==
+                 NVKMS_COMPOSITION_COLOR_KEY_SELECT_DISABLE);
+     nvAssert(NVBIT(pCursorCompParams->blendingMode[1]) &

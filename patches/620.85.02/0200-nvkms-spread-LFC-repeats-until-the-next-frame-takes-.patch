@@ -1,0 +1,104 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fazzi <faaris.ansari@proton.me>
+Date: Sun, 27 Dec 2026 14:43:06 +0000
+Subject: [PATCH] nvkms: spread LFC repeats until the next frame takes effect
+
+LFC times a frame from when it takes effect, but spreads its repeats
+until the next frame is submitted. If flips wait for an acquire fence,
+the next frame takes effect later than that, and the last refresh of
+every frame is longer than the others: 25 fps video on a 48-280 Hz
+panel, with flips that take effect 7.6 ms after their submit, was shown
+with refreshes of about 10.5, 10.5 and 18.5 ms rather than 13.3 ms each.
+
+Keep a moving average of that delay and add it to when the next frame is
+due.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/include/nvkms-types.h |  2 ++
+ src/nvidia-modeset/src/nvkms-vrr.c       | 37 +++++++++++++++++++++++-
+ 2 files changed, 38 insertions(+), 1 deletion(-)
+
+diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
+index 00503e8b..2bdf9483 100644
+--- a/src/nvidia-modeset/include/nvkms-types.h
++++ b/src/nvidia-modeset/include/nvkms-types.h
+@@ -2139,6 +2139,8 @@ typedef struct _NVVrrLfcState {
+     // The last two intervals between submits.
+     NvU32 lastIntervalUs;
+     NvU32 prevIntervalUs;
++    // How long flips take from their submit to take effect, on average.
++    NvU32 latchDelayUs;
+     NvU32 frameUs;
+     NvU32 multiplier;
+     // Refreshes of the current frame, and the interval between them.
+diff --git a/src/nvidia-modeset/src/nvkms-vrr.c b/src/nvidia-modeset/src/nvkms-vrr.c
+index f636ef82..db834a2f 100644
+--- a/src/nvidia-modeset/src/nvkms-vrr.c
++++ b/src/nvidia-modeset/src/nvkms-vrr.c
+@@ -1368,8 +1368,9 @@ static void LfcNewFrame(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+          * when the next one is due. The frame can start late, e.g. after a
+          * refresh in progress, and the next one is still due on time.
+          */
+-        const NvU64 nextFrameUs = pLfc->lastSubmitUs + pLfc->frameUs;
+         const NvU32 minIntervalUs = minUs + LfcGuardUs(minUs, maxUs);
++        const NvU64 nextFrameUs = pLfc->lastSubmitUs + pLfc->frameUs +
++            pLfc->latchDelayUs;
+         const NvU64 spanUs = (nextFrameUs > frameStartUs) ?
+             (nextFrameUs - frameStartUs) : 0;
+         NvU32 refreshes = pLfc->multiplier;
+@@ -1445,6 +1446,36 @@ static void LfcQueueLatch(NVVrrLfcState *pLfc, const NvBool tearing,
+     pLfc->latchesPending++;
+ }
+ 
++/*!
++ * Keep a moving average of how long flips take to take effect.
++ *
++ * Mostly that is the wait for the acquire fence. The next frame will probably
++ * wait as long, so the repeats of the current one have to be spread until then:
++ * if they were only spread until the next submit, the last refresh of every
++ * frame would be longer than the others by this delay.
++ */
++static void LfcUpdateLatchDelay(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
++                                const NvU64 submitUs, const NvU64 latchUs)
++{
++    NVVrrLfcState *pLfc = &pDispEvo->vrr.lfc[apiHead];
++    const NvU32 delayUs = (latchUs > submitUs) ?
++        (NvU32)NV_MIN(latchUs - submitUs, NVKMS_VRR_LFC_MAX_FRAME_US) : 0;
++    NvU32 minUs, maxUs;
++
++    /*
++     * Ignore a flip that may have waited for a repeat to finish. Otherwise late
++     * repeats would raise the average, which makes the next ones even later.
++     */
++    if ((pLfc->lastRepeatUs != 0) &&
++        LfcGetRefreshRange(pDispEvo, apiHead, &minUs, &maxUs) &&
++        (latchUs < (pLfc->lastRepeatUs + minUs + LfcGuardUs(minUs, maxUs)))) {
++        return;
++    }
++
++    pLfc->latchDelayUs = (pLfc->latchDelayUs == 0) ?
++        delayUs : (((pLfc->latchDelayUs * 3) + delayUs) / 4);
++}
++
+ /*!
+  * Update LFC for a flip with a new frame on an apiHead.
+  *
+@@ -1468,6 +1499,7 @@ void nvVrrLfcNotifyFlip(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+     if (!latchEvent) {
+         // Events of earlier flips would come after this frame started.
+         pLfc->latchesPending = 0;
++        pLfc->latchDelayUs = 0;
+         LfcNewFrame(pDispEvo, apiHead, tearing, nowUs);
+         return;
+     }
+@@ -1509,6 +1541,9 @@ void nvVrrLfcNotifyFlipLatched(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+         return;
+     }
+ 
++    LfcUpdateLatchDelay(pDispEvo, apiHead, pLfc->pendingLatches[0].submitUs,
++                        latchUs);
++
+     tearing = pLfc->pendingLatches[0].tearing;
+     LfcDequeueLatch(pLfc);
+     LfcNewFrame(pDispEvo, apiHead, tearing, latchUs);

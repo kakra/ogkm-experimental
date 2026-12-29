@@ -1,0 +1,36 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fazzi <faaris.ansari@proton.me>
+Date: Wed, 23 Dec 2026 15:22:33 +0000
+Subject: [PATCH] displayport: power on the Gigabyte M27Q before link training
+
+The M27Q sometimes fails to reach its max link config when assessed,
+which drops every mode above 1440p 120Hz until the next hotplug.
+
+Set powerOnBeforeLt, so that it is explicitly woken up before the link
+is assessed and before every link training.
+---
+ src/common/displayport/src/dp_wardatabase.cpp | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/common/displayport/src/dp_wardatabase.cpp b/src/common/displayport/src/dp_wardatabase.cpp
+index 6ea63de9..dc288fde 100644
+--- a/src/common/displayport/src/dp_wardatabase.cpp
++++ b/src/common/displayport/src/dp_wardatabase.cpp
+@@ -705,6 +705,17 @@ void Edid::applyEdidWorkArounds(NvU32 warFlag, const DpMonitorDenylistData *pDen
+                 this->WARFlags.bDisableDownspread = true;
+             }
+             break;
++
++        // Gigabyte
++        case 0x541C:
++            if (ProductID == 0x270D)
++            {
++                // M27Q sometimes fails to train at its max link config.
++                this->WARFlags.powerOnBeforeLt = true;
++                DP_PRINTF(DP_NOTICE, "DP-WAR> Power on Gigabyte M27Q before link training.");
++            }
++            break;
++
+         case 0x545A: // VRT Varjo XR3
+             if (ProductID == 0x5841 || ProductID == 0x5842 || ProductID == 0x5843)
+             {

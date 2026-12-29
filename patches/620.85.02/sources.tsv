@@ -195,14 +195,20 @@ nvidia: keep the L2 invalidate state when a partial unmap splits a mapping	part 
 nvidia: normalize full VirtualMemory unmaps shifted by a sub-big-page offset	upstream PR [#1706](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1706), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: count normalized shifted full unmaps in fix_hits	own, diagnostic only, counts the previous patch
 nvidia: don't take the console lock for runtime PM once the firmware console is gone	upstream issue [#1713](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1713), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+displayport: power on the Gigabyte M27Q before link training	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 9 there)
+nvkms: keep nvidia-drm's EDID override for other clients' queries	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 10 there)
+nvkms: use a smaller LFC guard for narrow VRR ranges	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 11 there)
+nvkms: spread LFC repeats until the next frame takes effect	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 11 there)
+nvkms: add an option to time LFC repeats in hardware	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 11 there); conflict with the 2Heads1OR VRR patches the series doesn't carry resolved
+nvkms: only refresh the cursor's monitor when its image changes	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 11 there)
 nvkms: ask RM whether an LFC flip is pending only while it can be	own, review fix, fixes patch 110, placed after the LFC follow-ups it builds on; see [the series review](../../analysis/2026-11-19-series-review.md)
 nvidia: stop walking every non-stall event in the ISR	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: allocate large order-0 sysmem from whole pageblocks	own; see [the pageblock mixing analysis](../../analysis/2026-12-08-sysmem-pageblock-mixing.md)
-nvidia: set the caching type of block-backed sysmem per pageblock	own, follows up patch 199
+nvidia: set the caching type of block-backed sysmem per pageblock	own, follows up patch 205
 nvidia: show sysmem use and page pools in /proc/driver/nvidia/sysmem	own, diagnostic
 nvidia: trim idle page pools back to the buddy allocator	own
-nvidia: keep a reserve of free pageblocks for large sysmem allocations	own, follows up patch 199
-nvidia: refill the pageblock reserve from CMA when available	own, follows up patch 203
-nvidia: grow the pageblock reserve from CMA during allocation bursts	own, follows up patch 204
-nvidia: serve 2-4 MiB block tails from the pageblock reserve	own, follows up patch 203
+nvidia: keep a reserve of free pageblocks for large sysmem allocations	own, follows up patch 205
+nvidia: refill the pageblock reserve from CMA when available	own, follows up patch 209
+nvidia: grow the pageblock reserve from CMA during allocation bursts	own, follows up patch 210
+nvidia: serve 2-4 MiB block tails from the pageblock reserve	own, follows up patch 209
 nvidia: serve small order-0 sysmem from an arena of pageblocks	own; see [the pageblock mixing analysis](../../analysis/2026-12-08-sysmem-pageblock-mixing.md)

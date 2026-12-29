@@ -1,0 +1,293 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fazzi <faaris.ansari@proton.me>
+Date: Sun, 27 Dec 2026 15:40:23 +0000
+Subject: [PATCH] nvkms: add an option to time LFC repeats in hardware
+
+LFC repeats run on the nvkms kthread, typically 0.7 ms late. Add the
+vrr_lfc_hw_timer module parameter (off by default), which has the
+hardware repeat frames instead: set MIN_REFRESH_INTERVAL to the repeat
+interval when a frame takes effect, and back to the display's minimum
+during the last refresh of the frame.
+
+Don't count collisions with these repeats. They are on time, and backing off
+wouldn't stop the hardware from repeating frames at the minimum refresh
+rate, which can collide just as well.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../nvidia-modeset/nvidia-modeset-linux.c     |  11 ++
+ .../nvidia-modeset-os-interface.h             |   1 +
+ src/nvidia-modeset/include/nvkms-types.h      |   7 +
+ .../include/nvidia-modeset-os-interface.h     |   1 +
+ src/nvidia-modeset/src/nvkms-vrr.c            | 128 +++++++++++++++++-
+ 5 files changed, 144 insertions(+), 4 deletions(-)
+
+diff --git a/kernel-open/nvidia-modeset/nvidia-modeset-linux.c b/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
+index 7729822f..ee0467ef 100644
+--- a/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
++++ b/kernel-open/nvidia-modeset/nvidia-modeset-linux.c
+@@ -130,6 +130,12 @@ MODULE_PARM_DESC(vrr_lfc_lowest_multiplier,
+                  "in the VRR range (e.g. 30 fps at 60 Hz), instead of choosing the "
+                  "refresh rate closest to the middle of the range");
+ 
++static bool vrr_lfc_hw_timer = false;
++module_param_named(vrr_lfc_hw_timer, vrr_lfc_hw_timer, bool, 0644);
++MODULE_PARM_DESC(vrr_lfc_hw_timer,
++                 "Low framerate compensation: let the display hardware time the "
++                 "repeats, instead of a software timer (experimental)");
++
+ /* These parameters are used for fault injection tests.  Normally the defaults
+  * should be used. */
+ MODULE_PARM_DESC(fail_malloc, "Fail the Nth call to nvkms_alloc");
+@@ -330,6 +336,11 @@ NvBool nvkms_vrr_lfc_lowest_multiplier(void)
+     return READ_ONCE(vrr_lfc_lowest_multiplier);
+ }
+ 
++NvBool nvkms_vrr_lfc_hw_timer(void)
++{
++    return READ_ONCE(vrr_lfc_hw_timer);
++}
++
+ noinline void nvkms_vrr_lfc_event(NvU32 gpuId, NvU32 apiHead,
+                                   enum NvKmsVrrLfcEvent event)
+ {
+diff --git a/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h b/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
+index 5165d095..9cdc4838 100644
+--- a/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
++++ b/kernel-open/nvidia-modeset/nvidia-modeset-os-interface.h
+@@ -132,6 +132,7 @@ NvBool nvkms_opportunistic_flip_sync(void);
+ NvBool nvkms_modeset_changed_heads_only(void);
+ NvBool nvkms_vrr_lfc(void);
+ NvBool nvkms_vrr_lfc_lowest_multiplier(void);
++NvBool nvkms_vrr_lfc_hw_timer(void);
+ 
+ /*
+  * What LFC did, for kprobes: functions in the NVKMS core can't be probed.
+diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
+index 2bdf9483..91a8abba 100644
+--- a/src/nvidia-modeset/include/nvkms-types.h
++++ b/src/nvidia-modeset/include/nvkms-types.h
+@@ -2148,6 +2148,13 @@ typedef struct _NVVrrLfcState {
+     NvU32 repeatIntervalUs;
+     NvU32 repeatsLeft;
+     NvU32 collisionScore;
++    /*
++     * With vrr_lfc_hw_timer: the interval at which the hardware repeats the
++     * frame, or 0 if it only does at the display's minimum refresh rate, and
++     * whether repeatTimer runs LfcHwTimer().
++     */
++    NvU32 hwIntervalUs;
++    NvBool hwTimer;
+     /*
+      * Flips that will call nvVrrLfcNotifyFlipLatched() when they take
+      * effect, oldest first: when each was submitted, and whether it tears.
+diff --git a/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h b/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
+index 5165d095..9cdc4838 100644
+--- a/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
++++ b/src/nvidia-modeset/os-interface/include/nvidia-modeset-os-interface.h
+@@ -132,6 +132,7 @@ NvBool nvkms_opportunistic_flip_sync(void);
+ NvBool nvkms_modeset_changed_heads_only(void);
+ NvBool nvkms_vrr_lfc(void);
+ NvBool nvkms_vrr_lfc_lowest_multiplier(void);
++NvBool nvkms_vrr_lfc_hw_timer(void);
+ 
+ /*
+  * What LFC did, for kprobes: functions in the NVKMS core can't be probed.
+diff --git a/src/nvidia-modeset/src/nvkms-vrr.c b/src/nvidia-modeset/src/nvkms-vrr.c
+index db834a2f..fda8b4ca 100644
+--- a/src/nvidia-modeset/src/nvkms-vrr.c
++++ b/src/nvidia-modeset/src/nvkms-vrr.c
+@@ -704,6 +704,9 @@ static void SetVrrHwStateOneDisp(NVDispEvoPtr pDispEvo,
+             if (pHeadState->timings.vrr.type == NVKMS_VRR_TYPE_GAMING) {
+                 const NvU32 timeout = (pHeadState->timings.vrr.minRefreshRate) ?
+                                           (1000000ULL / pHeadState->timings.vrr.minRefreshRate) : 0;
++
++                // LFC's interval is replaced below.
++                pDispEvo->vrr.lfc[apiHead].hwIntervalUs = 0;
+                 // ignores inactive heads
+                 nvEvoArmLightweightSupervisor(pDispEvo, head,
+                                             enableVrrOnHead[head], TRUE);
+@@ -1210,6 +1213,98 @@ static NvBool LfcFlipPending(NVDispEvoPtr pDispEvo, const NvU32 apiHead)
+     return FALSE;
+ }
+ 
++/*
++ * Hardware timed repeats (vrr_lfc_hw_timer).
++ *
++ * MIN_REFRESH_INTERVAL makes the hardware repeat a frame at an exact interval,
++ * without the latency of a timer on the nvkms kthread. A core channel update
++ * without RELEASE_ELV changes it for the refresh in progress, and doesn't start
++ * a new one. So set it to the repeat interval when a frame takes effect, and
++ * back to the display's minimum during the last refresh of that frame, which
++ * then lasts until the next one. Like amdgpu does with V_TOTAL_MIN/MAX.
++ *
++ * The timer for the latter aims at the middle of the refresh, so that it can be
++ * late.
++ */
++static NvBool LfcUseHwTimer(const NVDispEvoRec *pDispEvo, const NvU32 apiHead)
++{
++    return nvkms_vrr_lfc_hw_timer() &&
++           (nvPopCount32(pDispEvo->apiHeadState[apiHead].hwHeadsMask) == 1);
++}
++
++/*!
++ * Set the interval at which the hardware repeats the frame, or 0 to only repeat
++ * it at the minimum refresh rate of the display.
++ */
++static void LfcSetHwInterval(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
++                             const NvU32 intervalUs)
++{
++    NVVrrLfcState *pLfc = &pDispEvo->vrr.lfc[apiHead];
++    NVEvoUpdateState updateState = { };
++    NvU32 minUs, maxUs;
++
++    if (pLfc->hwIntervalUs == intervalUs) {
++        return;
++    }
++
++    pLfc->hwIntervalUs = 0;
++
++    // If VRR is off, whatever turned it off has replaced the interval.
++    if (!LfcGetRefreshRange(pDispEvo, apiHead, &minUs, &maxUs)) {
++        return;
++    }
++
++    pDispEvo->pDevEvo->hal->SetDisplayRate(
++        pDispEvo,
++        nvGetPrimaryHwHeadFromMask(pDispEvo->apiHeadState[apiHead].hwHeadsMask),
++        TRUE /* enable */,
++        &updateState,
++        (intervalUs != 0) ? intervalUs : maxUs);
++    nvEvoUpdateAndKickOff(pDispEvo, FALSE /* sync */, &updateState,
++                          FALSE /* releaseElv */);
++    pLfc->hwIntervalUs = intervalUs;
++}
++
++static void LfcHwTimer(void *dataPtr, NvU32 apiHead)
++{
++    NVDispEvoPtr pDispEvo = dataPtr;
++    NVVrrLfcState *pLfc = &pDispEvo->vrr.lfc[apiHead];
++
++    nvkms_free_timer(pLfc->repeatTimer);
++    pLfc->repeatTimer = NULL;
++    pLfc->hwTimer = FALSE;
++
++    LfcSetHwInterval(pDispEvo, apiHead, 0);
++
++    /*
++     * Leave lastRepeatUs at 0, so that this repeat never counts as a collision:
++     * it was on time, and backing off would only move it to the minimum refresh
++     * rate, where it can collide just as well.
++     */
++    LfcEvent(pDispEvo, apiHead, NVKMS_VRR_LFC_EVENT_REPEAT);
++}
++
++static void LfcStartHwRepeats(NVDispEvoPtr pDispEvo, const NvU32 apiHead)
++{
++    NVVrrLfcState *pLfc = &pDispEvo->vrr.lfc[apiHead];
++    const NvU64 nowUs = nvkms_get_usec();
++    const NvU64 targetUs = pLfc->lastFlipUs +
++        ((NvU64)(pLfc->refreshes - 1) * pLfc->repeatIntervalUs) +
++        (pLfc->repeatIntervalUs / 2);
++
++    LfcSetHwInterval(pDispEvo, apiHead, pLfc->repeatIntervalUs);
++
++    pLfc->repeatTimer =
++        nvkms_alloc_hrtimer(LfcHwTimer, pDispEvo, apiHead,
++                            (targetUs > nowUs) ? (targetUs - nowUs) : 0);
++    pLfc->hwTimer = (pLfc->repeatTimer != NULL);
++
++    // Without the timer, the hardware would keep repeating at this interval.
++    if (!pLfc->hwTimer) {
++        LfcSetHwInterval(pDispEvo, apiHead, 0);
++    }
++}
++
+ static void LfcRepeatTimer(void *dataPtr, NvU32 apiHead);
+ 
+ /*!
+@@ -1295,6 +1390,7 @@ static void LfcNewFrame(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+     nvkms_free_timer(pLfc->repeatTimer);
+     pLfc->repeatTimer = NULL;
+     pLfc->repeatsLeft = 0;
++    pLfc->hwTimer = FALSE;
+     pLfc->lastRepeatUs = 0;
+     pLfc->lastFlipUs = frameStartUs;
+ 
+@@ -1320,6 +1416,7 @@ static void LfcNewFrame(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+     if (!nvkms_vrr_lfc() || tearing || !haveRange ||
+         (pLfc->lastIntervalUs == 0) || (pLfc->prevIntervalUs == 0) ||
+         (frameStartUs < pLfc->backoffUntilUs)) {
++        LfcSetHwInterval(pDispEvo, apiHead, 0);
+         pLfc->active = FALSE;
+         pLfc->multiplier = 0;
+         return;
+@@ -1355,6 +1452,7 @@ static void LfcNewFrame(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+     }
+ 
+     if (!pLfc->active) {
++        LfcSetHwInterval(pDispEvo, apiHead, 0);
+         pLfc->multiplier = 0;
+         return;
+     }
+@@ -1362,6 +1460,18 @@ static void LfcNewFrame(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+     pLfc->multiplier = LfcChooseMultiplier(pLfc->frameUs, minUs, maxUs,
+                                            maxFrameUs, pLfc->multiplier);
+ 
++    /*
++     * The hardware's repeats don't depend on when the next frame is due: only
++     * the last refresh does, and it ends with that frame. So keep the interval
++     * as steady as the frame rate, even if this frame was early or late.
++     */
++    if ((pLfc->multiplier > 1) && LfcUseHwTimer(pDispEvo, apiHead)) {
++        pLfc->refreshes = pLfc->multiplier;
++        pLfc->repeatIntervalUs = pLfc->frameUs / pLfc->multiplier;
++        LfcStartHwRepeats(pDispEvo, apiHead);
++        return;
++    }
++
+     if (pLfc->multiplier > 1) {
+         /*
+          * Spread the repeats between when this frame started scanning out and
+@@ -1386,9 +1496,13 @@ static void LfcNewFrame(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+             pLfc->refreshes = refreshes;
+             pLfc->repeatIntervalUs = spanUs / refreshes;
+             pLfc->repeatsLeft = refreshes - 1;
++
++            LfcSetHwInterval(pDispEvo, apiHead, 0);
+             LfcScheduleRepeat(pDispEvo, apiHead, nowUs, nowUs);
+         }
+     }
++
++    LfcSetHwInterval(pDispEvo, apiHead, 0);
+ }
+ 
+ /*!
+@@ -1504,10 +1618,15 @@ void nvVrrLfcNotifyFlip(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+         return;
+     }
+ 
+-    // Don't repeat the current frame anymore: the new one is on its way.
+-    nvkms_free_timer(pLfc->repeatTimer);
+-    pLfc->repeatTimer = NULL;
+-    pLfc->repeatsLeft = 0;
++    /*
++     * Don't repeat the current frame anymore: the new one is on its way. The
++     * timer for hardware repeats has to run though: it ends them.
++     */
++    if (!pLfc->hwTimer) {
++        nvkms_free_timer(pLfc->repeatTimer);
++        pLfc->repeatTimer = NULL;
++        pLfc->repeatsLeft = 0;
++    }
+ 
+     LfcQueueLatch(pLfc, tearing, nowUs);
+ }
+@@ -1554,6 +1673,7 @@ static void VrrLfcCancelOneDisp(NVDispEvoPtr pDispEvo)
+     NvU32 apiHead;
+ 
+     for (apiHead = 0; apiHead < ARRAY_LEN(pDispEvo->vrr.lfc); apiHead++) {
++        LfcSetHwInterval(pDispEvo, apiHead, 0);
+         nvkms_free_timer(pDispEvo->vrr.lfc[apiHead].repeatTimer);
+         nvkms_memset(&pDispEvo->vrr.lfc[apiHead], 0,
+                      sizeof(pDispEvo->vrr.lfc[apiHead]));

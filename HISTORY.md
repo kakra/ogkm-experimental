@@ -5,7 +5,35 @@ numbers refer to `patches/<release>/README.md`.
 
 ## 620.85.02
 
-Fork branch `ogkm/620.85.02`, 207 patches on the upstream tag `620.85.02`.
+Fork branch `ogkm/620.85.02`, 213 patches on the upstream tag `620.85.02`.
+
+### 2026-12-29: fazzi's LFC and cursor follow-ups (213)
+
+Head `961c961c`. Six new patches of
+[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+by fazzi (PRs 9 to 11 there), after Tom's other patches (197 to 202):
+
+- 197: the Gigabyte M27Q is powered on before DisplayPort link training
+  (a monitor quirk; nothing changes for other displays).
+- 198: an EDID override from `drm.edid_firmware` is no longer replaced
+  by the display's own EDID when another NVKMS client queries the
+  display, which also changed the VRR range of the next modeset.
+- 199: a smaller LFC guard for narrow VRR ranges.
+- 200: LFC spreads the repeats of a frame until the next frame takes
+  effect, not until it is submitted, with a moving average of that
+  delay. Before, the last refresh of every frame was longer when flips
+  waited for their acquire fence.
+- 201: `nvidia_modeset.vrr_lfc_hw_timer` (off by default) lets the
+  display hardware time the LFC repeats. It conflicted with Tom's
+  2Heads1OR VRR patches, which the series doesn't carry; resolved by
+  keeping our code and only taking the reset of the hardware interval.
+- 202: a cursor image change no longer refreshes a VRR monitor the
+  cursor isn't on.
+
+Our LFC review fix, the ISR patch and the sysmem patches follow
+unchanged, renumbered (203 to 213).
+
+Builds with `tools/check-series.sh --build` on 7.3.11; not tested yet.
 
 ### 2026-12-25: tell the two cases of kept FRL caps apart (207)
 

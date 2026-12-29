@@ -35,10 +35,10 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  2 files changed, 26 insertions(+)
 
 diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
-index e803dde0..e8d02e57 100644
+index d45c0e1a..96dff518 100644
 --- a/src/nvidia-modeset/include/nvkms-types.h
 +++ b/src/nvidia-modeset/include/nvkms-types.h
-@@ -2156,6 +2156,11 @@ typedef struct _NVVrrLfcState {
+@@ -2174,6 +2174,11 @@ typedef struct _NVVrrLfcState {
      } pendingLatches[NVKMS_VRR_LFC_MAX_PENDING_LATCHES];
      NvU32 latchesPending;
      NvBool active;
@@ -51,10 +51,10 @@ index e803dde0..e8d02e57 100644
  
  typedef struct _NVDispEvoRec {
 diff --git a/src/nvidia-modeset/src/nvkms-vrr.c b/src/nvidia-modeset/src/nvkms-vrr.c
-index 2a0e021d..1a63186c 100644
+index fda8b4ca..3b59c41e 100644
 --- a/src/nvidia-modeset/src/nvkms-vrr.c
 +++ b/src/nvidia-modeset/src/nvkms-vrr.c
-@@ -1171,12 +1171,24 @@ static NvBool LfcGetRefreshRange(const NVDispEvoRec *pDispEvo,
+@@ -1193,12 +1193,24 @@ static NvBool LfcGetRefreshRange(const NVDispEvoRec *pDispEvo,
  
  /*!
   * Return whether a flip on the main layer of the apiHead is still pending.
@@ -79,7 +79,7 @@ index 2a0e021d..1a63186c 100644
      FOR_EACH_EVO_HW_HEAD_IN_MASK(pDispEvo->apiHeadState[apiHead].hwHeadsMask, head) {
          NvBool isIdle = FALSE;
  
-@@ -1188,6 +1200,8 @@ static NvBool LfcFlipPending(NVDispEvoPtr pDispEvo, const NvU32 apiHead)
+@@ -1210,6 +1222,8 @@ static NvBool LfcFlipPending(NVDispEvoPtr pDispEvo, const NvU32 apiHead)
          }
      }
  
@@ -88,7 +88,7 @@ index 2a0e021d..1a63186c 100644
      return FALSE;
  }
  
-@@ -1445,6 +1459,7 @@ void nvVrrLfcNotifyFlip(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+@@ -1609,6 +1623,7 @@ void nvVrrLfcNotifyFlip(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
      const NvU64 nowUs = nvkms_get_usec();
  
      LfcRecordSubmit(pLfc, nowUs);
@@ -96,7 +96,7 @@ index 2a0e021d..1a63186c 100644
  
      if (!latchEvent) {
          // Events of earlier flips would come after this frame started.
-@@ -1492,6 +1507,12 @@ void nvVrrLfcNotifyFlipLatched(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
+@@ -1665,6 +1680,12 @@ void nvVrrLfcNotifyFlipLatched(NVDispEvoPtr pDispEvo, const NvU32 apiHead,
  
      tearing = pLfc->pendingLatches[0].tearing;
      LfcDequeueLatch(pLfc);

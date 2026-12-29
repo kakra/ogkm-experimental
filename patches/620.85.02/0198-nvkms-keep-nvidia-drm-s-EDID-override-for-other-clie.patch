@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fazzi <faaris.ansari@proton.me>
+Date: Sun, 27 Dec 2026 14:25:44 +0000
+Subject: [PATCH] nvkms: keep nvidia-drm's EDID override for other clients'
+ queries
+
+nvidia-drm passes an EDID override from drm.edid_firmware with each
+query, but NVKMS doesn't remember it. A query by any other client reads
+the display's own EDID again and replaces the override, and the next
+modeset then uses its VRR range.
+
+Store the override of nvidia-drm's last query, and use it for queries
+that don't have one.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/include/nvkms-dpy.h   |  4 +++
+ src/nvidia-modeset/include/nvkms-types.h |  7 ++++
+ src/nvidia-modeset/src/nvkms-dpy.c       | 43 ++++++++++++++++++++++++
+ src/nvidia-modeset/src/nvkms.c           |  4 +++
+ 4 files changed, 58 insertions(+)
+
+diff --git a/src/nvidia-modeset/include/nvkms-dpy.h b/src/nvidia-modeset/include/nvkms-dpy.h
+index 55a2e27e..8f0574fc 100644
+--- a/src/nvidia-modeset/include/nvkms-dpy.h
++++ b/src/nvidia-modeset/include/nvkms-dpy.h
+@@ -67,6 +67,10 @@ NvBool nvDpyReadAndParseEdidEvo(
+ char *nvGetDpyIdListStringEvo(NVDispEvoPtr pDispEvo,
+                               const NVDpyIdList dpyIdList);
+ 
++void nvDpySetDrmEdidOverride(
++    NVDpyEvoPtr pDpyEvo,
++    const struct NvKmsQueryDpyDynamicDataRequest *pRequest);
++
+ NvBool nvDpyGetDynamicData(
+     NVDpyEvoPtr pDpyEvo,
+     struct NvKmsQueryDpyDynamicDataParams *pParams);
+diff --git a/src/nvidia-modeset/include/nvkms-types.h b/src/nvidia-modeset/include/nvkms-types.h
+index e803dde0..00503e8b 100644
+--- a/src/nvidia-modeset/include/nvkms-types.h
++++ b/src/nvidia-modeset/include/nvkms-types.h
+@@ -2435,6 +2435,13 @@ typedef struct _NVDpyEvoRec {
+     NvU32       maxSingleLinkPixelClockKHz;
+ 
+     NVEdidRec edid;
++
++    /*
++     * The EDID override that nvidia-drm last passed in, if any; also used for
++     * queries by clients that don't know about it.
++     */
++    NVEdidRec drmEdidOverride;
++
+     NVParsedEdidEvoRec parsedEdid;
+ 
+     NVDpyAttributeRequestedDitheringConfig requestedDithering;
+diff --git a/src/nvidia-modeset/src/nvkms-dpy.c b/src/nvidia-modeset/src/nvkms-dpy.c
+index 5c509367..f83fbb6d 100644
+--- a/src/nvidia-modeset/src/nvkms-dpy.c
++++ b/src/nvidia-modeset/src/nvkms-dpy.c
+@@ -2774,6 +2774,7 @@ void nvFreeDpyEvo(NVDispEvoPtr pDispEvo, NVDpyEvoPtr pDpyEvo)
+ 
+     nvListDel(&pDpyEvo->dpyListEntry);
+ 
++    nvFree(pDpyEvo->drmEdidOverride.buffer);
+     nvFree(pDpyEvo->dp.addressString);
+     nvFree(pDpyEvo);
+ }
+@@ -3309,6 +3310,41 @@ char *nvGetDpyIdListStringEvo(NVDispEvoPtr pDispEvo,
+     return listString;
+ }
+ 
++/*!
++ * Remember the EDID override of a query by nvidia-drm, or forget the last one
++ * if there is none.
++ *
++ * nvidia-drm passes the override (drm.edid_firmware or debugfs edid_override)
++ * with each query, but other clients don't: their queries would replace it with
++ * the EDID of the display, which the next modeset then uses, e.g. for the VRR
++ * range.
++ */
++void nvDpySetDrmEdidOverride(
++    NVDpyEvoPtr pDpyEvo,
++    const struct NvKmsQueryDpyDynamicDataRequest *pRequest)
++{
++    NVEdidRec *pOverride = &pDpyEvo->drmEdidOverride;
++
++    nvFree(pOverride->buffer);
++    pOverride->buffer = NULL;
++    pOverride->length = 0;
++
++    if (!pRequest->overrideMetadata ||
++        (pRequest->edid.bufferSize == 0) ||
++        (pRequest->edid.bufferSize > sizeof(pRequest->edid.buffer))) {
++        return;
++    }
++
++    pOverride->buffer = nvAlloc(pRequest->edid.bufferSize);
++    if (pOverride->buffer == NULL) {
++        return;
++    }
++
++    nvkms_memcpy(pOverride->buffer, pRequest->edid.buffer,
++                 pRequest->edid.bufferSize);
++    pOverride->length = pRequest->edid.bufferSize;
++}
++
+ NvBool nvDpyGetDynamicData(
+     NVDpyEvoPtr pDpyEvo,
+     struct NvKmsQueryDpyDynamicDataParams *pParams)
+@@ -3323,6 +3359,13 @@ NvBool nvDpyGetDynamicData(
+ 
+     nvkms_memset(pReply, 0, sizeof(*pReply));
+ 
++    if (!pRequest->overrideMetadata && (pDpyEvo->drmEdidOverride.length != 0)) {
++        nvkms_memcpy(pRequest->edid.buffer, pDpyEvo->drmEdidOverride.buffer,
++                     pDpyEvo->drmEdidOverride.length);
++        pRequest->edid.bufferSize = pDpyEvo->drmEdidOverride.length;
++        pRequest->overrideMetadata = TRUE;
++    }
++
+     if (pDpyOverride != NULL) {
+         if (pDpyOverride->connected && !pRequest->forceDisconnected) {
+             /*
+diff --git a/src/nvidia-modeset/src/nvkms.c b/src/nvidia-modeset/src/nvkms.c
+index 3c65f1c9..ed462617 100644
+--- a/src/nvidia-modeset/src/nvkms.c
++++ b/src/nvidia-modeset/src/nvkms.c
+@@ -1846,6 +1846,10 @@ static NvBool QueryDpyDynamicData(struct NvKmsPerOpen *pOpen,
+         return FALSE;
+     }
+ 
++    if (pOpen->clientType == NVKMS_CLIENT_KERNEL_SPACE) {
++        nvDpySetDrmEdidOverride(pDpyEvo, &pParams->request);
++    }
++
+     return nvDpyGetDynamicData(pDpyEvo, pParams);
+ }
+ 
