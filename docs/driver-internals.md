@@ -198,7 +198,7 @@ that only run when video memory is short:
 | `sysmem_arena_block` | the arena added a pageblock (bytes of the block) |
 | `sysmem_arena_fallback` | such pages were left to single pages: the arena was at its limit or got no free pageblock |
 
-The system memory counters come from patches 205 to 213 (patch 207 adds
+The system memory counters come from patches 209 to 217 (patch 211 adds
 the `sysmem` file described below):
 
 - 205, "nvidia: allocate large order-0 sysmem from whole pageblocks":
@@ -267,7 +267,7 @@ the `sysmem` file described below):
   60 s without demand (one per caching type stays) and through a shrinker
   under memory pressure; empty blocks count as reclaimable.
 
-What patches 205 to 213 are for: they do not aim at frame rate or at the
+What patches 209 to 217 are for: they do not aim at frame rate or at the
 speed of the driver's allocation path. That path is covered by earlier
 patches of the series: 42 and 43 ("nvidia: free uncached and
 write-combined sysmem from a worker", "nvidia: keep uncached and
@@ -360,7 +360,7 @@ patch.
 | `hwmon_read_retry` | 167: a hwmon read hit a GSP write of the sensor page and was retried |
 | `dma_unmap_shift_normalized` | 195: a full VirtualMemory unmap that the Vulkan driver shifted by a sub-big-page offset was moved back to the start of the allocation by patch 194; the bytes are the part it would have left mapped |
 
-`/proc/driver/nvidia/sysmem` (patch 207, "nvidia: show sysmem use and
+`/proc/driver/nvidia/sysmem` (patch 211, "nvidia: show sysmem use and
 page pools in /proc/driver/nvidia/sysmem") is a gauge, not a counter:
 the values go down as well. The header carries the OS pages the driver
 has allocated through `nv_alloc_system_pages()` right now, by caching

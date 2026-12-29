@@ -5,7 +5,38 @@ numbers refer to `patches/<release>/README.md`.
 
 ## 620.85.02
 
-Fork branch `ogkm/620.85.02`, 213 patches on the upstream tag `620.85.02`.
+Fork branch `ogkm/620.85.02`, 217 patches on the upstream tag `620.85.02`.
+
+### 2026-12-29: maseckt's unmap, GSP timeout and gr fixes (217)
+
+Head `12667bd7`. Four new patches from
+[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules),
+after fazzi's follow-ups:
+
+- 203 (maseckt, upstream PR [#1735][pr-1735]): the resource server
+  passed the NVOS46 map flags of a mapping to the unmap it issues when
+  it tears down inter-mappings automatically or rolls back a failed
+  map. RM reads them as NVOS47 unmap flags, where bit 0 (`READ_ONLY` in
+  NVOS46) means `DEFER_TLB_INVALIDATION`, so the unmap of a read-only
+  mapping left its TLB entries in place. Those unmaps now keep zero
+  flags; explicit unmaps keep theirs. The upstream code already marked
+  this as a bug.
+- 204 (maseckt, based on upstream PR [#1723][pr-1723]): the GSP RPC
+  poll reset the timeout count only after its endless loop, which it
+  never left that way, so unrelated RPC timeouts added up towards the
+  GPU reset threshold, and only the first one got a full report. The
+  count is now reset when a reply arrives.
+- 205 (maseckt): follow-up to 204; when a condition callback ends the
+  wait without a GSP reply, the count is kept.
+- 206 (maseckt): when the parameter allocation of the deferred static
+  graphics data fails, the recursion guard is cleared and the internal
+  client is released, instead of leaving both behind so that a later
+  call returned success without collecting the data.
+
+Our LFC review fix, the ISR patch and the sysmem patches move up by four
+(207 to 217).
+
+Builds with `tools/check-series.sh --build` on 7.3.11; not tested yet.
 
 ### 2026-12-29: fazzi's LFC and cursor follow-ups (213)
 
@@ -1097,3 +1128,5 @@ no longer logged as errors.
 [pr-1595]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1595
 [pr-1606]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1606
 [pr-1617]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1617
+[pr-1723]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1723
+[pr-1735]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1735
