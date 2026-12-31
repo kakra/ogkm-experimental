@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <string>
+#include <vector>
+
+// The video memory map of the ogkm series: PMA's frame bitmap of one GPU
+// in /proc/driver/nvidia/gpus/<bdf>/ (vidmem_layout, vidmem_bitmap,
+// vidmem_stats) and the failed contiguous allocations of the driver
+// (/proc/driver/nvidia/pma_contig_fail). See docs/driver-internals.md of
+// the repository for the format.
+namespace vidmem {
+
+// The planes of the bitmap, in the order of vidmem_layout version 1. A
+// frame with neither Unpinned nor Pinned set is free.
+enum Plane : uint8_t {
+    Unpinned = 1 << 0,
+    Pinned = 1 << 1,
+    Evicting = 1 << 2,
+    Scrubbing = 1 << 3,
+    Persistent = 1 << 4,
+    NumaReuse = 1 << 5,
+    Blacklist = 1 << 6,
+};
+constexpr int kPlanes = 7;
+inline bool isFree(uint8_t frame) { return !(frame & (Unpinned | Pinned)); }
+
+// A region of PMA: its frames from frame 0, at offset in vidmem_bitmap.
+struct Region
+{
+    int id = 0;
+    uint64_t base = 0, size = 0, frames = 0, offset = 0, bytes = 0;
+};
+
+// vidmem_layout. ok false unless it is version 1 with the seven planes
+// in the known order and at least one region.
+struct Layout
+{
+    uint64_t frameSize = 0, chunkFrames = 0, chunkBytes = 0, bitmapBytes = 0;
+    std::vector<Region> regions;
+    bool ok = false;
+};
+Layout parseLayout(const std::string &text);
+
+// vidmem_stats: PMA's own sums, read without a scan.
+struct Stats
+{
+    uint64_t totalFrames = 0, freeFrames = 0, total2m = 0, free2m = 0;
+    bool ok = false;
+};
+Stats parseStats(const std::string &text);
+
+// pma_contig_fail: "name value" per line, values decimal or 0x hex.
+// Empty if the text has no "count" line.
+std::map<std::string, uint64_t> parseContigFail(const std::string &text);
+
+// The frames of one region: a byte of Plane bits per frame.
+struct RegionMap
+{
+    Region region;
+    std::vector<uint8_t> frames;
+};
+
+// The regions of vidmem_bitmap, decoded with its layout: each region in
+// chunks of chunkFrames frames, the seven planes of a chunk one after the
+// other, each ceil(frames / 64) little-endian 64-bit words. Empty if the
+// data is shorter than the layout says.
+std::vector<RegionMap> decode(const Layout &layout, const std::string &bitmap);
+
+// The free memory of the map. Runs never span regions. 2 MiB blocks are
+// counted from each region's frame 0, as PMA counts free_2m_pages.
+struct Summary
+{
+    uint64_t frames = 0, freeFrames = 0;
+    uint64_t unpinned = 0, pinned = 0, evicting = 0, scrubbing = 0, blacklist = 0;
+    uint64_t runs = 0;              // runs of free frames
+    uint64_t largestRun = 0;        // in frames
+    int largestRegion = -1;         // index into the maps, -1 without a run
+    uint64_t largestStart = 0;      // its first frame in that region
+    uint64_t free2m = 0, blocks2m = 0;
+    // Runs by size: bucket i holds the runs of 2^i to 2^(i+1) - 1
+    // frames, their number and their frames.
+    std::vector<uint64_t> bucketRuns, bucketFrames;
+    // Share of the free memory outside the largest run: 0 when all of it
+    // is one run (or nothing is free), towards 1 the more it is split.
+    double fragmentation() const;
+};
+Summary summarize(const std::vector<RegionMap> &maps, uint64_t frameSize);
+
+// One block of blockFrames frames of a region (the last may be shorter):
+// how many of its frames are used, and of those, how many are unpinned,
+// evicting or scrubbing; blacklisted frames.
+struct Block
+{
+    uint32_t frames = 0, used = 0, unpinned = 0, evicting = 0, scrubbing = 0, blacklist = 0;
+};
+std::vector<Block> blocks(const RegionMap &map, uint32_t blockFrames);
+
+// The run of free frames at frame of map: its first frame and length, or
+// a length of 0 if the frame is used.
+struct Run
+{
+    uint64_t start = 0, length = 0;
+};
+Run runAt(const RegionMap &map, uint64_t frame);
+
+} // namespace vidmem

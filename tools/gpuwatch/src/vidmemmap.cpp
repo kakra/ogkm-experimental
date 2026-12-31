@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: MIT
+#include "vidmemmap.h"
+
+#include <algorithm>
+#include <sstream>
+
+namespace vidmem {
+
+namespace {
+
+bool toU64(const std::string &s, uint64_t &out)
+{
+    if (s.empty())
+        return false;
+    try {
+        size_t used = 0;
+        out = std::stoull(s, &used, 0);
+        return used == s.size();
+    } catch (...) {
+        return false;
+    }
+}
+
+// The words "key value key value ..." after the first ones of a line.
+std::map<std::string, std::string> pairs(std::istringstream &in)
+{
+    std::map<std::string, std::string> out;
+    std::string k, v;
+    while (in >> k >> v)
+        out[k] = v;
+    return out;
+}
+
+} // namespace
+
+Layout parseLayout(const std::string &text)
+{
+    Layout l;
+    std::istringstream lines(text);
+    std::string line;
+    bool version = false, planes = false;
+    uint64_t regions = 0;
+    while (std::getline(lines, line)) {
+        std::istringstream in(line);
+        std::string key;
+        if (!(in >> key))
+            continue;
+        if (key == "version") {
+            std::string v;
+            in >> v;
+            version = v == "1";
+        } else if (key == "planes") {
+            std::vector<std::string> names;
+            for (std::string n; in >> n;)
+                names.push_back(n);
+            planes = names == std::vector<std::string>{"unpinned", "pinned", "evicting", "scrubbing", "persistent",
+                                                       "numa_reuse", "blacklist"};
+        } else if (key == "region") {
+            Region r;
+            std::string id;
+            in >> id;
+            uint64_t n = 0;
+            if (!toU64(id, n))
+                return {};
+            r.id = int(n);
+            auto p = pairs(in);
+            if (!toU64(p["base"], r.base) || !toU64(p["size"], r.size) || !toU64(p["frames"], r.frames) ||
+                !toU64(p["offset"], r.offset) || !toU64(p["bytes"], r.bytes))
+                return {};
+            l.regions.push_back(r);
+        } else {
+            std::string v;
+            in >> v;
+            uint64_t n = 0;
+            if (!toU64(v, n))
+                continue;
+            if (key == "frame_size")
+                l.frameSize = n;
+            else if (key == "chunk_frames")
+                l.chunkFrames = n;
+            else if (key == "chunk_bytes")
+                l.chunkBytes = n;
+            else if (key == "bitmap_bytes")
+                l.bitmapBytes = n;
+            else if (key == "regions")
+                regions = n;
+        }
+    }
+    l.ok = version && planes && l.frameSize && l.chunkFrames && l.chunkFrames % 64 == 0 && !l.regions.empty() &&
+           l.regions.size() == regions;
+    return l;
+}
+
+Stats parseStats(const std::string &text)
+{
+    Stats s;
+    std::istringstream lines(text);
+    std::string key, value;
+    int seen = 0;
+    while (lines >> key >> value) {
+        uint64_t n = 0;
+        if (!toU64(value, n))
+            continue;
+        if (key == "total_frames")
+            s.totalFrames = n, seen |= 1;
+        else if (key == "free_frames")
+            s.freeFrames = n, seen |= 2;
+        else if (key == "total_2m_pages")
+            s.total2m = n, seen |= 4;
+        else if (key == "free_2m_pages")
+            s.free2m = n, seen |= 8;
+    }
+    s.ok = seen == 15;
+    return s;
+}
+
+std::map<std::string, uint64_t> parseContigFail(const std::string &text)
+{
+    std::map<std::string, uint64_t> out;
+    std::istringstream lines(text);
+    std::string line;
+    while (std::getline(lines, line)) {
+        std::istringstream in(line);
+        std::string key, value;
+        uint64_t n = 0;
+        if (in >> key >> value && toU64(value, n))
+            out[key] = n;
+    }
+    if (!out.count("count"))
+        out.clear();
+    return out;
+}
+
+std::vector<RegionMap> decode(const Layout &layout, const std::string &bitmap)
+{
+    std::vector<RegionMap> maps;
+    if (!layout.ok)
+        return maps;
+    const auto *data = reinterpret_cast<const unsigned char *>(bitmap.data());
+    for (const Region &r : layout.regions) {
+        RegionMap m;
+        m.region = r;
+        m.frames.assign(r.frames, 0);
+        uint64_t pos = r.offset;
+        for (uint64_t first = 0; first < r.frames; first += layout.chunkFrames) {
+            const uint64_t n = std::min(layout.chunkFrames, r.frames - first);
+            const uint64_t words = (n + 63) / 64;
+            if (pos + kPlanes * words * 8 > bitmap.size())
+                return {};
+            for (int p = 0; p < kPlanes; ++p) {
+                for (uint64_t w = 0; w < words; ++w, pos += 8) {
+                    uint64_t word = 0;
+                    for (int b = 0; b < 8; ++b)
+                        word |= uint64_t(data[pos + b]) << (8 * b);
+                    while (word) {
+                        const int bit = __builtin_ctzll(word);
+                        word &= word - 1;
+                        const uint64_t f = first + w * 64 + bit;
+                        if (f < first + n)
+                            m.frames[f] |= uint8_t(1 << p);
+                    }
+                }
+            }
+        }
+        maps.push_back(std::move(m));
+    }
+    return maps;
+}
+
+double Summary::fragmentation() const
+{
+    if (!freeFrames)
+        return 0;
+    return 1.0 - double(largestRun) / double(freeFrames);
+}
+
+Summary summarize(const std::vector<RegionMap> &maps, uint64_t frameSize)
+{
+    Summary s;
+    const uint64_t per2m = frameSize ? (2u << 20) / frameSize : 0;
+    auto addRun = [&](int region, uint64_t start, uint64_t length) {
+        ++s.runs;
+        const int bucket = 63 - __builtin_clzll(length);
+        if (s.bucketRuns.size() <= size_t(bucket)) {
+            s.bucketRuns.resize(bucket + 1);
+            s.bucketFrames.resize(bucket + 1);
+        }
+        ++s.bucketRuns[bucket];
+        s.bucketFrames[bucket] += length;
+        if (length > s.largestRun) {
+            s.largestRun = length;
+            s.largestRegion = region;
+            s.largestStart = start;
+        }
+    };
+    for (size_t i = 0; i < maps.size(); ++i) {
+        const auto &f = maps[i].frames;
+        s.frames += f.size();
+        uint64_t runStart = 0;
+        bool inRun = false;
+        for (uint64_t k = 0; k < f.size(); ++k) {
+            const uint8_t v = f[k];
+            s.unpinned += (v & Unpinned) != 0;
+            s.pinned += (v & Pinned) != 0;
+            s.evicting += (v & Evicting) != 0;
+            s.scrubbing += (v & Scrubbing) != 0;
+            s.blacklist += (v & Blacklist) != 0;
+            if (isFree(v)) {
+                ++s.freeFrames;
+                if (!inRun)
+                    runStart = k, inRun = true;
+            } else if (inRun) {
+                addRun(int(i), runStart, k - runStart);
+                inRun = false;
+            }
+        }
+        if (inRun)
+            addRun(int(i), runStart, f.size() - runStart);
+        if (per2m) {
+            s.blocks2m += f.size() / per2m;
+            for (uint64_t b = 0; b + per2m <= f.size(); b += per2m) {
+                if (std::all_of(f.begin() + b, f.begin() + b + per2m, isFree))
+                    ++s.free2m;
+            }
+        }
+    }
+    return s;
+}
+
+std::vector<Block> blocks(const RegionMap &map, uint32_t blockFrames)
+{
+    std::vector<Block> out;
+    if (!blockFrames)
+        return out;
+    const auto &f = map.frames;
+    out.reserve((f.size() + blockFrames - 1) / blockFrames);
+    for (uint64_t b = 0; b < f.size(); b += blockFrames) {
+        Block k;
+        const uint64_t end = std::min<uint64_t>(f.size(), b + blockFrames);
+        k.frames = uint32_t(end - b);
+        for (uint64_t i = b; i < end; ++i) {
+            const uint8_t v = f[i];
+            k.blacklist += (v & Blacklist) != 0;
+            if (isFree(v))
+                continue;
+            ++k.used;
+            k.unpinned += (v & Unpinned) != 0;
+            k.evicting += (v & Evicting) != 0;
+            k.scrubbing += (v & Scrubbing) != 0;
+        }
+        out.push_back(k);
+    }
+    return out;
+}
+
+Run runAt(const RegionMap &map, uint64_t frame)
+{
+    const auto &f = map.frames;
+    if (frame >= f.size() || !isFree(f[frame]))
+        return {};
+    uint64_t a = frame, b = frame + 1;
+    while (a > 0 && isFree(f[a - 1]))
+        --a;
+    while (b < f.size() && isFree(f[b]))
+        ++b;
+    return {a, b - a};
+}
+
+} // namespace vidmem

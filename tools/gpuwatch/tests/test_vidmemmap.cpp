@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: MIT
+#include <QTest>
+
+#include "vidmemmap.h"
+
+using namespace vidmem;
+
+namespace {
+
+// A bitmap as the driver writes it: per chunk the seven planes, each
+// ceil(n / 64) little-endian words, from frames given per plane.
+std::string bitmap(uint64_t frames, uint64_t chunkFrames, const std::vector<std::vector<uint64_t>> &set)
+{
+    std::string out;
+    for (uint64_t first = 0; first < frames; first += chunkFrames) {
+        const uint64_t n = std::min(chunkFrames, frames - first);
+        const uint64_t words = (n + 63) / 64;
+        for (int p = 0; p < kPlanes; ++p) {
+            std::vector<uint64_t> w(words, 0);
+            for (uint64_t f : set[p]) {
+                if (f >= first && f < first + n)
+                    w[(f - first) / 64] |= uint64_t(1) << ((f - first) % 64);
+            }
+            for (uint64_t word : w) {
+                for (int b = 0; b < 8; ++b)
+                    out.push_back(char((word >> (8 * b)) & 0xff));
+            }
+        }
+    }
+    return out;
+}
+
+const char *kLayout = "version 1\n"
+                      "clock monotonic\n"
+                      "now_ns 2956643337154\n"
+                      "frame_size 65536\n"
+                      "chunk_frames 128\n"
+                      "chunk_bytes 112\n"
+                      "planes unpinned pinned evicting scrubbing persistent numa_reuse blacklist\n"
+                      "regions 1\n"
+                      "region 0 base 0x5380000 size 13107200 frames 200 first_frame 0 offset 0 bytes 224\n"
+                      "bitmap_bytes 224\n";
+
+} // namespace
+
+class TestVidmemMap : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void parsesTheLayout()
+    {
+        const Layout l = parseLayout(kLayout);
+        QVERIFY(l.ok);
+        QCOMPARE(l.frameSize, uint64_t(65536));
+        QCOMPARE(l.chunkFrames, uint64_t(128));
+        QCOMPARE(l.regions.size(), size_t(1));
+        QCOMPARE(l.regions[0].base, uint64_t(0x5380000));
+        QCOMPARE(l.regions[0].frames, uint64_t(200));
+        QCOMPARE(l.regions[0].bytes, uint64_t(224));
+    }
+
+    void refusesOtherLayouts()
+    {
+        std::string v2 = kLayout;
+        v2.replace(v2.find("version 1"), 9, "version 2");
+        QVERIFY(!parseLayout(v2).ok);
+        std::string planes = kLayout;
+        planes.replace(planes.find("pinned evicting"), 15, "evicting pinned");
+        QVERIFY(!parseLayout(planes).ok);
+        std::string count = kLayout;
+        count.replace(count.find("regions 1"), 9, "regions 2");
+        QVERIFY(!parseLayout(count).ok);
+        QVERIFY(!parseLayout("").ok);
+    }
+
+    void parsesStatsAndContigFail()
+    {
+        const Stats s = parseStats("now_ns 1\ntotal_frames 190363\nfree_frames 126956\n"
+                                   "total_2m_pages 5948\nfree_2m_pages 3725\n");
+        QVERIFY(s.ok);
+        QCOMPARE(s.freeFrames, uint64_t(126956));
+        QCOMPARE(s.free2m, uint64_t(3725));
+        QVERIFY(!parseStats("total_frames 1\n").ok);
+
+        const auto c = parseContigFail("now_ns 5\ncount 5368\nlast_bytes 6291456\nlast_flags 0x242\nfrag_fail 5213\n");
+        QCOMPARE(c.at("count"), uint64_t(5368));
+        QCOMPARE(c.at("last_flags"), uint64_t(0x242));
+        QCOMPARE(c.at("frag_fail"), uint64_t(5213));
+        QVERIFY(parseContigFail("frag_fail 1\n").empty());
+    }
+
+    // Frames 0-9 pinned, 40-49 unpinned, 70 scrubbing (and pinned),
+    // 130-139 pinned (second chunk), 199 blacklisted only (free).
+    void decodesAndSummarizes()
+    {
+        std::vector<std::vector<uint64_t>> set(kPlanes);
+        for (uint64_t f = 0; f < 10; ++f)
+            set[1].push_back(f);
+        for (uint64_t f = 40; f < 50; ++f)
+            set[0].push_back(f);
+        set[1].push_back(70);
+        set[3].push_back(70);
+        for (uint64_t f = 130; f < 140; ++f)
+            set[1].push_back(f);
+        set[6].push_back(199);
+        const Layout l = parseLayout(kLayout);
+        const auto maps = decode(l, bitmap(200, 128, set));
+        QCOMPARE(maps.size(), size_t(1));
+        const auto &f = maps[0].frames;
+        QCOMPARE(f.size(), size_t(200));
+        QCOMPARE(f[0], uint8_t(Pinned));
+        QCOMPARE(f[45], uint8_t(Unpinned));
+        QCOMPARE(f[70], uint8_t(Pinned | Scrubbing));
+        QCOMPARE(f[135], uint8_t(Pinned));
+        QCOMPARE(f[199], uint8_t(Blacklist));
+        QVERIFY(isFree(f[199]));
+
+        const Summary s = summarize(maps, l.frameSize);
+        QCOMPARE(s.frames, uint64_t(200));
+        QCOMPARE(s.freeFrames, uint64_t(200 - 31));
+        QCOMPARE(s.pinned, uint64_t(21));
+        QCOMPARE(s.unpinned, uint64_t(10));
+        QCOMPARE(s.scrubbing, uint64_t(1));
+        QCOMPARE(s.blacklist, uint64_t(1));
+        // Free runs: 10-39 (30), 50-69 (20), 71-129 (59), 140-199 (60).
+        QCOMPARE(s.runs, uint64_t(4));
+        QCOMPARE(s.largestRun, uint64_t(60));
+        QCOMPARE(s.largestStart, uint64_t(140));
+        QCOMPARE(s.largestRegion, 0);
+        // 2 MiB = 32 frames, from frame 0: blocks 0..5, free are
+        // 96-127 and 160-191.
+        QCOMPARE(s.blocks2m, uint64_t(6));
+        QCOMPARE(s.free2m, uint64_t(2));
+        // Buckets: 16..31 (30, 20), 32..63 (59, 60).
+        QCOMPARE(s.bucketRuns.size(), size_t(6));
+        QCOMPARE(s.bucketRuns[4], uint64_t(2));
+        QCOMPARE(s.bucketFrames[4], uint64_t(50));
+        QCOMPARE(s.bucketRuns[5], uint64_t(2));
+        QCOMPARE(s.bucketFrames[5], uint64_t(119));
+        QCOMPARE(s.fragmentation(), 1.0 - 60.0 / 169.0);
+
+        const auto b = blocks(maps[0], 32);
+        QCOMPARE(b.size(), size_t(7));
+        QCOMPARE(b[0].used, 10u);
+        QCOMPARE(b[1].used, 10u);
+        QCOMPARE(b[1].unpinned, 10u);
+        QCOMPARE(b[2].scrubbing, 1u);
+        QCOMPARE(b[6].frames, 8u);
+        QCOMPARE(b[6].used, 0u);
+        QCOMPARE(b[6].blacklist, 1u);
+
+        const Run r = runAt(maps[0], 100);
+        QCOMPARE(r.start, uint64_t(71));
+        QCOMPARE(r.length, uint64_t(59));
+        QCOMPARE(runAt(maps[0], 5).length, uint64_t(0));
+        QCOMPARE(runAt(maps[0], 500).length, uint64_t(0));
+    }
+
+    void refusesShortData()
+    {
+        const Layout l = parseLayout(kLayout);
+        QVERIFY(decode(l, std::string(100, '\0')).empty());
+        const auto maps = decode(l, std::string(224, '\0'));
+        QCOMPARE(maps.size(), size_t(1));
+        const Summary s = summarize(maps, l.frameSize);
+        QCOMPARE(s.freeFrames, uint64_t(200));
+        QCOMPARE(s.fragmentation(), 0.0);
+    }
+
+    void emptyMapIsNotFragmented()
+    {
+        Summary s;
+        QCOMPARE(s.fragmentation(), 0.0);
+    }
+};
+
+QTEST_GUILESS_MAIN(TestVidmemMap)
+#include "test_vidmemmap.moc"
