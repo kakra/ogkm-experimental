@@ -8,6 +8,15 @@ were pushed to the repository, the newest first, and those not pushed
 yet under Unreleased. The day of the first section, when this file was
 written, also covers everything gpuwatch had before.
 
+## Unreleased
+
+### Added
+
+- With the video memory map of the ogkm series, the state strips of
+  the Memory, Frames and Bottleneck pages show how split the free VRAM
+  is, and the Memory page's strip marks the allocations that
+  fragmentation refused. gpuwatch reads the map once a second.
+
 ## 2026-12-23
 
 ### Changed

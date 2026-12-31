@@ -361,6 +361,9 @@ Without a source, the parts that need it are left out and the rest works:
   without the ogkm hwmon device): the cards show the CPU and the RAM
   alone; the header's tooltip says why.
 - **No `vram_pressure`/`fix_hits`:** no Driver events card or LEDs.
+- **No video memory map** (a driver without the files, another layout
+  version, or a GPU other than NVIDIA): no VRAM fragmented and
+  Fragmentation failures rows in the strips.
 - **No NVML:** no clock event reason LEDs and strips, no performance state,
   no PCIe, Fans and Video cards; the status bar says "NVML unavailable" and its
   tooltip says why. The PCIe link badge still works. On AMD GPUs the reasons,

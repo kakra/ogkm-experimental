@@ -1862,6 +1862,8 @@ void GpuView::buildDetails()
         if (auto *d = find(tr("Frames"))) {
             auto rows = reasons(false);
             rows.push_back(pstate);
+            for (StateStrip::Row &row : vramRows(false))
+                rows.push_back(std::move(row));
             addStrip(d, rows);
         }
     }
@@ -1870,8 +1872,12 @@ void GpuView::buildDetails()
     // An event strip under the video memory: a row per counter file of
     // the driver, VRAM pressure and Driver fixes, coloured by the most
     // severe counter that counted. None without the files.
-    if (auto *d = find(tr("Memory")))
-        addStrip(d, eventRows(m_recorder->counters()));
+    if (auto *d = find(tr("Memory"))) {
+        auto rows = eventRows(m_recorder->counters());
+        for (StateStrip::Row &row : vramRows(true))
+            rows.push_back(std::move(row));
+        addStrip(d, rows);
+    }
     // The rows every page has (the xruns of PipeWire's graph), alone
     // on a page without a strip of its own.
     for (DetailView *d : m_details) {
@@ -2696,6 +2702,20 @@ void GpuView::updateXrunNote()
     }
     m_xrunNote->setVisible(total > 0);
 #endif
+}
+
+std::vector<StateStrip::Row> GpuView::vramRows(bool failures)
+{
+    std::vector<StateStrip::Row> rows;
+    if (const VidmemChannel *vidmem = m_channel->vidmem())
+        rows.push_back({tr("VRAM fragmented"), &vidmem->fragmentationStore(), Category::VramFragmentation,
+                        StateStrip::Row::Kind::Share});
+    const ContigFail &contig = m_recorder->contigFail();
+    if (failures && contig.available()) {
+        rows.push_back({tr("Fragmentation failures"), &contig.fragStore(), Category::EventFailure,
+                        StateStrip::Row::Kind::Events});
+    }
+    return rows;
 }
 
 std::vector<StateStrip::Row> GpuView::commonStripRows()
@@ -4621,6 +4641,8 @@ void GpuView::buildBottleneckPage()
     m_gpuShareCard->reserveValueWidth(QStringLiteral("100.0"));
     using Row = StateStrip::Row;
     std::vector<Row> verdictRows = {{tr("Bottleneck"), m_verdictViews[0], Category::Fps, Row::Kind::Stack}};
+    for (Row &row : vramRows(false))
+        verdictRows.push_back(std::move(row));
     for (Row &row : commonStripRows())
         verdictRows.push_back(std::move(row));
     m_verdictStrip = new StateStrip(m_gpuShareCard->chart(), std::move(verdictRows), m_gpuShareCard);

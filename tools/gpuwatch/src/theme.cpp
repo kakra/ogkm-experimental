@@ -51,6 +51,7 @@ QColor Theme::color(Category c) const
         /* Fragmentation */ {"#A98BE0", "#4E2A9A"},
         /* Dirty         */ {"#FFC78A", "#B05A1A"},
         /* Faults        */ {"#FFC0C6", "#8E1E2A"},
+        /* VramFragment. */ {"#FF9ED8", "#B02C78"},
         /* Pressure      */ {"#FF8C98", "#C42F3E"},
         /* Stalls        */ {"#C27FD0", "#8A3AA0"},
         /* PcieRx        */ {"#D9C7A0", "#7A6A45"},

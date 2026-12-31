@@ -24,6 +24,7 @@ enum class Category {
     GpuFan, GpuFan2,
     SystemFan1, SystemFan2, SystemFan3, SystemFan4, SystemFan5,
     Vram, Ram, PageCache, MemFree, Swap, Fragmentation, Dirty, Faults,
+    VramFragmentation, // video memory split into small free runs (ogkm series)
     Pressure,       // memory pressure, run delay, load of other processes
     Stalls,         // I/O and memory stalls
     PcieRx, PcieTx,

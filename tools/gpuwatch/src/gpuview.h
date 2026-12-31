@@ -257,6 +257,10 @@ private:
     // PipeWire's graph, a part per node that had one (m_xrunParts, which
     // grows with AudioChannel::xrunSources()).
     std::vector<StateStrip::Row> commonStripRows();
+    // The rows of the video memory map (ogkm series): how split the free
+    // VRAM is, and with failures the allocations that fragmentation
+    // refused; none without the driver's files.
+    std::vector<StateStrip::Row> vramRows(bool failures);
     void addStrip(DetailView *detail, std::vector<StateStrip::Row> rows);
     void syncXrunParts();
     // The Bottleneck page's note of the xruns of the last 10 s.

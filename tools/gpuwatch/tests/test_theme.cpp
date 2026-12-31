@@ -105,6 +105,11 @@ private slots:
             {Category::VramPressure, Category::FixHits},    {Category::GpuFan, Category::SystemFan1},
             {Category::GpuFan, Category::SystemFan3},       {Category::GpuFan, Category::SystemFan5},
             {Category::GpuTemp, Category::Sensor1},         {Category::CpuTemp, Category::Sensor3},
+            {Category::VramFragmentation, Category::VramPressure},
+            {Category::VramFragmentation, Category::FixHits},
+            {Category::VramFragmentation, Category::Fps},
+            {Category::VramFragmentation, Category::GpuClock},
+            {Category::VramFragmentation, Category::EventFailure},
         };
         for (const bool dark : {true, false}) {
             const Theme t = scheme(dark);

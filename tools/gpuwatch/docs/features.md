@@ -49,7 +49,13 @@
   stays visible). The colour is that of the most severe counter in the
   time: orange-red for refused allocations and maps, amber for
   fallbacks, retries and failed unmaps, yellow for back-offs; the fixes
-  in their teal. The tooltip gives the number per counter. It replaces
+  in their teal. The tooltip gives the number per counter. With the
+  video memory map of the ogkm series, a row VRAM fragmented shows how
+  split the free video memory is (the share of it outside the largest
+  free run, the stronger the more), on the Memory, Frames and
+  Bottleneck pages, and on the Memory page a row Fragmentation failures
+  marks the contiguous allocations the driver refused although enough
+  memory was free in total (`frag_fail` of `pma_contig_fail`). It replaces
   the page's Driver events reference chart, whose place PCIe RX and
   Utilization take. Every detail page and the Bottleneck page end
   their strip with a row of PipeWire's xruns, marked as the event rows
