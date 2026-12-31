@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <QElapsedTimer>
+#include <QTimer>
 #include <QWidget>
 
 #include <cstdint>
@@ -25,8 +27,10 @@ class VidmemMapWidget : public QWidget
 public:
     explicit VidmemMapWidget(const VidmemChannel &channel, QWidget *parent = nullptr);
 
-    // Takes a new snapshot of the channel, if there is one.
-    void refresh();
+    // Takes a new snapshot of the channel, if there is one. refused is
+    // the driver's count of refused video memory allocations so far
+    // (vidmem_alloc_fail), or -1 without it.
+    void refresh(int64_t refused = -1);
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -52,6 +56,29 @@ private:
     uint64_t m_generation = 0;
     // Per region its blocks.
     std::vector<std::vector<vidmem::Block>> m_blocks;
+
+    // The afterglow: blocks whose used frames changed from one snapshot to
+    // the next, lit for kGlowMs, and the largest free run at a refused
+    // allocation. Repainted by m_glowTimer only while something is lit.
+    struct Glow
+    {
+        size_t region = 0, block = 0;
+        bool allocated = false;     // more frames used, else fewer
+        qint64 at = 0;              // m_clock's ms
+    };
+    std::vector<Glow> m_glows;
+    struct Refusal
+    {
+        int region = -1;
+        uint64_t start = 0, frames = 0;
+        qint64 at = 0;
+    } m_refusal;
+    int64_t m_refused = -1;
+    qint64 m_lastRefresh = -1;
+    QElapsedTimer m_clock;
+    QTimer m_glowTimer;
+    // 0..1, how much of a light started at at is left now.
+    double glowLeft(qint64 at, qint64 now, qint64 length) const;
 };
 
 // The free runs of the map by size, as a flat tile beside the figures:

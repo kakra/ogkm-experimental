@@ -187,7 +187,13 @@
   is filled from the bottom by its share of used frames, so the gaps
   stand out, and the largest free run is tinted. The tooltip over a cell
   gives the block's addresses, its frames by state and the free run at
-  its first free frame. Above the map, figures give the free memory,
+  its first free frame. A block whose used frames changed since the
+  snapshot before glows for 0.7 s: it shows its new colour, used or
+  free, lightened and fading. When the driver refuses a video memory allocation, the largest
+  free run of that moment is tinted and framed for 3 s with a dot on its
+  first block: a refused request has no address of its own, so the map
+  marks the place that was too small.
+  The glow is drawn only while something is lit. Above the map, figures give the free memory,
   the largest free run, the free 2 MiB blocks, the number of free runs
   and how many are under 2 MiB, and the last contiguous allocation the
   driver refused with the largest free run at that time (its tooltip
@@ -196,7 +202,13 @@
   64 KiB to 1 GiB and more, with dashed lines at the last and the
   largest refused request; the tooltip over a bar gives the number of
   runs. Below the map, a small chart of the free memory and the largest
-  free run over time with the page's state strip and table. The map, histogram and
+  free run over time with the page's state strip and table. Besides the
+  fragmentation, the strip marks the video memory allocations the driver
+  refused for lack of memory (vidmem_alloc_fail) and the GEM buffers
+  nvidia-drm put in system memory instead (gem_sysmem_fallback). Where
+  the driver in user space takes system memory after a refusal, the
+  kernel does not see it, so the strip does not call those refusals
+  fallbacks. The map, histogram and
   figures are drawn only while the page is in sight, from the snapshot
   read once a second. Without the driver's files the page is left out.
 - **CPU.** The Temperature and Power cards show the CPU package next to

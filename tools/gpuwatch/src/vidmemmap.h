@@ -106,4 +106,15 @@ struct Run
 };
 Run runAt(const RegionMap &map, uint64_t frame);
 
+// The blocks whose used frames changed between two snapshots, per region
+// and block, with whether more frames are used now. None if the regions
+// or their blocks differ in number (another layout).
+struct Change
+{
+    size_t region = 0, block = 0;
+    bool allocated = false;
+};
+std::vector<Change> changes(const std::vector<std::vector<Block>> &before,
+                            const std::vector<std::vector<Block>> &after);
+
 } // namespace vidmem

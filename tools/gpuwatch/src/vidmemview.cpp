@@ -14,11 +14,14 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace {
 
 constexpr uint32_t kBlockFrames = 32;   // 2 MiB of 64 KiB frames
 constexpr int kBuckets = 15;            // 64 KiB .. 512 MiB, then 1 GiB and more
+constexpr qint64 kGlowMs = 700;         // a changed block's afterglow
+constexpr qint64 kRefusalMs = 3000;     // the mark of a refused allocation
 
 QString mib(double bytes)
 {
@@ -64,21 +67,59 @@ VidmemMapWidget::VidmemMapWidget(const VidmemChannel &channel, QWidget *parent)
 {
     setMouseTracking(true);
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    m_clock.start();
+    m_glowTimer.setInterval(40);
+    connect(&m_glowTimer, &QTimer::timeout, this, [this]() {
+        const qint64 now = m_clock.elapsed();
+        m_glows.erase(std::remove_if(m_glows.begin(), m_glows.end(),
+                                     [&](const Glow &g) { return now - g.at >= kGlowMs; }),
+                      m_glows.end());
+        if (m_refusal.region >= 0 && now - m_refusal.at >= kRefusalMs)
+            m_refusal.region = -1;
+        if (m_glows.empty() && m_refusal.region < 0)
+            m_glowTimer.stop();
+        update();
+    });
     refresh();
 }
 
-void VidmemMapWidget::refresh()
+double VidmemMapWidget::glowLeft(qint64 at, qint64 now, qint64 length) const
+{
+    return std::clamp(1.0 - double(now - at) / double(length), 0.0, 1.0);
+}
+
+void VidmemMapWidget::refresh(int64_t refused)
 {
     if (m_channel.generation() == m_generation)
         return;
+    const qint64 now = m_clock.elapsed();
+    // Changes only against the snapshot right before: after a pause (the
+    // page out of sight) the old one says nothing about the last second.
+    const bool next = m_generation && m_channel.generation() == m_generation + 1 && m_lastRefresh >= 0
+                      && now - m_lastRefresh < 3000;
     m_generation = m_channel.generation();
-    const size_t before = m_blocks.empty() ? 0 : m_blocks.size() * 1000000 + m_blocks.back().size();
-    m_blocks.clear();
+    m_lastRefresh = now;
+    std::vector<std::vector<vidmem::Block>> blocks;
     for (const vidmem::RegionMap &map : m_channel.maps())
-        m_blocks.push_back(vidmem::blocks(map, kBlockFrames));
-    const size_t after = m_blocks.empty() ? 0 : m_blocks.size() * 1000000 + m_blocks.back().size();
-    if (before != after)
+        blocks.push_back(vidmem::blocks(map, kBlockFrames));
+    bool same = blocks.size() == m_blocks.size();
+    for (size_t r = 0; same && r < blocks.size(); ++r)
+        same = blocks[r].size() == m_blocks[r].size();
+    if (next) {
+        for (const vidmem::Change &c : vidmem::changes(m_blocks, blocks))
+            m_glows.push_back({c.region, c.block, c.allocated, now});
+    }
+    // A refused allocation: no address of its own, so the place that was
+    // too small is marked, the largest free run.
+    const vidmem::Summary &summary = m_channel.summary();
+    if (next && refused > m_refused && m_refused >= 0 && summary.largestRegion >= 0 && summary.largestRun)
+        m_refusal = {summary.largestRegion, summary.largestStart, summary.largestRun, now};
+    m_refused = refused;
+    m_blocks = std::move(blocks);
+    if (!same)
         updateGeometry();
+    if ((!m_glows.empty() || m_refusal.region >= 0) && !m_glowTimer.isActive())
+        m_glowTimer.start();
     update();
 }
 
@@ -201,6 +242,50 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
         }
     }
 
+    // The afterglow of the blocks that changed in the last snapshot: their
+    // new colour, taken or free, lightened and fading. Not in a colour of
+    // its own: green is the largest free run's.
+    const qint64 now = m_clock.elapsed();
+    const QColor light = theme.text;
+    for (const Glow &glow : m_glows) {
+        if (glow.region >= m_blocks.size() || glow.block >= m_blocks[glow.region].size())
+            continue;
+        const int row = g.firstRow[glow.region] + int(glow.block / kColumns);
+        const QRectF cell(g.label + int(glow.block % kColumns) * g.pitch, g.top + row * g.pitch, g.cell, g.cell);
+        QColor c = light;
+        // At most a 45 % tint, so the block's new colour shows from the start.
+        c.setAlphaF(float(0.45 * glowLeft(glow.at, now, kGlowMs)));
+        p.fillRect(cell.adjusted(-1, -1, 1, 1), c);
+    }
+    // A refused allocation: the largest free run of that moment tinted and
+    // framed, with a dot on its first block.
+    const QColor warn = theme.color(Category::Warn);
+    if (m_refusal.region >= 0 && size_t(m_refusal.region) < m_blocks.size()) {
+        const size_t r = size_t(m_refusal.region);
+        const double left = glowLeft(m_refusal.at, now, kRefusalMs);
+        QColor frame = warn;
+        frame.setAlphaF(float(left));
+        p.setPen(QPen(frame, 1));
+        p.setBrush(Qt::NoBrush);
+        const uint64_t first = m_refusal.start / kBlockFrames;
+        for (uint64_t b = first; b * kBlockFrames < m_refusal.start + m_refusal.frames && b < m_blocks[r].size(); ++b) {
+            const int row = g.firstRow[r] + int(b / kColumns);
+            const QRectF cell(g.label + int(b % kColumns) * g.pitch, g.top + row * g.pitch, g.cell, g.cell);
+            QColor fill = warn;
+            fill.setAlphaF(float(0.45 * left));
+            p.fillRect(cell, fill);
+            p.drawRect(cell.adjusted(0.5, 0.5, -0.5, -0.5));
+        }
+        if (first < m_blocks[r].size()) {
+            const int row = g.firstRow[r] + int(first / kColumns);
+            const QPointF centre(g.label + int(first % kColumns) * g.pitch + g.cell / 2.0,
+                                 g.top + row * g.pitch + g.cell / 2.0);
+            p.setPen(Qt::NoPen);
+            p.setBrush(frame);
+            p.drawEllipse(centre, std::max(2.0, g.cell / 2.5), std::max(2.0, g.cell / 2.5));
+        }
+    }
+
     // The legend under the grid.
     const int y = g.top + g.rows * g.pitch + fontMetrics().height() / 2;
     const int box = fontMetrics().ascent() - 2;
@@ -218,10 +303,13 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
     key(pinned, 1, tr("pinned"));
     key(unpinned, 1, tr("unpinned (evictable)"));
     key(busy, 1, tr("evicting or scrubbing"));
-    key(pinned, 0.35, tr("partly used: height = used frames"));
+    key(pinned, 0.35, tr("partly used (height)"));
     QColor tint = outline;
     tint.setAlphaF(0.55f);
     key(tint, 1, tr("largest free run"));
+    QColor glowKey = mix(pinned, light, 0.45);
+    key(glowKey, 1, tr("just changed"));
+    key(warn, 1, tr("refused: largest run then"));
     if (summary.blacklist)
         key(bad, 0.25, tr("blacklisted"));
 }

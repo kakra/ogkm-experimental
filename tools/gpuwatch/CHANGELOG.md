@@ -20,6 +20,10 @@ written, also covers everything gpuwatch had before.
   blocks coloured by the state of their frames, the largest free run,
   a histogram of the free runs by size with the sizes the driver
   refused, and the free memory and largest free run over time.
+- On the VRAM map page, blocks that changed since the last snapshot
+  glow briefly, the largest free run is marked when the driver refuses
+  a video memory allocation, and the state strip marks the refused
+  allocations and the GEM buffers nvidia-drm put in system memory.
 
 ## 2026-12-23
 

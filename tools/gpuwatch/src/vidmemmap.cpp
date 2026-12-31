@@ -266,4 +266,23 @@ Run runAt(const RegionMap &map, uint64_t frame)
     return {a, b - a};
 }
 
+std::vector<Change> changes(const std::vector<std::vector<Block>> &before,
+                            const std::vector<std::vector<Block>> &after)
+{
+    std::vector<Change> out;
+    if (before.size() != after.size())
+        return out;
+    for (size_t r = 0; r < after.size(); ++r) {
+        if (before[r].size() != after[r].size())
+            return {};
+    }
+    for (size_t r = 0; r < after.size(); ++r) {
+        for (size_t b = 0; b < after[r].size(); ++b) {
+            if (after[r][b].used != before[r][b].used)
+                out.push_back({r, b, after[r][b].used > before[r][b].used});
+        }
+    }
+    return out;
+}
+
 } // namespace vidmem

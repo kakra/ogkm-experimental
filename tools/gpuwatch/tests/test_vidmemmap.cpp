@@ -168,6 +168,25 @@ private slots:
         QCOMPARE(s.fragmentation(), 0.0);
     }
 
+    void findsChangedBlocks()
+    {
+        const std::vector<std::vector<Block>> before = {{{32, 0}, {32, 10}, {32, 32}}};
+        std::vector<std::vector<Block>> after = before;
+        QVERIFY(changes(before, after).empty());
+        after[0][0].used = 4;      // taken
+        after[0][2].used = 31;     // freed
+        const auto c = changes(before, after);
+        QCOMPARE(c.size(), size_t(2));
+        QCOMPARE(c[0].block, size_t(0));
+        QVERIFY(c[0].allocated);
+        QCOMPARE(c[1].block, size_t(2));
+        QVERIFY(!c[1].allocated);
+        // Another layout: nothing to compare.
+        after[0].pop_back();
+        QVERIFY(changes(before, after).empty());
+        QVERIFY(changes(before, {}).empty());
+    }
+
     void emptyMapIsNotFragmented()
     {
         Summary s;

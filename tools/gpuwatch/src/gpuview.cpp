@@ -1876,8 +1876,29 @@ void GpuView::buildDetails()
     // An event strip under the video memory: a row per counter file of
     // the driver, VRAM pressure and Driver fixes, coloured by the most
     // severe counter that counted. None without the files.
-    if (auto *d = find(tr("VRAM map")))
-        addStrip(d, vramRows(true));
+    // On the VRAM map, besides: the video memory allocations the driver
+    // refused (vidmem_alloc_fail, out of memory), and the GEM buffers of
+    // nvidia-drm that went to system memory for it (gem_sysmem_fallback).
+    // What the driver in user space does after a refusal, e.g. take system
+    // memory instead, the kernel does not see.
+    if (auto *d = find(tr("VRAM map"))) {
+        auto rows = vramRows(true);
+        const DriverCounters::Entry *refused = nullptr, *gem = nullptr;
+        for (const auto &counter : m_recorder->counters().counters()) {
+            if (counter->name != "vram_pressure")
+                continue;
+            refused = counter->entry("vidmem_alloc_fail");
+            gem = counter->entry("gem_sysmem_fallback");
+        }
+        if (refused)
+            rows.insert(rows.begin() + std::min<std::ptrdiff_t>(1, std::ptrdiff_t(rows.size())),
+                        StateStrip::Row{tr("Refused VRAM allocations"), &refused->store, Category::EventFailure,
+                                        StateStrip::Row::Kind::Events});
+        if (gem)
+            rows.push_back({tr("GEM buffers in system memory"), &gem->store, Category::EventFallback,
+                            StateStrip::Row::Kind::Events});
+        addStrip(d, rows);
+    }
     if (auto *d = find(tr("Memory"))) {
         auto rows = eventRows(m_recorder->counters());
         for (StateStrip::Row &row : vramRows(true))
@@ -2595,7 +2616,12 @@ void GpuView::sampleVramMap(int64_t now)
     // The map, the histogram and the figures only while the page is in sight.
     if (!m_vramMapPage || !m_vramMapPage->isVisible())
         return;
-    m_vramMap->refresh();
+    int64_t refused = -1;
+    for (const auto &counter : m_recorder->counters().counters()) {
+        if (const DriverCounters::Entry *e = counter->name == "vram_pressure" ? counter->entry("vidmem_alloc_fail") : nullptr)
+            refused = int64_t(e->count);
+    }
+    m_vramMap->refresh(refused);
     m_runHistogram->refresh();
     if (m_vramMapTiles.size() < 4)
         return;
@@ -2624,14 +2650,30 @@ void GpuView::sampleVramMap(int64_t now)
         const bool any = contig.value("count") > 0;
         m_vramMapTiles[4]->setValue(any ? number(double(last) / MiB, 1) : QStringLiteral("–"), any ? tr("MiB") : QString(),
                                     any ? tr("free run %1 MiB").arg(number(double(largest) / MiB, 1)) : tr("none yet"));
-        m_vramMapTiles[4]->setDetails(
+        QString details =
             any ? tr("Since the driver was loaded: %1 contiguous allocations refused, %2 of them by fragmentation; "
                      "the largest refused request was %3 MiB. At the last one %4 MiB were free.")
                       .arg(contig.value("count"))
                       .arg(frag)
                       .arg(number(double(contig.value("max_bytes")) / MiB, 0),
                            number(double(contig.value("last_free_bytes")) / MiB, 0))
-                : QString());
+                : QString();
+        // The driver's other counters of it, from vram_pressure.
+        for (const auto &counter : m_recorder->counters().counters()) {
+            if (counter->name != "vram_pressure")
+                continue;
+            const DriverCounters::Entry *refused = counter->entry("vidmem_alloc_fail");
+            const DriverCounters::Entry *gem = counter->entry("gem_sysmem_fallback");
+            if (refused)
+                details += (details.isEmpty() ? QString() : QStringLiteral(" "))
+                           + tr("All video memory allocations refused for lack of memory: %1 (%2 GiB).")
+                                 .arg(refused->count)
+                                 .arg(number(double(refused->bytes) / MiB / 1024, 1));
+            if (gem)
+                details += QStringLiteral(" ")
+                           + tr("GEM buffers of nvidia-drm put in system memory instead: %1.").arg(gem->count);
+        }
+        m_vramMapTiles[4]->setDetails(details);
         m_vramMapTiles[4]->setWarning(now, contig.fragStore().recentMean(now, 10'000'000'000LL) > 0);
     }
 }
