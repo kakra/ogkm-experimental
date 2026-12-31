@@ -45,6 +45,7 @@
  * SPDX-License-Identifier: MIT
  */
 //@ covers "nvidia: keep uncached and write-combined sysmem pages uncached in a pool"
+//@ covers "nvidia: keep pages that failed to turn uncached out of the uncached pool"
 //@ covers "nvidia: reserve room in the uncached pool before adding pages"
 //@ covers "nvidia: don't shift negative page pool deltas"
 //@ covers "fix(nvidia): stop pool scans before teardown"
@@ -68,7 +69,7 @@
 //@ mutant grow-past-max kernel-open/nvidia/nv-vm.c "min(nv_block_reserve_target * 2, nv_block_reserve_max)" "nv_block_reserve_target * 2"
 //@ mutant shrink-below-base kernel-open/nvidia/nv-vm.c "target = max(target / 2, nv_block_reserve_base);" "target = target / 2;"
 //@ mutant block-with-direct-reclaim kernel-open/nvidia/nv-vm.c "gfp_t block_gfp = (gfp_mask & ~(__GFP_DIRECT_RECLAIM | __GFP_RETRY_MAYFAIL))" "gfp_t block_gfp = (gfp_mask & ~(__GFP_RETRY_MAYFAIL))"
-//@ mutant blocks-page-by-page kernel-open/nvidia/nv-vm.c "    if (at->flags.blocks)\n    {\n        nv_set_block_memory_type" "    if (0)\n    {\n        nv_set_block_memory_type"
+//@ mutant blocks-page-by-page kernel-open/nvidia/nv-vm.c "#if NV_SET_BLOCK_MEMORY_TYPE_SUPPORTED\n    if (at->flags.blocks)\n" "#if NV_SET_BLOCK_MEMORY_TYPE_SUPPORTED\n    if (0)\n"
 //@ mutant cma-not-cleared kernel-open/nvidia/nv-vm.c "clear_highpage(block + i);" "(void)0;"
 //@ mutant pending-not-retried kernel-open/nvidia/nv-vm.c "    if (left)\n" "    if (0)\n"
 //@ mutant cma-free-keeps-known kernel-open/nvidia/nv-vm.c "    __xa_erase(&nv_block_cma_xa, index);\n" "    (void)0;\n"
@@ -86,6 +87,10 @@
 //@ mutant take-keeps-reclaimable kernel-open/nvidia/nv-vm.c "    nv_mem_pool_mod_misc_reclaimable(mem_pool, -(long)pages_allocated);" ""
 //@ mutant uncached-pool-partial-page kernel-open/nvidia/nv-vm.c "((at->num_pages & (os_pages_in_page - 1)) == 0)" "1"
 //@ mutant take-no-demand kernel-open/nvidia/nv-vm.c "    WRITE_ONCE(mem_pool->last_demand, jiffies);\n    pages_remaining" "    pages_remaining"
+//@ mutant uc-failure-not-marked kernel-open/nvidia/nv-vm.c "        if (nv_set_memory_type_except_arena(at, first, at->num_pages, NV_FALSE) != 0)\n            at->flags.uc_failed = NV_TRUE;" "        nv_set_memory_type_except_arena(at, first, at->num_pages, NV_FALSE);"
+//@ mutant failed-into-uncached-pool kernel-open/nvidia/nv-vm.c "uncached_pool != NULL && !at->flags.uc_failed &&" "uncached_pool != NULL &&"
+//@ mutant array-error-dropped kernel-open/nvidia/nv-vm.c "            ret = set_pages_array_uc(pages, num_pages);" "            set_pages_array_uc(pages, num_pages);"
+//@ mutant page-by-page-error-dropped kernel-open/nvidia/nv-vm.c "            if (ret == 0)\n                ret = err;\n        }\n    }\n\n    return ret;" "        }\n    }\n\n    return ret;"
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/wait.h>
@@ -123,6 +128,7 @@ typedef struct
         NvBool arena       : 1;
         NvBool aliased     : 1;
         NvBool coherent    : 1;
+        NvBool uc_failed   : 1;
     } flags;
     unsigned int cache_type;
     NvU8 sysmem_kind;
@@ -184,9 +190,17 @@ os_vram_pressure_event(NvU32 event, NvU64 bytes)
     events[event]++;
 }
 
+/* While set, os_alloc_mem() fails: the caching change then goes page by page */
+static int os_alloc_fail;
+
 static NV_STATUS
 os_alloc_mem(void **p, NvU64 size)
 {
+    if (os_alloc_fail)
+    {
+        *p = NULL;
+        return NV_ERR_NO_MEMORY;
+    }
     *p = malloc(size);
     return *p ? NV_OK : NV_ERR_NO_MEMORY;
 }
@@ -641,6 +655,16 @@ do_alloc(void)
         if (rnd(2))
             at->num_pages -= rnd(1U << POOL_ORDER_LARGE);
     }
+    else if (rnd(8) == 0)
+    {
+        // Physically contiguous, as nv_alloc_contig_pages() asks: one page
+        // (which the uncached pool serves) or one higher order chunk
+        at->flags.contig = NV_TRUE;
+        at->num_pages = rnd(2) ? 1 : 1 + (unsigned int)rnd(16);
+        at->order = 0;
+        while ((1U << at->order) < at->num_pages)
+            at->order++;
+    }
     at->flags.zeroed = rnd(4) != 0;
     at->flags.node = rnd(4) == 0;
     at->page_table = calloc(at->num_pages, sizeof(*at->page_table));
@@ -1009,6 +1033,7 @@ run_seed(unsigned int seed, unsigned long steps)
         host_cma_fail = rnd(10) == 0 ? (int)rnd(2) : -1;
         host_xa_fail = rnd(20) == 0 ? 0 : -1;
         host_uc_fail = uc_fail_rate && rnd(uc_fail_rate) == 0;
+        os_alloc_fail = rnd(6) == 0;
 
         if (r < 30)
             do_alloc();
@@ -1041,6 +1066,7 @@ run_seed(unsigned int seed, unsigned long steps)
         host_cma_fail = -1;
         host_xa_fail = -1;
         host_uc_fail = 0;
+        os_alloc_fail = 0;
         check_state();
     }
 

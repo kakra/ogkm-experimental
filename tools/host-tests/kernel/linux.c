@@ -398,8 +398,9 @@ set_range(unsigned long addr, int numpages, int uc)
 
     if (uc && host_uc_fail)
     {
-        // Fails half-way: the first page changed
-        set_type(page, 1, 1);
+        // Fails half-way: the first page of a longer range changed
+        if (numpages > 1)
+            set_type(page, 1, 1);
         return -12;
     }
     set_type(page, numpages, uc);
