@@ -22,6 +22,7 @@ driver code it needs:
 //@ cflags <flag>...
 //@ args <arg>...
 //@ mutant <name> <path> "<from>" "<to>"
+//@ hook <name> <path> "<from>" "<to>"
 ```
 
 Driver files are compiled unchanged against the headers of the driver tree.
@@ -35,7 +36,10 @@ code that cannot be compiled as a unit.
 UndefinedBehaviorSanitizer; a test passes with exit code 0. Then it builds
 every mutant: a small, deliberate break of the driver code that the test is
 written to see. A mutant that does not make the test fail is reported as a
-failure, because it means the test cannot see that bug.
+failure, because it means the test cannot see that bug. A hook is a
+switch the test puts into the driver code in every build, such as a way to
+turn one skip off in one of two systems it compares; the test learns from
+`HOST_HOOK_<NAME>` whether the text was found.
 
 `host_case()` runs each case of a test in a forked child, so one failing case
 does not hide the others.

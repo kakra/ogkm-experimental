@@ -16,6 +16,11 @@ names the driver code it needs, in lines starting with //@:
                                  a break of the driver code the test must
                                  catch: <from> occurs exactly once in <path>
                                  and is replaced by <to> (C escapes allowed)
+  //@ hook <name> <path> "<from>" "<to>"
+                                 a switch the test puts into the driver code,
+                                 in every build: <from> is replaced by <to>
+                                 if it occurs exactly once, and the test is
+                                 built with HOST_HOOK_<NAME>=1, else =0
 
 Paths are relative to the driver tree. Every test is built with each
 compiler under AddressSanitizer and UndefinedBehaviorSanitizer and must exit
@@ -69,6 +74,7 @@ class Test:
         self.name = str(path.relative_to(HERE).with_suffix(""))
         self.requires, self.units, self.locals = [], [], []
         self.extracts, self.cflags, self.args, self.mutants = [], [], [], []
+        self.hooks = []
         for line in path.read_text().splitlines():
             if not line.startswith("//@ "):
                 continue
@@ -86,6 +92,8 @@ class Test:
                 self.cflags.extend(rest)
             elif kind == "args":
                 self.args.extend(rest)
+            elif kind == "hook":
+                self.hooks.append((rest[0], rest[1], unescape(rest[2]), unescape(rest[3])))
             elif kind == "mutant":
                 self.mutants.append((rest[0], rest[1], unescape(rest[2]), unescape(rest[3])))
             else:
@@ -119,6 +127,17 @@ def build(test, cc, src, bdir, mutant=None):
     for rel in test.driver_files():
         texts[rel] = (src / rel).read_text(encoding="utf-8", errors="surrogateescape")
     sources = {rel: src / rel for rel in test.units}
+    changed = set()
+    defines = []
+
+    for hname, hrel, hfrom, hto in test.hooks:
+        if hrel not in texts:
+            raise RuntimeError("hook %s: %s is not a unit or extract of the test" % (hname, hrel))
+        found = texts[hrel].count(hfrom) == 1
+        if found:
+            texts[hrel] = texts[hrel].replace(hfrom, hto)
+            changed.add(hrel)
+        defines.append("-DHOST_HOOK_%s=%d" % (re.sub(r"\W", "_", hname).upper(), found))
 
     if mutant is not None:
         mname, mrel, mfrom, mto = mutant
@@ -129,11 +148,13 @@ def build(test, cc, src, bdir, mutant=None):
             raise RuntimeError("mutant %s: the text occurs %d times in %s, expected once"
                                % (mname, count, mrel))
         texts[mrel] = texts[mrel].replace(mfrom, mto)
-        if mrel in sources:
-            copy = bdir / "mutated" / mrel
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            copy.write_text(texts[mrel], encoding="utf-8", errors="surrogateescape")
-            sources[mrel] = copy
+        changed.add(mrel)
+
+    for rel in changed & set(sources):
+        copy = bdir / "changed" / rel
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_text(texts[rel], encoding="utf-8", errors="surrogateescape")
+        sources[rel] = copy
 
     gen = bdir / "gen"
     gen.mkdir(exist_ok=True)
@@ -143,7 +164,7 @@ def build(test, cc, src, bdir, mutant=None):
 
     incs = ["-I" + str(HERE / "shim" / "include"), "-I" + str(HERE), "-I" + str(gen)]
     incs += ["-I" + str(src / d) for d in INCLUDE_DIRS]
-    flags = CFLAGS + test.cflags
+    flags = CFLAGS + test.cflags + defines
     if "clang" in Path(cc).name:
         flags = flags + ["-Wno-unknown-warning-option"]
 
