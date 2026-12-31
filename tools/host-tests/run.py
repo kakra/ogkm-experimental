@@ -4,6 +4,8 @@
 Each test is a C file in a subdirectory of tools/host-tests whose header
 names the driver code it needs, in lines starting with //@:
 
+  //@ covers "<title>"           a patch of the series the test is for, by
+                                 its title (subject without [PATCH])
   //@ requires <path> "<text>"   skip the test unless the driver file has text
   //@ unit <path>                compile a whole driver file as its own object
   //@ local <path>               compile a helper of tools/host-tests
@@ -22,13 +24,16 @@ names the driver code it needs, in lines starting with //@:
                                  if it occurs exactly once, and the test is
                                  built with HOST_HOOK_<NAME>=1, else =0
 
-Paths are relative to the driver tree. Every test is built with each
+Paths are relative to the driver tree. With --series DIR (the exported
+patches of a release), every title a test covers must be the subject of a
+patch there, and a test whose patches are all there must not be skipped:
+a missing title or a missing text is a failure then. Every test is built with each
 compiler under AddressSanitizer and UndefinedBehaviorSanitizer and must exit
 with 0. Then every mutant is built and run, and must make the test fail:
 this is the evidence that the test can see the bug it is written for.
 
 usage: run.py [--cc gcc] [--cc clang] [--only NAME] [--no-mutants]
-              [--build DIR] DRIVER_TREE
+              [--build DIR] [--series DIR] DRIVER_TREE
 """
 
 import argparse
@@ -74,13 +79,15 @@ class Test:
         self.name = str(path.relative_to(HERE).with_suffix(""))
         self.requires, self.units, self.locals = [], [], []
         self.extracts, self.cflags, self.args, self.mutants = [], [], [], []
-        self.hooks = []
+        self.hooks, self.covers = [], []
         for line in path.read_text().splitlines():
             if not line.startswith("//@ "):
                 continue
             words = shlex.split(line[4:])
             kind, rest = words[0], words[1:]
-            if kind == "requires":
+            if kind == "covers":
+                self.covers.append(rest[0])
+            elif kind == "requires":
                 self.requires.append((rest[0], unescape(rest[1])))
             elif kind == "unit":
                 self.units.append(rest[0])
@@ -105,6 +112,28 @@ class Test:
 
 def unescape(s):
     return s.encode("latin-1", "backslashreplace").decode("unicode_escape")
+
+
+def series_titles(sdir):
+    """The subjects of the patches in sdir, without the [PATCH ...] tag."""
+    titles = set()
+    for path in sorted(sdir.glob("*.patch")):
+        subject = None
+        for line in path.read_text(errors="replace").splitlines():
+            if subject is not None:
+                if line.startswith((" ", "\t")):
+                    subject += " " + line.strip()
+                    continue
+                break
+            if line.startswith("Subject: "):
+                subject = line[len("Subject: "):].strip()
+            elif line == "":
+                break
+        if subject is not None:
+            titles.add(re.sub(r"^\[PATCH[^]]*\]\s*", "", subject))
+    if not titles:
+        raise SystemExit("%s: no patches found" % sdir)
+    return titles
 
 
 def find_tests(only):
@@ -209,6 +238,8 @@ def main():
     ap.add_argument("--no-mutants", action="store_true", help="skip the mutant runs")
     ap.add_argument("--build", type=Path, default=None,
                     help="build directory (default: <repo>/build/host-tests)")
+    ap.add_argument("--series", type=Path, default=None,
+                    help="exported patches of the release: check the titles the tests cover")
     ap.add_argument("-v", "--verbose", action="store_true", help="print the output of passing runs")
     opts = ap.parse_args()
 
@@ -218,11 +249,25 @@ def main():
     ccs = opts.cc or ["gcc", "clang"]
     broot = opts.build or (HERE.parent.parent / "build" / "host-tests")
 
+    titles = series_titles(opts.series) if opts.series else None
+
     failed = []
     for test in find_tests(opts.only):
+        if titles is not None:
+            gone = [c for c in test.covers if c not in titles]
+            if gone:
+                print("FAIL  %s covers patches not in the series: %s"
+                      % (test.name, "; ".join(gone)))
+                failed.append(test.name)
+                continue
         missing = [r for r, t in test.requires if t not in (src / r).read_text(errors="replace")]
         if missing:
-            print("skip  %s (driver lacks what it tests: %s)" % (test.name, ", ".join(missing)))
+            if titles is not None and test.covers:
+                print("FAIL  %s: its patches are in the series, but the driver lacks what it "
+                      "tests: %s" % (test.name, ", ".join(missing)))
+                failed.append(test.name)
+            else:
+                print("skip  %s (driver lacks what it tests: %s)" % (test.name, ", ".join(missing)))
             continue
         for cc in ccs:
             label = "%s [%s]" % (test.name, cc)

@@ -19,6 +19,9 @@
  *
  * SPDX-License-Identifier: MIT
  */
+//@ covers "nvidia: skip the last scrubber wait of a failed PMA allocation"
+//@ covers "nvidia: skip the scrubber wait of a PMA allocation that cannot gain"
+//@ covers "nvidia: skip the scrubber wait that cannot complete a run"
 //@ requires src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c "NV_PMA_CHEAP_SCRUB1_SKIPPED_IDLE"
 //@ unit src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
 //@ unit src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_util.c

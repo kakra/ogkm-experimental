@@ -15,6 +15,7 @@ A test is a C file in a subdirectory (`pma/`, ...). Its header names the
 driver code it needs:
 
 ```c
+//@ covers "<title>"
 //@ requires <path> "<text>"   skip unless the driver file contains <text>
 //@ unit <path>                compile a whole driver file as its own object
 //@ local <path>               compile a helper of tools/host-tests
@@ -40,6 +41,12 @@ failure, because it means the test cannot see that bug. A hook is a
 switch the test puts into the driver code in every build, such as a way to
 turn one skip off in one of two systems it compares; the test learns from
 `HOST_HOOK_<NAME>` whether the text was found.
+
+`covers` names a patch of the series the test is for, by its title: titles
+survive a rebase, hashes and numbers do not. Given the exported patches with
+`--series`, the runner fails a test that covers a title the series does not
+have, so a renamed or dropped patch does not leave its test running into
+nothing, and a test whose patches are all there may not be skipped.
 
 `host_case()` runs each case of a test in a forked child, so one failing case
 does not hide the others.
@@ -67,8 +74,16 @@ tools/host-tests/run.py build/tree
 ```
 
 The workflow `.github/workflows/host-tests.yml` does the same on every push
-that changes the series or the tests, with gcc and clang. A test whose code is
-not in the exported series is skipped.
+that changes the series or the tests, with gcc and clang, and checks the
+titles the tests cover against the exported series.
+
+## Where tests go
+
+A test lives here, not in the driver branch, so that the exported series
+stays free of it for everyone who takes the patches. A new test, or a change
+of a test, goes into the same commit as the export that brings the patch it
+covers, and names that patch with `covers`. Each state of the repository is
+then checkable on its own.
 
 ## Tests
 

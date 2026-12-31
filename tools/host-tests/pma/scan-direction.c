@@ -19,6 +19,8 @@
  *
  * SPDX-License-Identifier: MIT
  */
+//@ covers "nvidia: skip the scrubber wait that cannot complete a run"
+//@ covers "nvidia: optionally place large contiguous allocations from the top"
 //@ requires src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c "pmaRegmapSetScanIgnoreMask"
 //@ unit src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
 //@ mutant bottom-ignores-mask src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c "(pRegmap->scanIgnoreMask & NVBIT(i)))\n        {\n            continue;\n        }\n\n        while (latestFree[i] < (frameBaseIdx + numFrames))" "(0))\n        {\n            continue;\n        }\n\n        while (latestFree[i] < (frameBaseIdx + numFrames))"

@@ -48,6 +48,8 @@ jobs:
         env:
           CC: ${{ matrix.cc }}
         run: |
+          branch=$(git config -f .gitmodules submodule.driver.branch)
+          release=${branch#ogkm/}
           "$CC" --version | head -1
-          python3 tools/host-tests/run.py --cc "$CC" \
+          python3 tools/host-tests/run.py --cc "$CC" --series "patches/$release" \
             --build "$RUNNER_TEMP/build" "$RUNNER_TEMP/tree"
