@@ -58,3 +58,8 @@ directory given with `--build`. `-v` prints the output of passing tests too.
 
 | Test | Code under test |
 |---|---|
+| `pma/neg-cache` | Cache of failed PMA allocations: a request is only rejected without a scan if the same scan would fail. Directed cases plus a twin comparison of random sequences (one system with the cache, one with the cache invalidated before every request), with frees and scrub completions injected at every release of the PMA lock. |
+
+The PMA tests share `pma/env.c`: a PMA instance on a fake region of 64 KiB
+frames, a scrubber model (FIFO, completed on demand or immediately) and an
+eviction model.
