@@ -10,6 +10,10 @@
  *    even with nothing to scrub; skipping that retry failed it.
  * 2  retry-after-scrub: a contiguous run that needs frames still being
  *    scrubbed is found by the retry after the wait.
+ * 3  free-before-wait: a run freed by another thread after the failed scan,
+ *    while the allocation drops the PMA lock to wait, and handed to the
+ *    scrubber, is found after the wait. The check before the wait ("nvidia:
+ *    skip the scrubber wait that cannot complete a run") saw it allocated.
  *
  * usage: scrub-wait   (exit 0 = all checks pass)
  *
@@ -24,6 +28,8 @@
 //@ mutant no-wait-at-all src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c "status = scrubCheckAndWaitForSize(pPma->pScrubObj, numPagesLeftToAllocate," "status = NV_ERR_NO_MEMORY; count = 0; if (0) scrubCheckAndWaitForSize(pPma->pScrubObj, numPagesLeftToAllocate,"
 #include <stdio.h>
 #include <stdlib.h>
+
+#include <string.h>
 
 #include "host_case.h"
 #include "pma/env.h"
@@ -107,6 +113,42 @@ case_retry_after_scrub(void *arg)
     printf("ok retry-after-scrub\n");
 }
 
+static NvU64 freePages[4];
+
+static void
+free_run(PmaSys *s, void *arg)
+{
+    (void)arg;
+    env_free(s, freePages, 4, FRAME, 0);
+}
+
+static void
+case_free_before_wait(void *arg)
+{
+    PmaSys s;
+    NvU64 pages[16], run[4];
+
+    (void)arg;
+    /*
+     * All frames allocated, frame 12 being scrubbed: no run of 4 even with
+     * it. After the scan fails, at the first release of the PMA lock,
+     * frames 4-7 are freed and handed to the scrubber.
+     */
+    env_create(&s, "free-before-wait", 16, NV_TRUE);
+    fill(&s, 16, pages);
+    env_free(&s, &pages[12], 1, FRAME, 0);
+    memcpy(freePages, &pages[4], sizeof(freePages));
+    env_inject(&s, 1, free_run, NULL);
+
+    CHECK(env_alloc(&s, 100, 4, FRAME, PMA_ALLOCATE_CONTIGUOUS | PMA_ALLOCATE_PINNED,
+                    0, run) == NV_OK,
+          "run freed before the wait not found (free injected: %d)", s.injected);
+    CHECK(s.injected, "the free was not injected during the allocation");
+    CHECK(run[0] == 4 * FRAME, "run at 0x%llx", (unsigned long long)run[0]);
+    env_destroy(&s);
+    printf("ok free-before-wait\n");
+}
+
 int
 main(void)
 {
@@ -114,5 +156,6 @@ main(void)
 
     failed |= host_case("partial", case_partial, NULL);
     failed |= host_case("retry-after-scrub", case_retry_after_scrub, NULL);
+    failed |= host_case("free-before-wait", case_free_before_wait, NULL);
     return failed;
 }
