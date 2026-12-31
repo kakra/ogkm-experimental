@@ -134,6 +134,7 @@ void Recorder::openVidmem(const std::string &procDir)
     for (const auto &g : m_gpus)
         g->openVidmem(procDir);
     m_contigFail.open(procDir + "/pma_contig_fail");
+    m_pmaLatency.open(procDir + "/pma_latency");
 }
 
 void Recorder::sampleSlow(int64_t now, int64_t interval)
@@ -142,6 +143,7 @@ void Recorder::sampleSlow(int64_t now, int64_t interval)
         g->sampleLink(now, interval);
         g->sampleVidmem(now, interval);
     }
+    m_pmaLatency.sample(now);
     m_frames.scan(now);
 }
 

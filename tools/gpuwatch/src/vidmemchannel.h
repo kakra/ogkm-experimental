@@ -5,6 +5,7 @@
 #include "vidmemmap.h"
 
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <string>
 #include <vector>
@@ -81,4 +82,27 @@ private:
     bool m_available = false, m_haveLast = false;
     std::map<std::string, uint64_t> m_values;
     SeriesStore m_frag;
+};
+
+// /proc/driver/nvidia/pma_latency of the ogkm series, for all GPUs: how
+// long PMA's allocations waited, per phase and time bucket. Kept for the
+// last minutes, so that a view shows what happened in a window rather
+// than the sums since the module was loaded.
+class PmaLatency
+{
+public:
+    // false without the file or in another version.
+    bool open(const std::string &path);
+    bool available() const { return m_available; }
+    void sample(int64_t now_ns);
+    // The latest read, the sums since the module was loaded.
+    const vidmem::Latency &latest() const;
+    // The counts of the last window_ns, from the oldest read in it on:
+    // since a module reload at most. Not ok before two reads.
+    vidmem::Latency window(int64_t window_ns) const;
+
+private:
+    std::string m_path;
+    bool m_available = false;
+    std::deque<std::pair<int64_t, vidmem::Latency>> m_reads;
 };

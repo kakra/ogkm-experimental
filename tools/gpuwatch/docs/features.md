@@ -201,7 +201,12 @@
   histogram gives the MiB free in runs of each power-of-two size from
   64 KiB to 1 GiB and more, with dashed lines at the last and the
   largest refused request; the tooltip over a bar gives the number of
-  runs. Below the map, a small chart of the free memory and the largest
+  runs. With `pma_latency` of the driver, a second histogram beside it
+  gives how long PMA's allocations waited in the last minute, from below
+  1 µs to 16 ms and more on a log scale: a bar each for the allocations
+  that succeeded, those refused, and those that waited for the scrubber
+  to clear freed memory. The tooltip over a group gives the counts of
+  every phase, the lock, the search and the scrubber. Below the map, a small chart of the free memory and the largest
   free run over time with the page's state strip and table. Besides the
   fragmentation, the strip marks the video memory allocations the driver
   refused for lack of memory (vidmem_alloc_fail) and the GEM buffers

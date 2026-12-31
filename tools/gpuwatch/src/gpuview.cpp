@@ -2570,10 +2570,21 @@ void GpuView::buildVramMapPage()
         m_vramMapTiles.back()->setWarnColor(Category::Warn);
         flow->addWidget(m_vramMapTiles.back());
     }
-    // Beside the figures, as wide as is left: the free runs by size.
+    // Beside the figures, as wide as is left: the free runs by size and,
+    // with pma_latency, how long allocations waited.
     m_runHistogram = new RunHistogram(*vidmem, contig);
     m_runHistogram->setFixedHeight(m_vramMapTiles.front()->sizeHint().height());
-    auto *row = new TilesRow(tiles, m_runHistogram, m_vramMapPage);
+    auto *wide = new QWidget;
+    auto *wideBox = new QHBoxLayout(wide);
+    wideBox->setContentsMargins(0, 0, 0, 0);
+    wideBox->setSpacing(8);
+    wideBox->addWidget(m_runHistogram, 1);
+    if (m_recorder->pmaLatency().available()) {
+        m_latencyHistogram = new LatencyHistogram(m_recorder->pmaLatency());
+        m_latencyHistogram->setFixedHeight(m_vramMapTiles.front()->sizeHint().height());
+        wideBox->addWidget(m_latencyHistogram, 1);
+    }
+    auto *row = new TilesRow(tiles, wide, m_vramMapPage);
     auto *rowBox = new QVBoxLayout;
     rowBox->setContentsMargins(20, 12, 20, 0);
     rowBox->addWidget(row);
@@ -2624,6 +2635,8 @@ void GpuView::sampleVramMap(int64_t now)
     }
     m_vramMap->refresh(refused);
     m_runHistogram->refresh();
+    if (m_latencyHistogram)
+        m_latencyHistogram->refresh();
     if (m_vramMapTiles.size() < 4)
         return;
     if (!vidmem->ok() && !vidmem->snapshotNs()) {

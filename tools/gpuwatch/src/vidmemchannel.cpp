@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <fcntl.h>
+#include <iterator>
 #include <unistd.h>
 
 namespace {
@@ -129,4 +130,62 @@ void ContigFail::sample(int64_t now, int64_t interval)
     m_frag.add(now, m_haveLast && cur >= last ? double(cur - last) : 0.0, interval);
     m_values = std::move(values);
     m_haveLast = true;
+}
+
+bool PmaLatency::open(const std::string &path)
+{
+    m_path = path;
+    m_reads.clear();
+    std::string text, error;
+    m_available = readAll(path, text, error) && vidmem::parseLatency(text).ok;
+    return m_available;
+}
+
+const vidmem::Latency &PmaLatency::latest() const
+{
+    static const vidmem::Latency none;
+    return m_reads.empty() ? none : m_reads.back().second;
+}
+
+void PmaLatency::sample(int64_t now)
+{
+    if (!m_available)
+        return;
+    std::string text, error;
+    vidmem::Latency read;
+    if (readAll(m_path, text, error))
+        read = vidmem::parseLatency(text);
+    if (!read.ok)
+        return;
+    // A reloaded module counts from 0 again: the older reads say nothing.
+    if (!m_reads.empty()) {
+        const vidmem::Latency &last = m_reads.back().second;
+        bool fewer = last.bounds != read.bounds;
+        for (const auto &[key, counts] : read.rows) {
+            const auto it = last.rows.find(key);
+            for (size_t i = 0; !fewer && it != last.rows.end() && i < counts.size(); ++i)
+                fewer = counts[i] < it->second[i];
+        }
+        if (fewer)
+            m_reads.clear();
+    }
+    m_reads.emplace_back(now, std::move(read));
+    // Ten minutes are enough for any window a view asks for.
+    constexpr int64_t kKeep = 600'000'000'000LL;
+    while (m_reads.size() > 2 && m_reads.front().first < now - kKeep)
+        m_reads.pop_front();
+}
+
+vidmem::Latency PmaLatency::window(int64_t window) const
+{
+    if (m_reads.size() < 2)
+        return vidmem::Latency();
+    const int64_t now = m_reads.back().first;
+    // The oldest read at most window_ns before the latest.
+    auto from = m_reads.begin();
+    while (std::next(from) != m_reads.end() && from->first < now - window)
+        ++from;
+    if (std::next(from) == m_reads.end())
+        --from;
+    return vidmem::difference(m_reads.back().second, from->second);
 }

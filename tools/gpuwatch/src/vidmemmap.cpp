@@ -131,6 +131,71 @@ std::map<std::string, uint64_t> parseContigFail(const std::string &text)
     return out;
 }
 
+std::vector<uint64_t> Latency::row(const std::string &name) const
+{
+    const auto it = rows.find(name);
+    return it != rows.end() ? it->second : std::vector<uint64_t>(buckets(), 0);
+}
+
+Latency parseLatency(const std::string &text)
+{
+    Latency out;
+    bool version = false;
+    std::istringstream lines(text);
+    std::string line;
+    std::vector<std::pair<std::string, std::vector<uint64_t>>> rows;
+    while (std::getline(lines, line)) {
+        std::istringstream in(line);
+        std::string key, value;
+        if (!(in >> key))
+            continue;
+        std::vector<uint64_t> numbers;
+        uint64_t n = 0;
+        bool good = true;
+        while (in >> value) {
+            if (!toU64(value, n)) {
+                good = false;
+                break;
+            }
+            numbers.push_back(n);
+        }
+        if (!good)
+            continue;
+        if (key == "version")
+            version = numbers.size() == 1 && numbers[0] == 1;
+        else if (key == "bounds_ns")
+            out.bounds = numbers;
+        else
+            rows.emplace_back(key, std::move(numbers));
+    }
+    if (!version || out.bounds.empty())
+        return Latency();
+    for (auto &[key, numbers] : rows) {
+        if (numbers.size() == out.buckets())
+            out.rows[key] = std::move(numbers);
+    }
+    out.ok = true;
+    return out;
+}
+
+Latency difference(const Latency &now, const Latency &before)
+{
+    if (!now.ok || !before.ok || now.bounds != before.bounds)
+        return now;
+    Latency out = now;
+    for (auto &[key, counts] : out.rows) {
+        const auto it = before.rows.find(key);
+        if (it == before.rows.end())
+            continue;
+        for (size_t i = 0; i < counts.size(); ++i) {
+            if (it->second[i] > counts[i])
+                return now;
+            counts[i] -= it->second[i];
+        }
+    }
+    return out;
+}
+
 std::vector<RegionMap> decode(const Layout &layout, const std::string &bitmap)
 {
     std::vector<RegionMap> maps;

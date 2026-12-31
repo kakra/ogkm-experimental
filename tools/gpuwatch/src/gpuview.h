@@ -45,6 +45,7 @@ class FrameClients;
 class GpuChannel;
 class KpiTile;
 class RunHistogram;
+class LatencyHistogram;
 class SizeHistogram;
 class VidmemMapWidget;
 class MainWindow;
@@ -384,6 +385,7 @@ private:
     SensorCard *m_vramMapCard = nullptr;
     VidmemMapWidget *m_vramMap = nullptr;
     RunHistogram *m_runHistogram = nullptr;
+    LatencyHistogram *m_latencyHistogram = nullptr;     // with pma_latency
     std::vector<KpiTile *> m_vramMapTiles;      // free, largest run, 2 MiB blocks, runs, failures
     QWidget *m_vramMapPage = nullptr;
     const SeriesStore *m_gpuView = nullptr;   // GPU time per frame, ms

@@ -445,6 +445,78 @@ void RunHistogram::refresh()
     setMarks(std::move(marks));
 }
 
+namespace {
+
+// A bound in ns as a short label: 1µ, 512µ, 1m, 16m (16.384 ms; the
+// tooltip has it exactly).
+QString shortTime(uint64_t ns)
+{
+    if (ns >= 1'000'000)
+        return QStringLiteral("%1m").arg(std::floor(double(ns) / 1e6), 0, 'f', 0);
+    if (ns >= 1'000)
+        return QStringLiteral("%1µ").arg(double(ns) / 1e3, 0, 'f', ns % 1'000 ? 1 : 0);
+    return QStringLiteral("%1n").arg(ns);
+}
+
+QString longTime(uint64_t ns)
+{
+    if (ns >= 1'000'000)
+        return QStringLiteral("%1 ms").arg(double(ns) / 1e6, 0, 'f', ns % 1'000'000 ? 3 : 0);
+    if (ns >= 1'000)
+        return QStringLiteral("%1 µs").arg(double(ns) / 1e3, 0, 'f', ns % 1'000 ? 1 : 0);
+    return QStringLiteral("%1 ns").arg(ns);
+}
+
+} // namespace
+
+LatencyHistogram::LatencyHistogram(const PmaLatency &latency, QWidget *parent)
+    : SizeHistogram(parent)
+    , m_latency(latency)
+{
+    setTitle(tr("VRAM allocation waits, last minute (log scale)"), tr("allocations"));
+    setSeries({{tr("allocated"), Category::Good}, {tr("refused"), Category::EventFailure},
+               {tr("scrub wait"), Category::Waiting}},
+              true);
+}
+
+void LatencyHistogram::refresh()
+{
+    const vidmem::Latency l = m_latency.window(kWindowNs);
+    std::vector<Bucket> buckets;
+    if (!l.ok) {
+        setBuckets(std::move(buckets));
+        return;
+    }
+    const auto ok = l.row("total_ok"), fail = l.row("total_fail");
+    const auto scrubOk = l.row("scrub_ok"), scrubFail = l.row("scrub_fail");
+    const auto lock = l.row("lock_wait"), scan = l.row("scan");
+    buckets.resize(l.buckets());
+    for (size_t k = 0; k < buckets.size(); ++k) {
+        Bucket &b = buckets[k];
+        const QString range = k == 0                  ? tr("below %1").arg(longTime(l.bounds[0]))
+                              : k == l.bounds.size() ? tr("%1 and more").arg(longTime(l.bounds[k - 1]))
+                                                     : tr("%1 to %2").arg(longTime(l.bounds[k - 1]),
+                                                                          longTime(l.bounds[k]));
+        b.label = k == 0 ? QStringLiteral("<") + shortTime(l.bounds[0])
+                         : shortTime(l.bounds[k - 1]) + (k == l.bounds.size() ? QStringLiteral("+") : QString());
+        b.range = range;
+        b.count = ok[k] + fail[k];
+        b.values = {double(ok[k]), double(fail[k]), double(scrubOk[k] + scrubFail[k])};
+        b.tip = tr("<b>Waits of %1</b>, last minute<br>"
+                   "whole allocation: %2 allocated, %3 refused<br>"
+                   "waiting for the scrubber: %4 then allocated, %5 then refused<br>"
+                   "waiting for the lock: %6<br>searching for free memory: %7")
+                    .arg(range)
+                    .arg(ok[k])
+                    .arg(fail[k])
+                    .arg(scrubOk[k])
+                    .arg(scrubFail[k])
+                    .arg(lock[k])
+                    .arg(scan[k]);
+    }
+    setBuckets(std::move(buckets));
+}
+
 TilesRow::TilesRow(QWidget *tiles, QWidget *wide, QWidget *parent)
     : QWidget(parent)
     , m_tiles(tiles)

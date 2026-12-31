@@ -10,6 +10,7 @@
 #include <QToolTip>
 
 #include <algorithm>
+#include <cmath>
 
 QString formatBytes(double bytes)
 {
@@ -50,6 +51,13 @@ void SizeHistogram::setBuckets(std::vector<Bucket> buckets)
 void SizeHistogram::setMarks(std::vector<Mark> marks)
 {
     m_marks = std::move(marks);
+    update();
+}
+
+void SizeHistogram::setSeries(std::vector<Series> series, bool logScale)
+{
+    m_series = std::move(series);
+    m_log = logScale;
     update();
 }
 
@@ -94,22 +102,55 @@ void SizeHistogram::paintEvent(QPaintEvent *)
     p.setPen(theme.muted);
     p.drawText(top, Qt::AlignLeft | Qt::AlignVCenter, m_title);
 
+    // A bar's height: linear, or log10(1 + value) for values far apart.
+    auto scaled = [this](double v) { return m_log ? std::log10(1 + std::max(v, 0.0)) : v; };
     double most = 0;
-    for (const Bucket &b : m_buckets)
-        most = std::max(most, b.bytes);
+    for (const Bucket &b : m_buckets) {
+        if (m_series.empty())
+            most = std::max(most, b.bytes);
+        for (double v : b.values)
+            most = std::max(most, scaled(v));
+    }
     const double bw = plot.width() / count();
-    const QColor bar = theme.color(Category::MemFree);
     p.setPen(QPen(theme.grid, 1));
     p.drawLine(QPointF(plot.left(), plot.bottom() + 0.5), QPointF(plot.right(), plot.bottom() + 0.5));
     for (size_t i = 0; i < m_buckets.size(); ++i) {
         const double x = plot.left() + double(i) * bw;
-        if (m_buckets[i].count && most > 0) {
-            // At least a sliver for a size with pieces, so it shows.
-            const double h = std::max(1.5, plot.height() * m_buckets[i].bytes / most);
-            p.fillRect(QRectF(x + bw * 0.15, plot.bottom() - h, bw * 0.7, h), bar);
+        const Bucket &b = m_buckets[i];
+        if (m_series.empty()) {
+            if (b.count && most > 0) {
+                // At least a sliver for a size with pieces, so it shows.
+                const double h = std::max(1.5, plot.height() * b.bytes / most);
+                p.fillRect(QRectF(x + bw * 0.15, plot.bottom() - h, bw * 0.7, h), theme.color(Category::MemFree));
+            }
+        } else {
+            // A group of thin bars in 70 % of the class's width.
+            const double each = bw * 0.7 / double(m_series.size());
+            for (size_t k = 0; k < m_series.size() && k < b.values.size(); ++k) {
+                if (b.values[k] <= 0 || most <= 0)
+                    continue;
+                const double h = std::max(1.5, plot.height() * scaled(b.values[k]) / most);
+                p.fillRect(QRectF(x + bw * 0.15 + double(k) * each, plot.bottom() - h, std::max(1.0, each - 1), h),
+                           theme.color(m_series[k].color));
+            }
         }
         p.setPen(theme.muted);
-        p.drawText(QRectF(x, plot.bottom() + 2, bw, fm.height()), Qt::AlignCenter, m_buckets[i].label);
+        p.drawText(QRectF(x, plot.bottom() + 2, bw, fm.height()), Qt::AlignCenter, b.label);
+    }
+
+    // The series' key, right in the top line.
+    if (!m_series.empty()) {
+        const int box = fm.ascent() - 2;
+        double right = top.right();
+        for (auto it = m_series.rbegin(); it != m_series.rend(); ++it) {
+            const double w = fm.horizontalAdvance(it->name);
+            p.setPen(theme.muted);
+            p.drawText(QRectF(right - w, top.top(), w, top.height()), Qt::AlignRight | Qt::AlignVCenter, it->name);
+            p.fillRect(QRectF(right - w - 4 - box, top.top() + (top.height() - box) / 2.0, box, box),
+                       theme.color(it->color));
+            right -= w + 4 + box + 14;
+        }
+        return;
     }
 
     // The marks, on the same log scale as the sizes.
@@ -143,6 +184,10 @@ bool SizeHistogram::event(QEvent *e)
             return true;
         }
         const Bucket &b = m_buckets[size_t(i)];
+        if (!b.tip.isEmpty()) {
+            QToolTip::showText(help->globalPos(), b.tip, this);
+            return true;
+        }
         const QString noun = m_pieces.left(1).toUpper() + m_pieces.mid(1);
         QString text = tr("<b>%1 of %2</b><br>%3 %4, %5 free")
                            .arg(noun, b.range)

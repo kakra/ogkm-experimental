@@ -12,6 +12,7 @@
 #include "vidmemmap.h"
 
 class ContigFail;
+class PmaLatency;
 class VidmemChannel;
 
 // The video memory map of one GPU as a grid, like a defragmenter shows
@@ -97,6 +98,23 @@ private:
     const VidmemChannel &m_channel;
     const ContigFail &m_contig;
     uint64_t m_generation = 0;
+};
+
+// How long PMA's allocations waited in the last minute, by time on a
+// log scale from below 1 µs to 16 ms and more (pma_latency of the ogkm
+// series): allocations that succeeded, that were refused, and the wait
+// for the scrubber within them. The tooltip over a group gives every
+// phase.
+class LatencyHistogram : public SizeHistogram
+{
+public:
+    explicit LatencyHistogram(const PmaLatency &latency, QWidget *parent = nullptr);
+    // Takes the window anew.
+    void refresh();
+    static constexpr int64_t kWindowNs = 60'000'000'000LL;
+
+private:
+    const PmaLatency &m_latency;
 };
 
 // The figures and the histogram of the VRAM map page: side by side where

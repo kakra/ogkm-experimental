@@ -65,6 +65,7 @@ public:
     // none until opened.
     void openVidmem(const std::string &procDir);
     const ContigFail &contigFail() const { return m_contigFail; }
+    const PmaLatency &pmaLatency() const { return m_pmaLatency; }
     const FrameRecorder &frames() const { return m_frames; }
     // The display outputs' modes and VRR state; read once start() was
     // called on it.
@@ -95,6 +96,7 @@ private:
     FrameRecorder m_frames;
     DriverCounters m_counters;
     ContigFail m_contigFail;
+    PmaLatency m_pmaLatency;
     // The driver's refused VRAM allocations (vram_pressure,
     // vidmem_alloc_fail) at the last sample, for the verdict.
     uint64_t m_vidmemFails = 0;

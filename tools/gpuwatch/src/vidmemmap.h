@@ -56,6 +56,28 @@ Stats parseStats(const std::string &text);
 // Empty if the text has no "count" line.
 std::map<std::string, uint64_t> parseContigFail(const std::string &text);
 
+// pma_latency: how long the driver's PMA allocations waited, as counts
+// per time bucket since the module was loaded. bounds are the upper
+// edges in ns: bucket 0 below bounds[0], bucket k from bounds[k-1] to
+// below bounds[k], the last one from the last bound on. A row per phase
+// (lock_wait, scan, scrub_ok, scrub_fail, total_ok, total_fail), read
+// by name; unknown rows and rows of another length are left out. ok
+// only for version 1 with bounds.
+struct Latency
+{
+    bool ok = false;
+    std::vector<uint64_t> bounds;
+    std::map<std::string, std::vector<uint64_t>> rows;
+    size_t buckets() const { return bounds.size() + 1; }
+    // The row by name, all zero if missing.
+    std::vector<uint64_t> row(const std::string &name) const;
+};
+Latency parseLatency(const std::string &text);
+// The counts of now less those of before, row by row: what happened in
+// between. If before is not ok, has other bounds or counted more (a
+// reloaded module), now itself.
+Latency difference(const Latency &now, const Latency &before);
+
 // The frames of one region: a byte of Plane bits per frame.
 struct RegionMap
 {

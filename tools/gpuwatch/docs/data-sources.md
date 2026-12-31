@@ -225,7 +225,15 @@ the free memory outside that run. On a 12 GiB card a read holds the
 driver's PMA spinlock for about 12 µs in all; reading and decoding take
 about 1 ms. `/proc/driver/nvidia/pma_contig_fail` is read with every
 sample for the contiguous allocations that fragmentation refused
-(`frag_fail`). Only layout version 1 is read.
+(`frag_fail`). `/proc/driver/nvidia/pma_latency` (version 1, all GPUs
+together) is read once a second: per phase of a PMA allocation (lock
+wait, search, scrub wait of allocations that succeeded or were refused,
+the whole allocation succeeded or refused) the counts per time bucket
+since the module was loaded, the buckets' bounds in `bounds_ns`. Rows
+are read by name, unknown ones and those of another length are left
+out; gpuwatch keeps ten minutes of reads and shows the differences over
+the last minute, starting again after a module reload. Only layout
+version 1 is read.
 
 The system's fans come from all hwmon devices besides the GPU's, such as
 the board's Super I/O chip (`nct6798`, `it87`). Their channels have no

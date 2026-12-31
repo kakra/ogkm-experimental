@@ -187,6 +187,32 @@ private slots:
         QVERIFY(changes(before, {}).empty());
     }
 
+    void parsesLatency()
+    {
+        const std::string text = "version 1\n"
+                                 "bounds_ns 1000 2000 4000\n"
+                                 "lock_wait 5 1 0 0\n"
+                                 "scrub_ok 0 0 2 7\n"
+                                 "total_fail 1 2\n"          // too short: left out
+                                 "future_row 1 2 3 4\n";
+        const Latency l = parseLatency(text);
+        QVERIFY(l.ok);
+        QCOMPARE(l.buckets(), size_t(4));
+        QCOMPARE(l.row("scrub_ok"), (std::vector<uint64_t>{0, 0, 2, 7}));
+        QCOMPARE(l.row("total_fail"), (std::vector<uint64_t>{0, 0, 0, 0}));
+        QCOMPARE(l.rows.size(), size_t(3));
+        QVERIFY(!parseLatency("version 2\nbounds_ns 1000\nscan 1 2\n").ok);
+        QVERIFY(!parseLatency("version 1\nscan 1 2\n").ok);
+
+        const Latency later = parseLatency("version 1\nbounds_ns 1000 2000 4000\nlock_wait 6 1 0 0\nscrub_ok 0 0 3 9\n");
+        const Latency d = difference(later, l);
+        QCOMPARE(d.row("lock_wait"), (std::vector<uint64_t>{1, 0, 0, 0}));
+        QCOMPARE(d.row("scrub_ok"), (std::vector<uint64_t>{0, 0, 1, 2}));
+        // A reloaded module: fewer than before, so the counts themselves.
+        const Latency reloaded = parseLatency("version 1\nbounds_ns 1000 2000 4000\nlock_wait 1 0 0 0\n");
+        QCOMPARE(difference(reloaded, l).row("lock_wait"), (std::vector<uint64_t>{1, 0, 0, 0}));
+    }
+
     void emptyMapIsNotFragmented()
     {
         Summary s;

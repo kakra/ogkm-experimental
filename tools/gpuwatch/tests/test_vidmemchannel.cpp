@@ -115,6 +115,35 @@ private slots:
         f.sample(4 * kSecond, kSecond);
         QVERIFY(f.fragStore().tier(0).back().empty());
     }
+
+    void keepsALatencyWindow()
+    {
+        QTemporaryDir dir;
+        const QString path = dir.filePath(QStringLiteral("pma_latency"));
+        PmaLatency l;
+        QVERIFY(!l.open(path.toStdString()));
+        auto write = [&](int a, int b) {
+            writeFile(path, QStringLiteral("version 1\nbounds_ns 1000\ntotal_ok %1 %2\n").arg(a).arg(b).toUtf8());
+        };
+        write(10, 1);
+        QVERIFY(l.open(path.toStdString()));
+        l.sample(kSecond);
+        QVERIFY(!l.window(60 * kSecond).ok);       // one read only
+        write(12, 1);
+        l.sample(2 * kSecond);
+        write(15, 3);
+        l.sample(3 * kSecond);
+        QCOMPARE(l.window(60 * kSecond).row("total_ok"), (std::vector<uint64_t>{5, 2}));
+        QCOMPARE(l.window(kSecond).row("total_ok"), (std::vector<uint64_t>{3, 2}));
+        QCOMPARE(l.latest().row("total_ok"), (std::vector<uint64_t>{15, 3}));
+        // A reloaded module: the window starts again.
+        write(1, 0);
+        l.sample(4 * kSecond);
+        QVERIFY(!l.window(60 * kSecond).ok);
+        write(2, 0);
+        l.sample(5 * kSecond);
+        QCOMPARE(l.window(60 * kSecond).row("total_ok"), (std::vector<uint64_t>{1, 0}));
+    }
 };
 
 QTEST_GUILESS_MAIN(TestVidmemChannel)
