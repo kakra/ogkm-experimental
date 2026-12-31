@@ -44,6 +44,8 @@ class FrameClient;
 class FrameClients;
 class GpuChannel;
 class KpiTile;
+class RunHistogram;
+class VidmemMapWidget;
 class MainWindow;
 class QComboBox;
 class StateStrip;
@@ -371,6 +373,15 @@ private:
     // The Frames page's card: frame time and GPU time, where the overview's
     // Frames card shows the frame rate and frame time.
     SensorCard *m_framesPageCard = nullptr;
+    // The VRAM map page (ogkm series): its hidden card for the detail
+    // view, the map, the histogram of free runs and its figures.
+    void buildVramMapPage();
+    void sampleVramMap(int64_t now);
+    SensorCard *m_vramMapCard = nullptr;
+    VidmemMapWidget *m_vramMap = nullptr;
+    RunHistogram *m_runHistogram = nullptr;
+    std::vector<KpiTile *> m_vramMapTiles;      // free, largest run, 2 MiB blocks, runs, failures
+    QWidget *m_vramMapPage = nullptr;
     const SeriesStore *m_gpuView = nullptr;   // GPU time per frame, ms
     const SeriesStore *m_fpsView = nullptr;
     const SeriesStore *m_frameTimeView = nullptr;

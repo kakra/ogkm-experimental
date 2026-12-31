@@ -79,6 +79,7 @@
 #include "seriesstore.h"
 #include "theme.h"
 #include "tintedicon.h"
+#include "vidmemview.h"
 
 namespace {
 
@@ -1146,6 +1147,8 @@ void GpuView::setShowAverage(bool on)
         card->chart()->setShowAverage(on);
     if (m_framesPageCard)
         m_framesPageCard->chart()->setShowAverage(on);
+    if (m_vramMapCard)
+        m_vramMapCard->chart()->setShowAverage(on);
     if (m_cpuPageCard)
         m_cpuPageCard->chart()->setShowAverage(on);
 }
@@ -1626,6 +1629,7 @@ void GpuView::buildDetails()
     }
 
     buildCpuPage();
+    buildVramMapPage();
 
     {
         std::vector<DetailView::Series> series = {
@@ -1872,6 +1876,8 @@ void GpuView::buildDetails()
     // An event strip under the video memory: a row per counter file of
     // the driver, VRAM pressure and Driver fixes, coloured by the most
     // severe counter that counted. None without the files.
+    if (auto *d = find(tr("VRAM map")))
+        addStrip(d, vramRows(true));
     if (auto *d = find(tr("Memory"))) {
         auto rows = eventRows(m_recorder->counters());
         for (StateStrip::Row &row : vramRows(true))
@@ -2472,6 +2478,162 @@ void GpuView::updateNvmlVideoClients()
     m_videoClients->setRows(table);
     if (!m_videoUncounted->text().isEmpty())
         m_videoUncounted->clear();
+}
+
+void GpuView::buildVramMapPage()
+{
+    const VidmemChannel *vidmem = m_channel->vidmem();
+    if (!vidmem)
+        return;
+    const ContigFail &contig = m_recorder->contigFail();
+    const double totalMiB = double(vidmem->layout().frameSize) * double(vidmem->stats().totalFrames) / (1024.0 * 1024.0);
+
+    // The free memory and its largest run over time, on one axis; hidden,
+    // the page's detail view mirrors it.
+    m_vramMapCard = new SensorCard(tr("VRAM map"), tr("vidmem_stats · vidmem_bitmap"), Category::Vram, this);
+    m_vramMapCard->hide();
+    m_vramMapCard->chart()->setShowAverage(m_showAverage);
+    m_vramMapCard->chart()->addSeries({&vidmem->freeStore(), Category::Vram, ChartSeries::Kind::Gauge, false});
+    m_vramMapCard->chart()->addSeries({&vidmem->largestStore(), Category::MemFree, ChartSeries::Kind::Gauge, false});
+    m_vramMapCard->chart()->setRange(0, totalMiB > 0 ? totalMiB : 0, tr("MiB"), true);
+    m_vramMapCard->reserveValueWidth(QStringLiteral("99999"));
+    m_vramMapCard->setSeriesKeys(tr("Free"), tr("Free video memory, from vidmem_stats"), tr("Largest free run"),
+                                 Category::MemFree,
+                                 tr("The largest run of free 64 KiB frames in the map: the largest contiguous "
+                                    "allocation that can still succeed"));
+
+    std::vector<DetailView::Series> series = {
+        {tr("Free VRAM"), &vidmem->freeStore(), tr("MiB"), 0, false, 1.0, QString(), trend::Direction::HigherBetter},
+        {tr("Largest free run"), &vidmem->largestStore(), tr("MiB"), 0, false, 1.0, QString(),
+         trend::Direction::HigherBetter},
+        {tr("Fragmentation"), &vidmem->fragmentationStore(), tr("%"), 0, false, 100.0, QString(),
+         trend::Direction::LowerBetter},
+    };
+    if (contig.available())
+        series.push_back({tr("Fragmentation failures"), &contig.fragStore(), tr("/s"), 2, true, 1.0, QString(),
+                          trend::Direction::LowerBetter});
+    auto *detail = new DetailView(m_vramMapCard, std::move(series), this);
+    detail->card()->chart()->setShowAverage(m_showAverage);
+    // The map takes the height; the chart under it is a small one, as tall
+    // as a chart wants by itself.
+    detail->card()->chart()->setFixedHeight(detail->card()->chart()->sizeHint().height());
+
+    m_vramMapPage = new QWidget(this);
+    auto *layout = new QVBoxLayout(m_vramMapPage);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    auto *tiles = new QWidget;
+    auto *flow = new FlowLayout(tiles, 8);
+    flow->setContentsMargins(0, 0, 0, 0);
+    const std::pair<QString, QString> figures[] = {
+        {tr("Free VRAM"), tr("Free video memory from the driver's own sums (vidmem_stats); below, the total.")},
+        {tr("Largest free run"),
+         tr("The largest run of free 64 KiB frames in the map: no contiguous allocation larger than this can "
+            "succeed now. Below, its share of the free memory.")},
+        {tr("Free 2 MiB blocks"),
+         tr("Blocks of 32 frames that are wholly free, counted from each region's start as the driver counts "
+            "them (vidmem_stats): room for 2 MiB pages.")},
+        {tr("Free runs"), tr("The number of runs of free frames the free memory is split into; below, how many "
+                             "of them are too small for a 2 MiB page.")},
+        {tr("Last refused"),
+         tr("The last contiguous allocation the driver refused (last_bytes of /proc/driver/nvidia/pma_contig_fail); "
+            "below, the largest free run at that time. Yellow while fragmentation refuses allocations although "
+            "enough memory is free in total (frag_fail).")},
+    };
+    for (const auto &[label, tip] : figures) {
+        if (label == tr("Last refused") && !contig.available())
+            continue;
+        m_vramMapTiles.push_back(new KpiTile(label, tip, tiles));
+        m_vramMapTiles.back()->setWarnColor(Category::Warn);
+        flow->addWidget(m_vramMapTiles.back());
+    }
+    // Beside the figures, as wide as is left: the free runs by size.
+    m_runHistogram = new RunHistogram(*vidmem, contig);
+    m_runHistogram->setFixedHeight(m_vramMapTiles.front()->sizeHint().height());
+    auto *row = new TilesRow(tiles, m_runHistogram, m_vramMapPage);
+    auto *rowBox = new QVBoxLayout;
+    rowBox->setContentsMargins(20, 12, 20, 0);
+    rowBox->addWidget(row);
+    layout->addLayout(rowBox);
+
+    // The map in a card of its own, under the figures.
+    auto *mapCard = new SensorCard(tr("Frames by state"), tr("vidmem_bitmap · 1 cell = 2 MiB (32 frames of 64 KiB)"),
+                                   Category::Vram, m_vramMapPage);
+    mapCard->chart()->hide();
+    mapCard->setValue(QString(), QString());
+    m_vramMap = new VidmemMapWidget(*vidmem, mapCard);
+    static_cast<QVBoxLayout *>(mapCard->layout())->addWidget(m_vramMap, 1);     // the spare height to the map
+    auto *mapBox = new QVBoxLayout;
+    mapBox->setContentsMargins(20, 12, 20, 0);
+    mapBox->addWidget(mapCard);
+    layout->addLayout(mapBox, 1);
+    layout->addWidget(detail);
+
+    auto *scroll = new QScrollArea(this);
+    scroll->setWidget(m_vramMapPage);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    queuePage(tr("VRAM map"), scroll, Category::Vram, detail);
+    m_details.push_back(detail);
+}
+
+void GpuView::sampleVramMap(int64_t now)
+{
+    const VidmemChannel *vidmem = m_channel->vidmem();
+    if (!vidmem || !m_vramMapCard)
+        return;
+    const vidmem::Summary &s = vidmem->summary();
+    const vidmem::Stats &stats = vidmem->stats();
+    const double frame = double(vidmem->layout().frameSize);
+    const double MiB = 1024.0 * 1024.0;
+    const double freeMiB = double(stats.freeFrames) * frame / MiB;
+    const double largestMiB = double(s.largestRun) * frame / MiB;
+    m_vramMapCard->setValue(vidmem->ok() ? number(freeMiB) : QStringLiteral("–"), tr("MiB"));
+    m_vramMapCard->setSecondValue(vidmem->ok() ? number(largestMiB, largestMiB < 10 ? 1 : 0) : QStringLiteral("–"),
+                                  tr("MiB"));
+    // The map, the histogram and the figures only while the page is in sight.
+    if (!m_vramMapPage || !m_vramMapPage->isVisible())
+        return;
+    m_vramMap->refresh();
+    m_runHistogram->refresh();
+    if (m_vramMapTiles.size() < 4)
+        return;
+    if (!vidmem->ok() && !vidmem->snapshotNs()) {
+        for (KpiTile *tile : m_vramMapTiles)
+            tile->setValue(QStringLiteral("–"), QString(), QString::fromStdString(vidmem->error()));
+        return;
+    }
+    const QString stale = vidmem->ok() ? QString() : tr("stale: %1").arg(QString::fromStdString(vidmem->error()));
+    m_vramMapTiles[0]->setValue(number(freeMiB), tr("MiB"),
+                                stale.isEmpty() ? tr("of %1 GiB").arg(number(double(stats.totalFrames) * frame / MiB / 1024, 1))
+                                                : stale);
+    m_vramMapTiles[1]->setValue(number(largestMiB, largestMiB < 10 ? 1 : 0), tr("MiB"),
+                                tr("%1 % of the free").arg(number(s.freeFrames ? 100.0 * double(s.largestRun) / double(s.freeFrames) : 0)));
+    m_vramMapTiles[2]->setValue(QString::number(stats.free2m), QString(), tr("of %1").arg(stats.total2m));
+    // Runs below 2 MiB (32 frames): buckets 0 to 4.
+    uint64_t small = 0;
+    for (size_t i = 0; i < s.bucketRuns.size() && i < 5; ++i)
+        small += s.bucketRuns[i];
+    m_vramMapTiles[3]->setValue(QString::number(s.runs), QString(),
+                                tr("%1 under 2 MiB").arg(small));
+    const ContigFail &contig = m_recorder->contigFail();
+    if (m_vramMapTiles.size() > 4 && contig.available()) {
+        const uint64_t frag = contig.value("frag_fail");
+        const uint64_t last = contig.value("last_bytes"), largest = contig.value("last_largest_free");
+        const bool any = contig.value("count") > 0;
+        m_vramMapTiles[4]->setValue(any ? number(double(last) / MiB, 1) : QStringLiteral("–"), any ? tr("MiB") : QString(),
+                                    any ? tr("free run %1 MiB").arg(number(double(largest) / MiB, 1)) : tr("none yet"));
+        m_vramMapTiles[4]->setDetails(
+            any ? tr("Since the driver was loaded: %1 contiguous allocations refused, %2 of them by fragmentation; "
+                     "the largest refused request was %3 MiB. At the last one %4 MiB were free.")
+                      .arg(contig.value("count"))
+                      .arg(frag)
+                      .arg(number(double(contig.value("max_bytes")) / MiB, 0),
+                           number(double(contig.value("last_free_bytes")) / MiB, 0))
+                : QString());
+        m_vramMapTiles[4]->setWarning(now, contig.fragStore().recentMean(now, 10'000'000'000LL) > 0);
+    }
 }
 
 QWidget *GpuView::buildVideoPage(DetailView *detail)
@@ -3947,6 +4109,7 @@ void GpuView::sample(int64_t now)
         update();
 
     sampleFrames(now);
+    sampleVramMap(now);
     if (const SeriesStore *gpu = gpuPowerStore())
         m_gpuEnergy.sample(*gpu);
     if (const SeriesStore *cpu = cpuPowerStore())
@@ -3992,6 +4155,8 @@ void GpuView::redraw()
         m_energyCard->chart()->setNow(now);
     if (m_framesPageCard)
         m_framesPageCard->chart()->setNow(now);
+    if (m_vramMapCard)
+        m_vramMapCard->chart()->setNow(now);
     for (SensorCard *card : {m_cpuPageCard, m_cpuPowerCard, m_cpuCoreCard, m_cpuMeanCard}) {
         if (card)
             card->chart()->setNow(now);

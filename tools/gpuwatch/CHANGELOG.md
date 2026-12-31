@@ -16,6 +16,10 @@ written, also covers everything gpuwatch had before.
   the Memory, Frames and Bottleneck pages show how split the free VRAM
   is, and the Memory page's strip marks the allocations that
   fragmentation refused. gpuwatch reads the map once a second.
+- A VRAM map page shows the video memory of the ogkm series in 2 MiB
+  blocks coloured by the state of their frames, the largest free run,
+  a histogram of the free runs by size with the sizes the driver
+  refused, and the free memory and largest free run over time.
 
 ## 2026-12-23
 

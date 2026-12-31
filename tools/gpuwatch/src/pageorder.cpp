@@ -12,7 +12,7 @@ const std::vector<std::vector<QString>> &groups()
     auto tr = [](const char *s) { return QCoreApplication::translate("GpuView", s); };
     static const std::vector<std::vector<QString>> order = {
         {tr("Overview"), tr("Bottleneck"), tr("Frames"), tr("Optimize")},
-        {tr("Utilization"), tr("Clocks"), tr("Power"), tr("Temperature"), tr("Fans"), tr("Memory"), tr("PCIe"),
+        {tr("Utilization"), tr("Clocks"), tr("Power"), tr("Temperature"), tr("Fans"), tr("Memory"), tr("VRAM map"), tr("PCIe"),
          tr("Video"), tr("Driver events")},
         {tr("CPU"), tr("Audio")},
     };

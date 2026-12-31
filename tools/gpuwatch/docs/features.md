@@ -177,6 +177,28 @@
   power, the CPU package (RAPL, where readable) and their sum, each over
   the last 10 s like the other figures of the page, as energy over the
   frames; a gap while no frames come.
+- **VRAM map.** With the video memory map of the ogkm series, a page
+  VRAM map after Memory shows the GPU's video memory like a
+  defragmenter shows a disk: a cell per 2 MiB block, coloured by the
+  state of its 64 KiB frames (pinned, unpinned and evictable, evicting
+  or scrubbing, blacklisted). The map takes the page's spare height, and
+  its cells are as large as width and height allow, with a power of two
+  of them to a row, so the rows' offsets stay round. A partly used block
+  is filled from the bottom by its share of used frames, so the gaps
+  stand out, and the largest free run is tinted. The tooltip over a cell
+  gives the block's addresses, its frames by state and the free run at
+  its first free frame. Above the map, figures give the free memory,
+  the largest free run, the free 2 MiB blocks, the number of free runs
+  and how many are under 2 MiB, and the last contiguous allocation the
+  driver refused with the largest free run at that time (its tooltip
+  has the totals). Beside them, or under them in a narrow window, a flat
+  histogram gives the MiB free in runs of each power-of-two size from
+  64 KiB to 1 GiB and more, with dashed lines at the last and the
+  largest refused request; the tooltip over a bar gives the number of
+  runs. Below the map, a small chart of the free memory and the largest
+  free run over time with the page's state strip and table. The map, histogram and
+  figures are drawn only while the page is in sight, from the snapshot
+  read once a second. Without the driver's files the page is left out.
 - **CPU.** The Temperature and Power cards show the CPU package next to
   the GPU, the Fans card the system's fans next to the GPU's. A CPU page
   charts the package temperature with the mean clock, the hottest core,
