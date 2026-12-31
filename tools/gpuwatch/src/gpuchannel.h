@@ -8,6 +8,7 @@
 #include "nvml.h"
 #include "pcilink.h"
 #include "videoranking.h"
+#include "vidmemchannel.h"
 
 #include <cstdint>
 #include <memory>
@@ -111,6 +112,12 @@ public:
     const PciLink &link() const { return m_link; }
     SeriesStore *linkStore() const { return m_linkStore.get(); }
 
+    // The video memory map of the ogkm series from the GPU's directory in
+    // procDir (normally /proc/driver/nvidia); null without one.
+    void openVidmem(const std::string &procDir);
+    const VidmemChannel *vidmem() const { return m_vidmem.available() ? &m_vidmem : nullptr; }
+    void sampleVidmem(int64_t now_ns, int64_t interval_ns) { m_vidmem.sample(now_ns, interval_ns); }
+
 private:
     void bind();
     void addReasons(int64_t t_ns, bool have, uint64_t bits, int64_t interval_ns);
@@ -145,6 +152,8 @@ private:
         double max = 255;
     };
     std::vector<Pwm> m_pwms;
+
+    VidmemChannel m_vidmem;
 
     bool m_hasLink = false;
     PciLink m_link;

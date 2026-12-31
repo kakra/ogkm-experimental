@@ -72,6 +72,7 @@ MainWindow::MainWindow(const Options &options, QWidget *parent)
     }
     GpuChannel *shown = openGpus();
     m_recorder->counters().open(m_options.procDir);
+    m_recorder->openVidmem(m_options.procDir);
 #ifdef GPUWATCH_PIPEWIRE
     m_pipewire = std::make_unique<PipeWireSource>(m_recorder->audio());
     m_pipewire->start();

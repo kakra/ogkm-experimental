@@ -48,6 +48,7 @@ void Recorder::sample(int64_t now, int64_t interval)
         g->sample(now, interval);
     m_cooling.sample(now, interval, m_cpu, m_fans, m_gpus);
     m_counters.sample(now, interval);
+    m_contigFail.sample(now, interval);
     m_audio.sample(now, interval);
     // The GPU the selected application renders on, as its layer reports;
     // else the busiest one, which is only sure to be it with one GPU.
@@ -128,10 +129,19 @@ const GpuChannel *Recorder::renderGpu(const FrameClient::Device &device) const
     return found;
 }
 
-void Recorder::sampleSlow(int64_t now, int64_t interval)
+void Recorder::openVidmem(const std::string &procDir)
 {
     for (const auto &g : m_gpus)
+        g->openVidmem(procDir);
+    m_contigFail.open(procDir + "/pma_contig_fail");
+}
+
+void Recorder::sampleSlow(int64_t now, int64_t interval)
+{
+    for (const auto &g : m_gpus) {
         g->sampleLink(now, interval);
+        g->sampleVidmem(now, interval);
+    }
     m_frames.scan(now);
 }
 

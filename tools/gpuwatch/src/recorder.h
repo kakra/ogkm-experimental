@@ -60,6 +60,11 @@ public:
     // The driver's counters; none until opened.
     DriverCounters &counters() { return m_counters; }
     const DriverCounters &counters() const { return m_counters; }
+    // The video memory maps of the GPUs and the failed contiguous VRAM
+    // allocations (ogkm series) in procDir, normally /proc/driver/nvidia;
+    // none until opened.
+    void openVidmem(const std::string &procDir);
+    const ContigFail &contigFail() const { return m_contigFail; }
     const FrameRecorder &frames() const { return m_frames; }
     // The display outputs' modes and VRR state; read once start() was
     // called on it.
@@ -73,8 +78,9 @@ public:
     // the driver's counters, the frames and what came of the audio graph,
     // taken at now_ns; interval_ns as for SeriesStore::add().
     void sample(int64_t now_ns, int64_t interval_ns);
-    // The PCIe links of all GPUs, which change rarely, and the
-    // applications that came or went; about once a second.
+    // The PCIe links of all GPUs, which change rarely, their video
+    // memory maps, and the applications that came or went; about once a
+    // second.
     void sampleSlow(int64_t now_ns, int64_t interval_ns);
     // An NVML sample to the channel of its GPU, which it returns; null if
     // no GPU has its address.
@@ -88,6 +94,7 @@ private:
     CoolingChannel m_cooling;
     FrameRecorder m_frames;
     DriverCounters m_counters;
+    ContigFail m_contigFail;
     // The driver's refused VRAM allocations (vram_pressure,
     // vidmem_alloc_fail) at the last sample, for the verdict.
     uint64_t m_vidmemFails = 0;

@@ -254,6 +254,12 @@ const Activity &GpuChannel::reasonActivity(uint64_t bit) const
     return i >= 0 ? m_reasonActivity[i] : none;
 }
 
+void GpuChannel::openVidmem(const std::string &procDir)
+{
+    if (!m_device.pci.empty())
+        m_vidmem.open(procDir + "/gpus/" + m_device.pci);
+}
+
 void GpuChannel::sampleLink(int64_t now_ns, int64_t interval_ns)
 {
     if (m_device.pciDir.empty())

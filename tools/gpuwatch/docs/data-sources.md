@@ -210,6 +210,18 @@ success of these paths (`sysmem_block`, `sysmem_arena` and their
 relatives, `page_pool_trim`) are listed on the Driver events page, but
 do not mark the VRAM pressure strip or light the VRAM LED.
 
+With the ogkm series, the video memory map of each GPU in
+`/proc/driver/nvidia/gpus/<pci-address>/` (`vidmem_layout`,
+`vidmem_bitmap`, `vidmem_stats`) is read once a second, the whole
+bitmap in one read, whether a page shows it or not, so that its series
+are complete: the free memory from `vidmem_stats`, the largest free run
+of 64 KiB frames from the bitmap, and the fragmentation, the share of
+the free memory outside that run. On a 12 GiB card a read holds the
+driver's PMA spinlock for about 12 µs in all; reading and decoding take
+about 1 ms. `/proc/driver/nvidia/pma_contig_fail` is read with every
+sample for the contiguous allocations that fragmentation refused
+(`frag_fail`). Only layout version 1 is read.
+
 The system's fans come from all hwmon devices besides the GPU's, such as
 the board's Super I/O chip (`nct6798`, `it87`). Their channels have no
 fixed meaning, so a fan is named by its label or as "nct6798 fan2", never
