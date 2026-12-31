@@ -1,0 +1,60 @@
+# Host tests
+
+Tests of single code paths of the driver series that run as normal programs
+on the build host: no GPU, no kernel module, no reboot. They catch logic
+errors in the bookkeeping of the series (wrong cache keys, missing resets,
+races between a failed scan and a free) before the driver is installed.
+
+The idea comes from the host-side RM tests in maseckt's fork of the open
+kernel modules, which cut driver functions out and run them against small C
+stubs. No code is taken from there; this is an own implementation.
+
+## How it works
+
+A test is a C file in a subdirectory (`pma/`, ...). Its header names the
+driver code it needs:
+
+```c
+//@ requires <path> "<text>"   skip unless the driver file contains <text>
+//@ unit <path>                compile a whole driver file as its own object
+//@ local <path>               compile a helper of tools/host-tests
+//@ extract <name> <path> <symbol>...
+//@ cflags <flag>...
+//@ args <arg>...
+//@ mutant <name> <path> "<from>" "<to>"
+```
+
+Driver files are compiled unchanged against the headers of the driver tree.
+The headers in `shim/include` come first and replace the parts that need a
+kernel: NvPort locks (which record who holds them, so a test can check the
+lock discipline), memory, asserts, `os*` calls and the scrubber. `extract`
+cuts whole functions or macros out of a file, at function boundaries, for
+code that cannot be compiled as a unit.
+
+`run.py` builds every test with gcc and clang under AddressSanitizer and
+UndefinedBehaviorSanitizer; a test passes with exit code 0. Then it builds
+every mutant: a small, deliberate break of the driver code that the test is
+written to see. A mutant that does not make the test fail is reported as a
+failure, because it means the test cannot see that bug.
+
+`host_case()` runs each case of a test in a forked child, so one failing case
+does not hide the others.
+
+## Running
+
+Needs Python 3, gcc and/or clang with the sanitizer runtimes, and a driver
+source tree with the series applied (for example the `driver` submodule).
+No kernel headers are needed.
+
+```bash
+tools/host-tests/run.py driver
+tools/host-tests/run.py --cc clang --only neg-cache --no-mutants driver
+```
+
+Build files go to `build/host-tests/<cc>/<test>/` of this repository, or the
+directory given with `--build`. `-v` prints the output of passing tests too.
+
+## Tests
+
+| Test | Code under test |
+|---|---|
