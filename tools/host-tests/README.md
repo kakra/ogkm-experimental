@@ -54,6 +54,18 @@ tools/host-tests/run.py --cc clang --only neg-cache --no-mutants driver
 Build files go to `build/host-tests/<cc>/<test>/` of this repository, or the
 directory given with `--build`. `-v` prints the output of passing tests too.
 
+Without a driver checkout, `source-tree.sh` builds the tree from NVIDIA's
+archive of the release tag and the exported series in `patches/<release>`:
+
+```bash
+tools/host-tests/source-tree.sh build/tree <release>.tar.gz
+tools/host-tests/run.py build/tree
+```
+
+The workflow `.github/workflows/host-tests.yml` does the same on every push
+that changes the series or the tests, with gcc and clang. A test whose code is
+not in the exported series is skipped.
+
 ## Tests
 
 | Test | Code under test |

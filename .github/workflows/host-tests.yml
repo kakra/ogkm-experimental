@@ -1,0 +1,53 @@
+# Host tests of the series (tools/host-tests): build the driver source tree
+# from NVIDIA's release archive plus the exported series, then run every test
+# with gcc and clang under ASan and UBSan, mutants included.
+name: host-tests
+
+on:
+  push:
+    paths:
+      - "patches/**"
+      - "tools/host-tests/**"
+      - "tools/lib.sh"
+      - ".gitmodules"
+      - ".github/workflows/host-tests.yml"
+  pull_request:
+    paths:
+      - "patches/**"
+      - "tools/host-tests/**"
+      - "tools/lib.sh"
+      - ".gitmodules"
+      - ".github/workflows/host-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the driver source tree
+        run: |
+          branch=$(git config -f .gitmodules submodule.driver.branch)
+          release=${branch#ogkm/}
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/release.tar.gz" \
+            "https://github.com/NVIDIA/open-gpu-kernel-modules/archive/refs/tags/$release.tar.gz"
+          tools/host-tests/source-tree.sh "$RUNNER_TEMP/tree" "$RUNNER_TEMP/release.tar.gz"
+
+      - name: Run the host tests
+        env:
+          CC: ${{ matrix.cc }}
+        run: |
+          "$CC" --version | head -1
+          python3 tools/host-tests/run.py --cc "$CC" \
+            --build "$RUNNER_TEMP/build" "$RUNNER_TEMP/tree"
