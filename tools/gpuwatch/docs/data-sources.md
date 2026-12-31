@@ -189,7 +189,12 @@ which the tooltip names, as a sum would hide a node without free blocks
 behind one with plenty; it is how free memory is split, not the chance
 of a given allocation),
 compaction stalls and THP fallbacks per second (yellow above 0), refaults
-and memory pressure. As the warnings on the Frames page, a tile's colour
+and memory pressure. Beside the tiles, as on the VRAM map page, a flat
+histogram gives the MiB free in blocks of each size of the same zone and
+node, from 4 KiB to 4 MiB with 4 KiB pages; the tooltip over a bar gives
+the number of blocks. The buddy allocator counts no larger block, so
+free memory in larger pieces counts as several blocks of the largest
+size, which the histogram says. As the warnings on the Frames page, a tile's colour
 stays at half strength for 5 s after the condition ended and then fades
 back over 2 s; red fades into yellow while that still holds. Below the
 charts, one table lists the memory's use in three groups, System, GPU

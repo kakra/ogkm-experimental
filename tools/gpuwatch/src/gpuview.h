@@ -45,6 +45,7 @@ class FrameClients;
 class GpuChannel;
 class KpiTile;
 class RunHistogram;
+class SizeHistogram;
 class VidmemMapWidget;
 class MainWindow;
 class QComboBox;
@@ -263,6 +264,8 @@ private:
     // VRAM is, and with failures the allocations that fragmentation
     // refused; none without the driver's files.
     std::vector<StateStrip::Row> vramRows(bool failures);
+    // The Memory page's free blocks by size, from the buddy allocator.
+    void updateBuddyHistogram();
     void addStrip(DetailView *detail, std::vector<StateStrip::Row> rows);
     void syncXrunParts();
     // The Bottleneck page's note of the xruns of the last 10 s.
@@ -273,6 +276,7 @@ private:
     std::vector<SensorCard *> m_memoryRefCards;     // hidden sources of the page's references
     std::vector<KpiTile *> m_memoryTiles;           // fragmentation, compaction, THP, refaults, pressure
     KpiTile *m_sysmemTile = nullptr;                // the NVIDIA driver's sysmem, with the ogkm series
+    SizeHistogram *m_buddyHistogram = nullptr;      // free blocks by size, from /proc/buddyinfo
     // The overview's cards in their order, in two columns, three on a wide
     // window.
     void relayoutGrid();

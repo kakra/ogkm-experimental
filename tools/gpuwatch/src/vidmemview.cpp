@@ -404,12 +404,11 @@ bool VidmemMapWidget::event(QEvent *e)
 }
 
 RunHistogram::RunHistogram(const VidmemChannel &channel, const ContigFail &contig, QWidget *parent)
-    : QWidget(parent)
+    : SizeHistogram(parent)
     , m_channel(channel)
     , m_contig(contig)
 {
-    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-    setMouseTracking(true);
+    setTitle(tr("Free runs by size: MiB free per size"), tr("runs"));
 }
 
 void RunHistogram::refresh()
@@ -417,120 +416,33 @@ void RunHistogram::refresh()
     if (m_channel.generation() == m_generation)
         return;
     m_generation = m_channel.generation();
-    update();
-}
-
-QSize RunHistogram::sizeHint() const
-{
-    return {kBuckets * 48 + 40, 80};
-}
-
-QSize RunHistogram::minimumSizeHint() const
-{
-    return {kBuckets * 30 + 40, 80};
-}
-
-QRectF RunHistogram::plot() const
-{
-    const QFontMetrics fm = fontMetrics();
-    return QRectF(14, 10 + fm.height() + 4, width() - 28, height() - 10 - 8 - 2 * fm.height() - 6);
-}
-
-void RunHistogram::buckets(std::vector<uint64_t> &runs, std::vector<uint64_t> &frames) const
-{
     const vidmem::Summary &s = m_channel.summary();
-    runs.assign(kBuckets, 0);
-    frames.assign(kBuckets, 0);
-    for (size_t i = 0; i < s.bucketRuns.size(); ++i) {
-        const size_t k = std::min<size_t>(i, kBuckets - 1);
-        runs[k] += s.bucketRuns[i];
-        frames[k] += s.bucketFrames[i];
-    }
-}
-
-void RunHistogram::paintEvent(QPaintEvent *)
-{
-    QPainter p(this);
-    // paintCard() leaves the painter in device pixels.
-    p.save();
-    paintCard(p, this);
-    p.restore();
-    const Theme theme = Theme::fromPalette(palette());
-    QFont small = font();
-    small.setPointSizeF(small.pointSizeF() * 0.85);
-    p.setFont(small);
-    const QFontMetrics fm(small);
     const double frame = double(m_channel.layout().frameSize);
-    const QRectF plot = this->plot();
-
-    p.setPen(theme.muted);
-    p.drawText(QRectF(14, 10, width() - 28, fm.height()), Qt::AlignLeft | Qt::AlignVCenter,
-               tr("Free runs by size: MiB free per size"));
-
-    std::vector<uint64_t> runs, frames;
-    buckets(runs, frames);
-    double most = 0;
-    for (uint64_t f : frames)
-        most = std::max(most, double(f));
-    const double bw = plot.width() / kBuckets;
-    const QColor bar = theme.color(Category::MemFree);
-    p.setPen(QPen(theme.grid, 1));
-    p.drawLine(QPointF(plot.left(), plot.bottom() + 0.5), QPointF(plot.right(), plot.bottom() + 0.5));
+    std::vector<Bucket> buckets(kBuckets);
     for (int i = 0; i < kBuckets; ++i) {
-        const double x = plot.left() + i * bw;
-        if (runs[size_t(i)] && most > 0) {
-            // At least a sliver for a bucket with runs, so it shows.
-            const double h = std::max(1.5, plot.height() * double(frames[size_t(i)]) / most);
-            p.fillRect(QRectF(x + bw * 0.15, plot.bottom() - h, bw * 0.7, h), bar);
-        }
-        p.setPen(theme.muted);
-        p.drawText(QRectF(x, plot.bottom() + 2, bw, fm.height()), Qt::AlignCenter, bucketLabel(i));
+        const QString from = mib(frame * double(uint64_t(1) << i));
+        buckets[size_t(i)].label = bucketLabel(i);
+        buckets[size_t(i)].range = i == kBuckets - 1 ? tr("%1 and more").arg(from)
+                                                     : tr("%1 to %2").arg(from, mib(frame * double(uint64_t(2) << i)));
     }
-
+    for (size_t i = 0; i < s.bucketRuns.size(); ++i) {
+        Bucket &b = buckets[std::min<size_t>(i, kBuckets - 1)];
+        b.count += s.bucketRuns[i];
+        b.bytes += frame * double(s.bucketFrames[i]);
+    }
+    setBuckets(std::move(buckets));
     // The refused requests: on the same log scale as the buckets, so a
     // request lies right of every run too small for it.
+    std::vector<Mark> marks;
     if (m_contig.available() && m_contig.value("count") && frame > 0) {
-        const QColor mark = theme.color(Category::EventFailure);
-        QString labels;
-        auto line = [&](uint64_t bytes, const QString &text) {
-            if (!bytes)
-                return;
-            const double pos = std::clamp(std::log2(std::max(double(bytes) / frame, 1.0)), 0.0, double(kBuckets));
-            const double x = plot.left() + pos * bw;
-            p.setPen(QPen(mark, 1.5, Qt::DashLine));
-            p.drawLine(QPointF(x, plot.top()), QPointF(x, plot.bottom()));
-            labels += (labels.isEmpty() ? QString() : QStringLiteral(" · ")) + text.arg(mib(double(bytes)));
+        auto mark = [&](uint64_t bytes, const QString &text) {
+            if (bytes)
+                marks.push_back({std::log2(std::max(double(bytes) / frame, 1.0)), text.arg(mib(double(bytes)))});
         };
-        line(m_contig.value("last_bytes"), tr("last refused %1"));
-        line(m_contig.value("max_bytes"), tr("largest refused %1"));
-        p.setPen(mark);
-        p.drawText(QRectF(14, 10, width() - 28, fm.height()), Qt::AlignRight | Qt::AlignVCenter, labels);
+        mark(m_contig.value("last_bytes"), tr("last refused %1"));
+        mark(m_contig.value("max_bytes"), tr("largest refused %1"));
     }
-}
-
-bool RunHistogram::event(QEvent *e)
-{
-    if (e->type() == QEvent::ToolTip) {
-        auto *help = static_cast<QHelpEvent *>(e);
-        const QRectF plot = this->plot();
-        const int i = int((help->pos().x() - plot.left()) / (plot.width() / kBuckets));
-        if (i < 0 || i >= kBuckets || plot.width() <= 0) {
-            QToolTip::hideText();
-            return true;
-        }
-        std::vector<uint64_t> runs, frames;
-        buckets(runs, frames);
-        const double frame = double(m_channel.layout().frameSize);
-        const QString from = mib(frame * double(uint64_t(1) << i));
-        const QString range = i == kBuckets - 1 ? tr("%1 and more").arg(from)
-                                                : tr("%1 to %2").arg(from, mib(frame * double(uint64_t(2) << i)));
-        QToolTip::showText(help->globalPos(),
-                           tr("<b>Runs of %1</b><br>%2 runs, %3 free").arg(range).arg(runs[size_t(i)])
-                               .arg(mib(frame * double(frames[size_t(i)]))),
-                           this);
-        return true;
-    }
-    return QWidget::event(e);
+    setMarks(std::move(marks));
 }
 
 TilesRow::TilesRow(QWidget *tiles, QWidget *wide, QWidget *parent)

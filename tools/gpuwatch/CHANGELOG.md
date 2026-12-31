@@ -24,6 +24,8 @@ written, also covers everything gpuwatch had before.
   glow briefly, the largest free run is marked when the driver refuses
   a video memory allocation, and the state strip marks the refused
   allocations and the GEM buffers nvidia-drm put in system memory.
+- The Memory page shows the free memory by block size of the buddy
+  allocator beside its tiles, the same histogram as the VRAM map's.
 
 ## 2026-12-23
 

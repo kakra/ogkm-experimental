@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <vector>
 
+#include "sizehistogram.h"
 #include "vidmemmap.h"
 
 class ContigFail;
@@ -86,23 +87,13 @@ private:
 // with the MiB free in runs of that size; the tooltip over a bar gives
 // their number and MiB. Dashed lines mark the size of the last and of
 // the largest contiguous allocation the driver refused.
-class RunHistogram : public QWidget
+class RunHistogram : public SizeHistogram
 {
 public:
     RunHistogram(const VidmemChannel &channel, const ContigFail &contig, QWidget *parent = nullptr);
     void refresh();
-    QSize sizeHint() const override;
-    QSize minimumSizeHint() const override;
-
-protected:
-    void paintEvent(QPaintEvent *event) override;
-    bool event(QEvent *event) override;
 
 private:
-    QRectF plot() const;
-    // Runs and frames per bucket, the last one taking all larger runs.
-    void buckets(std::vector<uint64_t> &runs, std::vector<uint64_t> &frames) const;
-
     const VidmemChannel &m_channel;
     const ContigFail &m_contig;
     uint64_t m_generation = 0;

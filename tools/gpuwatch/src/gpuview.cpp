@@ -56,6 +56,7 @@
 #include <cmath>
 #include <ctime>
 #include <tuple>
+#include <unistd.h>
 
 #include "chartwidget.h"
 #include "crosshair.h"
@@ -3055,7 +3056,7 @@ QWidget *GpuView::buildMemoryPage(DetailView *detail)
     layout->setContentsMargins(0, 0, 0, 0);
     auto *tiles = new QWidget(page);
     auto *flow = new FlowLayout(tiles, 8);
-    flow->setContentsMargins(20, 12, 20, 0);
+    flow->setContentsMargins(0, 0, 0, 0);
     const std::pair<QString, QString> health[] = {
         {tr("Fragmentation"),
          tr("The share of free memory in blocks smaller than 32 KiB (below order 3, the kernel's costly "
@@ -3095,9 +3096,48 @@ QWidget *GpuView::buildMemoryPage(DetailView *detail)
             tiles);
         flow->addWidget(m_sysmemTile);
     }
-    layout->addWidget(tiles);
+    // Beside the figures, as on the VRAM map: the free memory by block
+    // size, of the zone and node the Fragmentation figure reads.
+    m_buddyHistogram = new SizeHistogram;
+    m_buddyHistogram->setFixedHeight(m_memoryTiles.front()->sizeHint().height());
+    auto *row = new TilesRow(tiles, m_buddyHistogram, page);
+    auto *rowBox = new QVBoxLayout;
+    rowBox->setContentsMargins(20, 12, 20, 0);
+    rowBox->addWidget(row);
+    layout->addLayout(rowBox);
     layout->addWidget(detail, 1);
     return page;
+}
+
+void GpuView::updateBuddyHistogram()
+{
+    // The kernel's free blocks per order, 2^order pages each: 4 KiB to
+    // 4 MiB with 4 KiB pages. Free memory in larger pieces is counted as
+    // several blocks of the largest order.
+    const std::vector<uint64_t> &buddy = m_recorder->memory().buddy();
+    static const double page = double(sysconf(_SC_PAGESIZE) > 0 ? sysconf(_SC_PAGESIZE) : 4096);
+    // Powers of two: whole KiB or MiB.
+    auto exact = [](double size) {
+        return size >= 1024 * 1024 ? tr("%1 MiB").arg(size / (1024 * 1024), 0, 'f', 0)
+                                   : tr("%1 KiB").arg(size / 1024, 0, 'f', 0);
+    };
+    std::vector<SizeHistogram::Bucket> buckets(buddy.size());
+    for (size_t o = 0; o < buddy.size(); ++o) {
+        const double size = page * double(uint64_t(1) << o);
+        buckets[o].label = size >= 1024 * 1024 ? QStringLiteral("%1M").arg(size / (1024 * 1024), 0, 'f', 0)
+                                               : QStringLiteral("%1K").arg(size / 1024, 0, 'f', 0);
+        buckets[o].range = exact(size);
+        if (o + 1 == buddy.size())
+            buckets[o].label += QLatin1Char('+');
+        buckets[o].count = buddy[o];
+        buckets[o].bytes = size * double(buddy[o]);
+    }
+    const QString largest = buddy.empty() ? QString() : exact(page * double(uint64_t(1) << (buddy.size() - 1)));
+    const QString node = m_recorder->memory().nodeCount() > 1 ? tr(", node %1").arg(m_recorder->memory().node())
+                                                               : QString();
+    m_buddyHistogram->setTitle(tr("Free blocks by size: MiB free per size (Normal zone%1)").arg(node), tr("blocks"),
+                               tr("%1+: larger free memory counts as several %1 blocks").arg(largest));
+    m_buddyHistogram->setBuckets(std::move(buckets));
 }
 
 void GpuView::sampleMemory(int64_t now)
@@ -3131,6 +3171,8 @@ void GpuView::sampleMemory(int64_t now)
     }
     if (m_memoryTiles.empty() || m_pages->currentWidget() == nullptr)
         return;
+    if (m_buddyHistogram && m_buddyHistogram->isVisible())
+        updateBuddyHistogram();
     // The orders as bars in the tooltip, as rich text: the block size, a
     // bar as wide as the share of free memory in such blocks, the share.
     double pages = 0;
