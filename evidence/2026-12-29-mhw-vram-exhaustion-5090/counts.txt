@@ -1,0 +1,26 @@
+# Verified counts -- kernel log of the VRAM-exhaustion run (journalctl -k). Excerpt: kernel-oom-excerpt.log
+# Captured: Dec 29, journalctl -k. RTX 5090 (GB202), patched 620.73.04 (#1542 only), kernel 7.0.0-56.
+# Storm window: 18:51:59 -> 19:01:26.  Log: 24514 lines total, 24099 NVRM, 371 audit/apparmor noise.
+
+## VRAM-exhaustion failure path (every failure returns NV_ERR_NO_MEMORY 0x51)
+ctxBufPoolReserve                          2726    (2 log lines per failed reserve)
+rmMemPoolReserve                           1363
+pmaAllocatePages        @ pool_alloc.c:270 1363
+nvAssertFailedNoLog     @ pool_alloc.c:605 1363
+nvAssertFailedNoLog     @ ctx_buf_pool.c:300        1363
+nvAssertFailedNoLog     @ kernel_channel_group_api.c:588  1363
+AllocWithSecInfo       @ kernel_channel.c:404 1362 (KEPLER_CHANNEL_GROUP_A trigger)
+"trimming all pools"                       1363
+GspRmAlloc                                 6641
+kchangrpapiConstruct                       4001
+NO_MEMORY (total lines)                    6814
+
+## VA-collision family (the PR #1542 bug) -- ABSENT from the OOM run
+Xid                                        0
+intermapRegisterDmaMapping                 0
+"can't update VA space"                    0
+DEVICE_LOST                                0
+
+## Only hard size constant recoverable from the log:
+##   PMA_CHUNK_SIZE_64K = 65536 bytes (per-request page counts/sizes are NOT printed;
+##   RM asserts emit source expressions, not resolved values)
