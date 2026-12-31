@@ -424,6 +424,23 @@ set_array(unsigned long *addr, int numpages, int uc)
 }
 
 int set_memory_array_uc(unsigned long *addr, int numpages) { return set_array(addr, numpages, 1); }
+
+static int
+set_page_array(struct page **pages, int numpages, int uc)
+{
+    int k;
+
+    for (k = 0; k < numpages; k++)
+    {
+        if (uc && host_uc_fail)
+            return -12;
+        set_type(pages[k], 1, uc);
+    }
+    return 0;
+}
+
+int set_pages_array_uc(struct page **pages, int numpages) { return set_page_array(pages, numpages, 1); }
+int set_pages_array_wb(struct page **pages, int numpages) { return set_page_array(pages, numpages, 0); }
 int set_memory_array_wb(unsigned long *addr, int numpages) { return set_array(addr, numpages, 0); }
 
 /* CMA */
@@ -620,4 +637,63 @@ void
 kfree(const void *p)
 {
     free((void *)p);
+}
+
+void *
+kcalloc(size_t n, size_t size, gfp_t gfp)
+{
+    (void)gfp;
+    if (!take_one(&host_alloc_fail))
+        return NULL;
+    return calloc(n ? n : 1, size);
+}
+
+int
+nv_kthread_q_init_on_node(nv_kthread_q_t *q, const char *name, int node)
+{
+    (void)name;
+    (void)node;
+    q->stopped = 0;
+    q->item = NULL;
+    return 0;
+}
+
+void
+nv_kthread_q_item_init(nv_kthread_q_item_t *item, void (*fn)(void *), void *arg)
+{
+    item->fn = fn;
+    item->arg = arg;
+    item->queued = 0;
+    item->q = NULL;
+}
+
+int
+nv_kthread_q_schedule_q_item(nv_kthread_q_t *q, nv_kthread_q_item_t *item)
+{
+    if (q->stopped)
+        HOST_FAIL("item scheduled on a stopped queue");
+    if (item->queued)
+        return 0;
+    item->queued = 1;
+    item->q = q;
+    q->item = item;
+    return 1;
+}
+
+int
+host_run_q_item(nv_kthread_q_item_t *item)
+{
+    if (!item->queued)
+        return 0;
+    item->queued = 0;
+    item->fn(item->arg);
+    return 1;
+}
+
+void
+nv_kthread_q_stop(nv_kthread_q_t *q)
+{
+    if (q->item != NULL)
+        host_run_q_item(q->item);
+    q->stopped = 1;
 }

@@ -71,6 +71,26 @@ static inline void list_del(struct list_head *e)
     e->prev->next = e->next;
     e->next = e->prev = NULL;   /* a second list_del crashes */
 }
+static inline void __list_splice(struct list_head *l, struct list_head *prev, struct list_head *next)
+{
+    if (list_empty(l))
+        return;
+    l->next->prev = prev;
+    prev->next = l->next;
+    l->prev->next = next;
+    next->prev = l->prev;
+}
+static inline void list_splice(struct list_head *l, struct list_head *h) { __list_splice(l, h, h->next); }
+static inline void list_splice_init(struct list_head *l, struct list_head *h)
+{
+    __list_splice(l, h, h->next);
+    INIT_LIST_HEAD(l);
+}
+static inline void list_splice_tail_init(struct list_head *l, struct list_head *h)
+{
+    __list_splice(l, h->prev, h);
+    INIT_LIST_HEAD(l);
+}
 static inline void list_move(struct list_head *e, struct list_head *h)
 {
     list_del(e);
@@ -195,6 +215,7 @@ typedef struct { long counter; } atomic_long_t;
 #define atomic_long_dec(a)          ((a)->counter--)
 #define atomic_long_add(v, a)       ((a)->counter += (v))
 #define atomic_long_sub(v, a)       ((a)->counter -= (v))
+#define atomic_long_add_return(v, a) ((a)->counter += (v))
 
 /* Time */
 
@@ -282,6 +303,9 @@ int set_memory_uc(unsigned long addr, int numpages);
 int set_memory_wb(unsigned long addr, int numpages);
 int set_memory_array_uc(unsigned long *addr, int numpages);
 int set_memory_array_wb(unsigned long *addr, int numpages);
+int set_pages_array_uc(struct page **pages, int numpages);
+int set_pages_array_wb(struct page **pages, int numpages);
+#define virt_to_page(addr)  (&host_mem_map[((unsigned long)(addr) - (unsigned long)host_mem) >> PAGE_SHIFT])
 
 /*
  * CMA: one area in the fake memory, from host_cma_first for host_cma_pages.
@@ -311,6 +335,9 @@ extern pg_data_t host_pgdat;
 extern unsigned long host_high_wmark;
 #define NODE_DATA(nid)          (&host_pgdat)
 #define first_online_node       0
+#define MAX_NUMNODES            1
+#define N_MEMORY                0
+#define for_each_node_state(nid, state) for ((nid) = 0; (nid) < MAX_NUMNODES; (nid)++)
 #define num_online_nodes()      1
 #define page_to_nid(p)          0
 unsigned long zone_page_state(struct zone *zone, enum zone_stat_item item);
@@ -329,6 +356,17 @@ void vunmap(const void *addr);
 
 void *kzalloc(size_t size, gfp_t gfp);
 void kfree(const void *p);
+void *kcalloc(size_t n, size_t size, gfp_t gfp);
+#define kmalloc_array(n, size, gfp)     kcalloc(n, size, gfp)
+#define kvmalloc_array(n, size, gfp)    kcalloc(n, size, gfp)
+#define kvfree(p)                       kfree(p)
+#define sort(base, n, size, cmp, swap)  qsort(base, n, size, cmp)
+
+/* Mutexes: like spinlocks, a mutex records whether it is held */
+
+#define DEFINE_MUTEX(x)     spinlock_t x = { 0, #x }
+#define mutex_lock(l)       host_spin_lock(l)
+#define mutex_unlock(l)     host_spin_unlock(l)
 
 /* Node counters */
 
@@ -338,13 +376,15 @@ extern long host_node_stat[HOST_NR_STAT];
 
 /* Shrinkers */
 
-struct shrink_control { unsigned long nr_to_scan; };
+struct shrink_control { unsigned long nr_to_scan; int nid; };
 struct shrinker
 {
     unsigned long (*count_objects)(struct shrinker *, struct shrink_control *);
     unsigned long (*scan_objects)(struct shrinker *, struct shrink_control *);
     int seeks;
+    void *private_data;
 };
+#define SHRINKER_NUMA_AWARE 1
 #define SHRINK_STOP     (~0UL)
 #define SHRINK_EMPTY    (~0UL - 1)
 #define DEFAULT_SEEKS   2
@@ -375,5 +415,23 @@ int mod_delayed_work(struct workqueue_struct *wq, struct delayed_work *w, unsign
 int cancel_delayed_work_sync(struct delayed_work *w);
 /* Run w if it is due, returns whether it ran */
 int host_run_work(struct delayed_work *w);
+
+/*
+ * nv_kthread_q: a scheduled item runs when the test calls
+ * host_run_q_item(); stopping the queue runs a scheduled item first.
+ */
+typedef struct
+{
+    void (*fn)(void *);
+    void *arg;
+    int queued;
+    struct nv_kthread_q_s *q;
+} nv_kthread_q_item_t;
+typedef struct nv_kthread_q_s { int stopped; nv_kthread_q_item_t *item; } nv_kthread_q_t;
+int nv_kthread_q_init_on_node(nv_kthread_q_t *q, const char *name, int node);
+void nv_kthread_q_item_init(nv_kthread_q_item_t *item, void (*fn)(void *), void *arg);
+int nv_kthread_q_schedule_q_item(nv_kthread_q_t *q, nv_kthread_q_item_t *item);
+void nv_kthread_q_stop(nv_kthread_q_t *q);
+int host_run_q_item(nv_kthread_q_item_t *item);
 
 #endif
