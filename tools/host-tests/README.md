@@ -30,8 +30,10 @@ Driver files are compiled unchanged against the headers of the driver tree.
 The headers in `shim/include` come first and replace the parts that need a
 kernel: NvPort locks (which record who holds them, so a test can check the
 lock discipline), memory, asserts, `os*` calls and the scrubber. `extract`
-cuts whole functions or macros out of a file, at function boundaries, for
-code that cannot be compiled as a unit.
+cuts whole functions, macros or file-scope declarations out of a file, at
+their syntactic boundaries, for code that cannot be compiled as a unit, such
+as the kernel interface layer; `kernel/linux.h` stands in for the part of
+the Linux kernel such code uses.
 
 `run.py` builds every test with gcc and clang under AddressSanitizer and
 UndefinedBehaviorSanitizer; a test passes with exit code 0. Then it builds
@@ -89,6 +91,7 @@ then checkable on its own.
 
 | Test | Code under test |
 |---|---|
+| `kernel/arena` | Arena of pageblocks for small order-0 sysmem allocations, cut out of `nv-vm.c` with `extract` and run on a fake memory (`kernel/linux.c`): random allocations, frees with pages still referenced elsewhere, idle trims, shrinker scans and failures of every allocation the arena makes, checked after each step against the counters, the free and dirty maps, the caching type and the contents of every page handed out. |
 | `pma/neg-cache` | Cache of failed PMA allocations: a request is only rejected without a scan if the same scan would fail. Directed cases plus a twin comparison of random sequences (one system with the cache, one with the cache invalidated before every request and without the skip of the scrubber wait for want of a run), with frees and scrub completions injected at every release of the PMA lock, one or two regions and the placement from the top switched at run time. |
 | `pma/scan-direction` | Contiguous scan of a region map from the bottom and from the top, against a plain search over the frames: same runs found, lowest and highest start, with and without evictable frames and the scrubbing mask. |
 | `pma/scrub-wait` | Skipped scrubber waits and retries of failed PMA allocations: a skip must not change the result, including partial allocations. |

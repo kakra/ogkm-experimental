@@ -301,7 +301,8 @@ def main():
                     print("FAIL  %s survived: the test does not see this break" % mlabel)
                     failed.append(mlabel)
                 else:
-                    last = out.strip().splitlines()[-1:] or [""]
+                    lines = out.strip().splitlines()
+                    last = [l for l in lines if l.startswith("FAIL")][-1:] or lines[-1:] or [""]
                     print("pass  %s caught (%s)" % (mlabel, last[0][:100]))
 
     if failed:

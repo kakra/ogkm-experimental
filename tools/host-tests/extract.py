@@ -2,7 +2,8 @@
 
 The host tests compile pieces of the driver that cannot be compiled whole on
 a host, such as functions of the kernel interface layer, which include Linux
-headers. A piece is named by what it defines (a function or a macro), not by
+headers. A piece is named by what it defines (a function, a macro, a variable
+or a type), not by
 the text around it, so a change elsewhere in the file does not move it.
 
 Comments, string and character literals and preprocessor lines are masked
@@ -174,8 +175,65 @@ class Source:
             end = nl + 1
         return m.start(), nl
 
+    def decl(self, name):
+        """The first file-scope declaration that names name: a variable, a
+        typedef, or a declaring macro call such as DEFINE_SPINLOCK(name).
+        Later statements that name it, such as module_param(), are left."""
+        for m in re.finditer(r"\b%s\b" % re.escape(name), self.masked):
+            if self.depth[m.start()] != 0:
+                continue
+            end = m.end()
+            while end < len(self.masked) and self.masked[end] != ";":
+                if self.masked[end] == "{":
+                    end = _match(self.masked, end, "{", "}")
+                elif self.masked[end] == "}":
+                    raise ExtractError("%s: %s is not in a declaration" % (self.path, name))
+                end += 1
+            return self._stmt_start(m.start()), end + 1
+        raise ExtractError("%s: no declaration of %s" % (self.path, name))
+
+    def _stmt_start(self, pos):
+        """Walk back from pos to the start of its statement: past the end
+        of the previous statement or function body, over braces that belong
+        to the statement itself (a struct body)."""
+        k = pos - 1
+        while k >= 0:
+            c = self.masked[k]
+            if c == ";":
+                break
+            if c == "}":
+                open_k = self._match_back(k)
+                j = open_k - 1
+                while j >= 0 and self.masked[j].isspace():
+                    j -= 1
+                if j < 0 or self.masked[j] == ")":
+                    break  # a function body ends here
+                k = open_k
+            k -= 1
+        k += 1
+        while k < pos and self.masked[k].isspace():
+            k += 1
+        line_start = self.masked.rfind("\n", 0, k) + 1
+        return line_start if not self.masked[line_start:k].strip() else k
+
+    def _match_back(self, close):
+        depth = 0
+        for k in range(close, -1, -1):
+            if self.masked[k] == "}":
+                depth += 1
+            elif self.masked[k] == "{":
+                depth -= 1
+                if depth == 0:
+                    return k
+        raise ExtractError("no matching '{'")
+
     def piece(self, kind, name):
-        start, end = self.macro(name) if kind == "macro" else self.function(name)
+        if kind == "macro":
+            start, end = self.macro(name)
+        elif kind == "decl":
+            start, end = self.decl(name)
+        else:
+            start, end = self.function(name)
         return '#line %d "%s"\n%s\n' % (_line_of(self.text, start), self.path,
                                         self.text[start:end])
 
@@ -183,7 +241,8 @@ class Source:
 def extract(path, names, text=None):
     """Concatenate the named pieces of one file, in the order given.
 
-    A name is a function name, or macro:NAME for a #define.
+    A name is a function name, macro:NAME for a #define, or decl:NAME for
+    the file-scope declaration of a variable or type.
     """
     src = Source(path, text)
     parts = []
