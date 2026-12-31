@@ -122,9 +122,11 @@ class Source:
         self.masked = mask(text)
         self.depth = _depths(self.masked)
 
-    def function(self, name):
+    def function(self, name, first=False):
         """The definition of function name, with its return type and
-        storage class, as (start offset, end offset)."""
+        storage class, as (start offset, end offset). With first, the first
+        of several definitions, such as the real one before the stub in the
+        #else branch of a feature test."""
         found = []
         for m in re.finditer(r"\b%s\s*\(" % re.escape(name), self.masked):
             if self.depth[m.start()] != 0:
@@ -139,7 +141,7 @@ class Source:
             found.append((self._decl_start(m.start()), end + 1))
         if not found:
             raise ExtractError("%s: no definition of %s" % (self.path, name))
-        if len(found) > 1:
+        if len(found) > 1 and not first:
             raise ExtractError("%s: %d definitions of %s" % (self.path, len(found), name))
         return found[0]
 
@@ -232,6 +234,8 @@ class Source:
             start, end = self.macro(name)
         elif kind == "decl":
             start, end = self.decl(name)
+        elif kind == "first":
+            start, end = self.function(name, first=True)
         else:
             start, end = self.function(name)
         return '#line %d "%s"\n%s\n' % (_line_of(self.text, start), self.path,
@@ -241,8 +245,9 @@ class Source:
 def extract(path, names, text=None):
     """Concatenate the named pieces of one file, in the order given.
 
-    A name is a function name, macro:NAME for a #define, or decl:NAME for
-    the file-scope declaration of a variable or type.
+    A name is a function name, macro:NAME for a #define, decl:NAME for the
+    file-scope declaration of a variable or type, or first:NAME for the first
+    of several definitions of a function.
     """
     src = Source(path, text)
     parts = []

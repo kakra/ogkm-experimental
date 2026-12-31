@@ -15,6 +15,7 @@
 
 #include <limits.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -157,19 +158,49 @@ void host_spin_unlock(spinlock_t *l);
 /* xarray: a map from small indices to pointers */
 
 #define HOST_XA_MAX 4096
-struct xarray { void *slot[HOST_XA_MAX]; };
-#define DEFINE_XARRAY(x) struct xarray x
+struct xarray
+{
+    void *slot[HOST_XA_MAX];
+    spinlock_t lock;
+    unsigned long fails;    /* stores that failed */
+};
+#define DEFINE_XARRAY(x) struct xarray x = { .lock = { 0, #x } }
+#define DEFINE_XARRAY_FLAGS(x, f) DEFINE_XARRAY(x)
 extern int host_xa_fail;    /* stores left that succeed, < 0 for all */
 void *xa_load(struct xarray *xa, unsigned long index);
 void *xa_store(struct xarray *xa, unsigned long index, void *entry, unsigned int gfp);
 void *xa_erase(struct xarray *xa, unsigned long index);
+/* The __ variants need the lock of the xarray, the others take it */
+void *__xa_store(struct xarray *xa, unsigned long index, void *entry, unsigned int gfp);
+void *__xa_erase(struct xarray *xa, unsigned long index);
+#define xa_store_irq(xa, i, e, g)   xa_store(xa, i, e, g)
+#define xa_lock_irqsave(xa, f)      spin_lock_irqsave(&(xa)->lock, f)
+#define xa_unlock_irqrestore(xa, f) spin_unlock_irqrestore(&(xa)->lock, f)
+#define xa_mk_value(v)              ((void *)(((uintptr_t)(v) << 1) | 1))
 #define HOST_XA_ERR ((void *)(intptr_t)-12)
 #define xa_err(p) ((p) == HOST_XA_ERR ? -12 : 0)
+unsigned long host_xa_next(struct xarray *xa, unsigned long index);
+#define xa_for_each(xa, index, entry)                                       \
+    for ((index) = host_xa_next(xa, 0);                                     \
+         (index) < HOST_XA_MAX && ((entry) = (xa)->slot[index], 1);         \
+         (index) = host_xa_next(xa, (index) + 1))
+
+/* Atomics: one thread */
+
+typedef struct { long counter; } atomic_long_t;
+#define ATOMIC_LONG_INIT(v)         { (v) }
+#define atomic_long_read(a)         ((a)->counter)
+#define atomic_long_set(a, v)       ((a)->counter = (v))
+#define atomic_long_inc(a)          ((a)->counter++)
+#define atomic_long_dec(a)          ((a)->counter--)
+#define atomic_long_add(v, a)       ((a)->counter += (v))
+#define atomic_long_sub(v, a)       ((a)->counter -= (v))
 
 /* Time */
 
 #define HZ 1000
 extern unsigned long jiffies;
+#define msecs_to_jiffies(ms)    ((unsigned long)(ms) * HZ / 1000)
 #define time_after(a, b)    ((long)((b) - (a)) < 0)
 #define time_before(a, b)   time_after(b, a)
 
@@ -190,14 +221,17 @@ typedef unsigned int gfp_t;
 #define __GFP_ZERO              0x0020u
 #define __GFP_COMP              0x0040u
 #define __GFP_KSWAPD_RECLAIM    0x0080u
+#define __GFP_NOMEMALLOC        0x0100u
 #define GFP_NOWAIT              __GFP_KSWAPD_RECLAIM
 #define GFP_KERNEL              (__GFP_DIRECT_RECLAIM | __GFP_KSWAPD_RECLAIM)
+#define GFP_ATOMIC              (__GFP_KSWAPD_RECLAIM | 0x0200u)
 
 struct page
 {
     int ref;                /* 0: free in the fake memory */
     int owned;              /* allocated: as a head, a tail or a split page */
     int uc;                 /* caching type is uncached */
+    int split;              /* its 2 MiB page of the direct map was split */
     struct list_head lru;
 };
 
@@ -206,20 +240,27 @@ extern struct page *host_mem_map;
 extern unsigned char *host_mem;
 extern unsigned long host_mem_pages;
 extern int host_alloc_fail;     /* allocations left that succeed, < 0 for all */
+extern int host_strict_block_gfp; /* fail an order >= pageblock_order with direct reclaim */
 
 void host_mem_init(unsigned long pages);
 void host_mem_destroy(void);
 unsigned long host_mem_free_pages(void);
 void host_mem_check_empty(void);
+/* Take a free page as someone else would */
+void host_take_page(struct page *page);
 
 #define page_to_pfn(p)      ((unsigned long)((p) - host_mem_map))
 #define pfn_to_page(pfn)    (&host_mem_map[(pfn)])
-#define page_address(p)     ((void *)(host_mem + page_to_pfn(p) * PAGE_SIZE))
+#define page_address(p)     ((void *)(host_mem + page_to_pfn((struct page *)(p)) * PAGE_SIZE))
 #define page_ref_count(p)   ((p)->ref)
 #define numa_mem_id()       0
 #define page_pgdat(p)       ((void *)0)
 
 struct page *alloc_pages_node(int nid, gfp_t gfp, unsigned int order);
+#define alloc_pages(gfp, order) alloc_pages_node(0, gfp, order)
+unsigned long __get_free_pages(gfp_t gfp, unsigned int order);
+void free_pages(unsigned long addr, unsigned int order);
+#define clear_highpage(p)   clear_page(page_address(p))
 void split_page(struct page *page, unsigned int order);
 void __free_pages(struct page *page, unsigned int order);
 #define __free_page(p) __free_pages(p, 0)
@@ -230,6 +271,51 @@ void clear_page(void *addr);
 
 /* Pages of the caching type set by set_memory_uc() and friends */
 int host_set_pages_uc(struct page *page, unsigned long n, int uc);
+
+/*
+ * The direct map: a change of the caching type that does not cover a whole
+ * aligned 2 MiB page splits it for good (page->split). host_uc_fail makes
+ * the next changes to uncached fail half-way, like set_memory_uc() can.
+ */
+extern int host_uc_fail;
+int set_memory_uc(unsigned long addr, int numpages);
+int set_memory_wb(unsigned long addr, int numpages);
+int set_memory_array_uc(unsigned long *addr, int numpages);
+int set_memory_array_wb(unsigned long *addr, int numpages);
+
+/*
+ * CMA: one area in the fake memory, from host_cma_first for host_cma_pages.
+ * The page allocator never hands out its pages; cma_alloc() hands out
+ * aligned runs of single pages, cma_release() takes them back and refuses
+ * pages with other references. A page of the area that the last put_page()
+ * frees is counted in host_cma_lost, one given to __free_pages() fails.
+ */
+struct cma { int unused; };
+extern struct cma host_cma;
+extern struct cma *host_cma_default;
+extern unsigned long host_cma_first, host_cma_pages, host_cma_lost;
+extern int host_cma_fail;   /* allocations left that succeed, < 0 for all */
+void host_cma_init(unsigned long first, unsigned long pages);
+#define host_in_cma(pfn)    ((pfn) - host_cma_first < host_cma_pages)
+struct page *cma_alloc(struct cma *cma, unsigned long count, unsigned int align, bool no_warn);
+bool cma_release(struct cma *cma, const struct page *pages, unsigned long count);
+#define dev_get_cma_area(dev)   host_cma_default
+
+/* One node with one zone */
+
+enum zone_stat_item { NR_FREE_PAGES, NR_FREE_CMA_PAGES };
+#define MAX_NR_ZONES 1
+struct zone { int unused; };
+typedef struct { struct zone node_zones[MAX_NR_ZONES]; } pg_data_t;
+extern pg_data_t host_pgdat;
+extern unsigned long host_high_wmark;
+#define NODE_DATA(nid)          (&host_pgdat)
+#define first_online_node       0
+#define num_online_nodes()      1
+#define page_to_nid(p)          0
+unsigned long zone_page_state(struct zone *zone, enum zone_stat_item item);
+#define high_wmark_pages(z)     host_high_wmark
+#define zone_cma_pages(z)       host_cma_pages
 
 #define VM_MAP 0
 typedef int pgprot_t;
@@ -267,16 +353,27 @@ static inline void shrinker_free(struct shrinker *s) { (void)s; }
 
 /* Work */
 
+/*
+ * Work: a delayed work item runs when the test calls host_run_work() at or
+ * after its time. queue_delayed_work() keeps a queued time,
+ * mod_delayed_work() replaces it.
+ */
 struct workqueue_struct { int unused; };
-struct delayed_work { int queued; };
-extern struct workqueue_struct *system_unbound_wq;
-static inline int queue_delayed_work(struct workqueue_struct *wq, struct delayed_work *w,
-                                     unsigned long delay)
+struct work_struct { int unused; };
+struct delayed_work
 {
-    (void)wq;
-    (void)delay;
-    w->queued++;
-    return 1;
-}
+    int queued;
+    unsigned long when;
+    void (*fn)(struct work_struct *);
+    struct work_struct work;
+    int running;
+};
+#define DECLARE_DELAYED_WORK(n, f) struct delayed_work n = { .fn = (f) }
+extern struct workqueue_struct *system_unbound_wq;
+int queue_delayed_work(struct workqueue_struct *wq, struct delayed_work *w, unsigned long delay);
+int mod_delayed_work(struct workqueue_struct *wq, struct delayed_work *w, unsigned long delay);
+int cancel_delayed_work_sync(struct delayed_work *w);
+/* Run w if it is due, returns whether it ran */
+int host_run_work(struct delayed_work *w);
 
 #endif
