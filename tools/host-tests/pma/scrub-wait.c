@@ -82,10 +82,8 @@ case_partial(void *arg)
     CHECK(env_alloc(&s, 100, 4, FRAME,
                     PMA_ALLOCATE_PINNED | PMA_ALLOCATE_DONT_EVICT | PMA_ALLOCATE_ALLOW_PARTIAL,
                     0, got) == NV_OK,
-          "partial allocation failed (retry skipped %llu, wait skipped idle %llu): "
-          "the retry after the scrubber wait returns the pages found",
-          (unsigned long long)s.cheap[NV_PMA_CHEAP_SCAN2_SKIPPED],
-          (unsigned long long)s.cheap[NV_PMA_CHEAP_SCRUB1_SKIPPED_IDLE]);
+          "partial allocation failed: the retry after the scrubber wait returns the "
+          "pages found");
     CHECK(s.lastAllocated == 2, "got %lu pages, expected 2", (unsigned long)s.lastAllocated);
     env_destroy(&s);
     printf("ok partial\n");

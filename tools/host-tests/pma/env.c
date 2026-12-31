@@ -84,6 +84,12 @@ NvBool NV_API_CALL os_pma_from_top(NvU64 bytes)
     return env_from_top_bytes != 0 && bytes >= env_from_top_bytes;
 }
 void NV_API_CALL os_pma_from_top_event(NvBool failed) { (void)failed; }
+void NV_API_CALL os_pma_trace_event(NvU32 kind, NvU64 addr, NvU64 count, NvU64 page_size,
+                                    NvU64 alignment, NvU32 flags, NvU32 status)
+{
+    (void)kind; (void)addr; (void)count; (void)page_size; (void)alignment;
+    (void)flags; (void)status;
+}
 
 /* //@ hook no-run-off */
 int
