@@ -34,9 +34,13 @@ host_assert_failed(const char *expr, const char *file, int line)
     abort();
 }
 
+int (*host_nonpaged_alloc_fail)(NvLength size);
+
 void *
 portMemAllocNonPaged(NvLength size)
 {
+    if (host_nonpaged_alloc_fail != NULL && host_nonpaged_alloc_fail(size))
+        return NULL;
     return malloc(size ? size : 1);
 }
 

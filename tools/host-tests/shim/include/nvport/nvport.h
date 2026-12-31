@@ -29,6 +29,8 @@ extern "C" {
 /* Memory */
 void *portMemAllocNonPaged(NvLength size);
 void portMemFree(void *p);
+/* While set and returning nonzero, portMemAllocNonPaged() fails. */
+extern int (*host_nonpaged_alloc_fail)(NvLength size);
 #define portMemSet(p, v, n) memset((p), (v), (n))
 #define portMemCopy(dst, dstSize, src, srcSize) memcpy((dst), (src), (srcSize))
 #define portMemCmp(a, b, n) memcmp((a), (b), (n))
@@ -119,6 +121,16 @@ static inline NvU32 portAtomicIncrementU32(volatile NvU32 *p) { return ++*p; }
 static inline NvU32 portAtomicDecrementU32(volatile NvU32 *p) { return --*p; }
 static inline NvU64 portAtomicExIncrementU64(volatile NvU64 *p) { return ++*p; }
 static inline NvU64 portAtomicExGetU64(volatile NvU64 *p) { return *p; }
+
+/* Safe arithmetic */
+static inline NvBool portSafeAddU64(NvU64 a, NvU64 b, NvU64 *pRes)
+{
+    return !__builtin_add_overflow(a, b, pRes);
+}
+static inline NvBool portSafeMulU64(NvU64 a, NvU64 b, NvU64 *pRes)
+{
+    return !__builtin_mul_overflow(a, b, pRes);
+}
 
 /* Utilities */
 static inline NvBool portUtilIsPowerOfTwo(NvU64 x) { return x != 0 && (x & (x - 1)) == 0; }
