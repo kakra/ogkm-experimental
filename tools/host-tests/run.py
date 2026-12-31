@@ -56,6 +56,7 @@ INCLUDE_DIRS = [
     "src/common/sdk/nvidia/inc",
     "src/common/inc",
     "kernel-open/common/inc",
+    "src/nvidia/inc/libraries",
 ]
 
 CFLAGS = [

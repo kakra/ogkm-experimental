@@ -16,6 +16,13 @@ extern "C" {
 #endif
 
 void host_assert_failed(const char *expr, const char *file, int line);
+/*
+ * Assertions a test expects, e.g. the one after an injected allocation
+ * failure: while host_assert_expected is set, a failed assertion is counted
+ * in host_asserts_expected instead of failing the test.
+ */
+extern int host_assert_expected;
+extern unsigned long host_asserts_expected;
 
 #define NV_ASSERT(c) \
     do { if (!(c)) host_assert_failed(#c, __FILE__, __LINE__); } while (0)
@@ -37,6 +44,9 @@ void host_assert_failed(const char *expr, const char *file, int line);
     do { NV_STATUS host_s_ = (s); if (host_s_ != NV_OK) { host_assert_failed(#s, __FILE__, __LINE__); return host_s_; } } while (0)
 #define NV_ASSERT_OK_OR_GOTO(st, s, label) \
     do { (st) = (s); if ((st) != NV_OK) { host_assert_failed(#s, __FILE__, __LINE__); goto label; } } while (0)
+#define NV_ASSERT_TRUE_OR_GOTO(st, c, err, label) \
+    do { if (!(c)) { host_assert_failed(#c, __FILE__, __LINE__); (st) = (err); goto label; } } while (0)
+#define NV_CHECKED_ONLY(x) x
 
 /* NV_CHECK_*: a failed check is not an invariant violation, only a path. */
 #define NV_CHECK(level, c) ((void)(c))

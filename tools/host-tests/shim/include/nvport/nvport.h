@@ -34,6 +34,31 @@ void portMemFree(void *p);
 #define portMemCmp(a, b, n) memcmp((a), (b), (n))
 #define portMemInitialize() ((void)0)
 
+/*
+ * Allocator objects: every allocation goes through host_port_alloc(), which
+ * fails while host_port_alloc_fail says so. A test sets it to inject
+ * allocation failures at chosen points.
+ */
+typedef struct PORT_MEM_ALLOCATOR PORT_MEM_ALLOCATOR;
+struct PORT_MEM_ALLOCATOR
+{
+    unsigned long live;     /* allocations not yet freed */
+};
+extern int (*host_port_alloc_fail)(PORT_MEM_ALLOCATOR *pAlloc, NvLength length);
+void *host_port_alloc(PORT_MEM_ALLOCATOR *pAlloc, NvLength length);
+void host_port_free(PORT_MEM_ALLOCATOR *pAlloc, void *p);
+#define PORT_ALLOC(pAlloc, length) host_port_alloc((pAlloc), (length))
+#define PORT_FREE(pAlloc, pMem) host_port_free((pAlloc), (pMem))
+
+/* The containers keep their consistency checks of checked builds. */
+#ifndef PORT_IS_CHECKED_BUILD
+#define PORT_IS_CHECKED_BUILD 1
+#endif
+void host_breakpoint(const char *file, int line);
+#define PORT_BREAKPOINT() host_breakpoint(__FILE__, __LINE__)
+#define PORT_BREAKPOINT_CHECKED() PORT_BREAKPOINT()
+#define PORT_DUMP_STACK() ((void)0)
+
 /* Locks */
 typedef struct PORT_SPINLOCK
 {

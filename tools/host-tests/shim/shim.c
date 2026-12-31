@@ -19,9 +19,17 @@ host_fail(const char *what, const void *lock)
     abort();
 }
 
+int host_assert_expected;
+unsigned long host_asserts_expected;
+
 void
 host_assert_failed(const char *expr, const char *file, int line)
 {
+    if (host_assert_expected)
+    {
+        host_asserts_expected++;
+        return;
+    }
     fprintf(stderr, "FAIL: driver assertion %s at %s:%d\n", expr, file, line);
     abort();
 }
@@ -36,6 +44,41 @@ void
 portMemFree(void *p)
 {
     free(p);
+}
+
+int (*host_port_alloc_fail)(PORT_MEM_ALLOCATOR *pAlloc, NvLength length);
+
+void *
+host_port_alloc(PORT_MEM_ALLOCATOR *pAlloc, NvLength length)
+{
+    void *p;
+
+    if (pAlloc == NULL)
+        host_fail("allocation without an allocator", NULL);
+    if (host_port_alloc_fail != NULL && host_port_alloc_fail(pAlloc, length))
+        return NULL;
+    p = malloc(length ? length : 1);
+    if (p != NULL)
+        pAlloc->live++;
+    return p;
+}
+
+void
+host_port_free(PORT_MEM_ALLOCATOR *pAlloc, void *p)
+{
+    if (p == NULL)
+        return;
+    if (pAlloc == NULL || pAlloc->live == 0)
+        host_fail("free of memory the allocator does not hold", pAlloc);
+    pAlloc->live--;
+    free(p);
+}
+
+void
+host_breakpoint(const char *file, int line)
+{
+    fprintf(stderr, "FAIL: driver breakpoint at %s:%d\n", file, line);
+    abort();
 }
 
 NV_STATUS
