@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 03:45:57 +0000
+Subject: [PATCH] fix(uvm): honor the inclusive PMA eviction limit
+
+Accept root chunks ending exactly at phys_end. Check the upper bound
+before subtracting to avoid wrapping address arithmetic.
+---
+ kernel-open/nvidia-uvm/uvm_pmm_gpu.c                          | 4 +++-
+ .../gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h       | 2 +-
+ 2 files changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/kernel-open/nvidia-uvm/uvm_pmm_gpu.c b/kernel-open/nvidia-uvm/uvm_pmm_gpu.c
+index 59d878ed..f78d6b2b 100644
+--- a/kernel-open/nvidia-uvm/uvm_pmm_gpu.c
++++ b/kernel-open/nvidia-uvm/uvm_pmm_gpu.c
+@@ -2581,7 +2581,9 @@ static NV_STATUS uvm_pmm_gpu_pma_evict_pages(void *void_pmm,
+ 
+         root_chunk = root_chunk_from_chunk(pmm, chunk);
+ 
+-        if (chunk->address < phys_start || chunk->address + UVM_CHUNK_SIZE_MAX > phys_end) {
++        // PMA supplies the inclusive last byte. Check the whole root chunk.
++        if (chunk->address < phys_start || chunk->address > phys_end ||
++            phys_end - chunk->address < UVM_CHUNK_SIZE_MAX - 1) {
+             // If the chunk we get is outside of the physical range requested,
+             // just give up and return an error.
+             //
+diff --git a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h
+index 3883544c..552f2b9e 100644
+--- a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h
++++ b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h
+@@ -319,7 +319,7 @@ NV_STATUS pmaRegisterRegion(PMA *pPma, NvU32 id, NvBool bAsyncEccScrub,
+  *          minimumSpeed.
+  *      PMA_ALLOCATE_SPECIFY_ADDRESS_RANGE
+  *          Restrict the allowable physical address range for
+- *          allocation to [physBegin, physEnd).
++ *          allocation to [physBegin, physEnd], inclusive.
+  *      PMA_ALLOCATE_SPECIFY_REGION_ID
+  *          Only service allocations out of 'regionId'.  The
+  *          regionId is assigned in pmaRegisterRegion.

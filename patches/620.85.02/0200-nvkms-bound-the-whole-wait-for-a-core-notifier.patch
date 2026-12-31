@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Fri, 1 Jan 2027 17:38:33 +0100
+Subject: [PATCH] nvkms: bound the whole wait for a core notifier
+
+Restarting the stuck timeout whenever GET moves keeps a slow channel
+going, but a GET that keeps moving without ever reaching PUT, such as a
+channel that loops or goes back and forth, then restarts it for ever.
+The wait holds the NVKMS lock and often DRM locks, from the PM notifier
+on resume too, so the system hangs as before.
+
+Keep the timeout for a stopped channel and bound the whole wait as
+well, at 30 s: three times that timeout, so a slow channel that still
+moves gets three times the time a stopped one does before the wait gives
+up. The wait returns as the timeout for a stopped channel does, with an
+error logged; nvEvoWaitForCoreNotifier() returns nothing, so its callers
+cannot see the failure and go on as after that timeout.
+
+Found in a review of the series. Built, not tested.
+
+Fixes: 9f4c94338619 ("nvkms: only give up on a core notifier when GET stops moving")
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/src/nvkms-dma.c | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/src/nvidia-modeset/src/nvkms-dma.c b/src/nvidia-modeset/src/nvkms-dma.c
+index ae452f10..3c52a4f6 100644
+--- a/src/nvidia-modeset/src/nvkms-dma.c
++++ b/src/nvidia-modeset/src/nvkms-dma.c
+@@ -210,6 +210,7 @@ static NvBool EvoCheckNotifier(const NVDispEvoRec *pDispEvo,
+     volatile NvU32 *pNotifier = pDevEvo->core->notifierDma.cpuAddress;
+     NvU64 startTime = 0;
+     NvU64 stuckStartTime = 0;
++    NvU64 maxStartTime = 0;
+     NvU32 lastGet = 0;
+ 
+     nvAssert(pNotifier != NULL);
+@@ -267,6 +268,23 @@ static NvBool EvoCheckNotifier(const NVDispEvoRec *pDispEvo,
+             return TRUE;
+         }
+ 
++        /*
++         * GET that keeps moving without reaching PUT, such as a channel
++         * that loops or goes back and forth, restarts the timeout above
++         * for ever. Bound the whole wait as well, at three times the
++         * timeout for a stopped channel.
++         */
++        if (nvExceedsTimeoutUSec(pDevEvo, &maxStartTime,
++                                 3 * NV_EVO_NOTIFIER_STUCK_TIMEOUT_USEC)) {
++            nvEvoLogDisp(pDispEvo, EVO_LOG_ERROR,
++                         "Display core channel did not complete the "
++                         "notification in time "
++                         "(%d:0x%08x, GET 0x%x, PUT 0x%x); "
++                         "giving up waiting for it.",
++                         sd, val, get, p->put_offset);
++            return TRUE;
++        }
++
+         nvkms_yield();
+     } while (TRUE);
+ }

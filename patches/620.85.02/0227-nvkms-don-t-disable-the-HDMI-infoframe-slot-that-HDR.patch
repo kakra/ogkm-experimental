@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Thu, 31 Dec 2026 14:27:41 +0100
+Subject: [PATCH] nvkms: don't disable the HDMI infoframe slot that HDR is
+ about to reuse
+
+On GPUs without generic shared infoframes, the vendor-specific and HDR
+infoframes share one hardware slot. Every infoframe update first disabled
+the slot through an RM control when there was no vendor-specific infoframe to
+send, and then wrote the HDR infoframe to it. A frame scanned out in between
+has no HDR metadata.
+
+Leave the slot alone if the HDR infoframe is going to overwrite it anyway.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/src/nvkms-hdmi.c | 20 ++++++++++++++++++--
+ 1 file changed, 18 insertions(+), 2 deletions(-)
+
+diff --git a/src/nvidia-modeset/src/nvkms-hdmi.c b/src/nvidia-modeset/src/nvkms-hdmi.c
+index 39acc959..cbbf01b2 100644
+--- a/src/nvidia-modeset/src/nvkms-hdmi.c
++++ b/src/nvidia-modeset/src/nvkms-hdmi.c
+@@ -718,7 +718,8 @@ SendVendorSpecificInfoFrame(const NVDispEvoRec *pDispEvo,
+                             NvEvoInfoFrameTransmitControl *currentTransmitCtrl,
+                             NvEvoInfoFrameTransmitControl *newTransmitCtrl,
+                             NVT_EDID_INFO *pEdidInfo,
+-                            NvBool allmActive)
++                            NvBool allmActive,
++                            NvBool hdrReplacesVsif)
+ {
+     const NVDispHeadStateEvoRec *pHeadState = &pDispEvo->headState[head];
+     NVT_VENDOR_SPECIFIC_INFOFRAME_CTRL vendorCtrl = pInfoFrameState->vendorSpecificCtrl;
+@@ -758,6 +759,14 @@ SendVendorSpecificInfoFrame(const NVDispEvoRec *pDispEvo,
+         ((vendorCtrl.HDMIFormat == NVT_HDMI_VS_BYTE4_HDMI_VID_FMT_3D) &&
+          !pEdidInfo->HDMI3DSupported)) {
+ 
++        /*
++         * The HDR InfoFrame is about to overwrite the slot. Disabling it
++         * first could leave a frame without HDR metadata.
++         */
++        if (hdrReplacesVsif) {
++            return;
++        }
++
+         UpdateVendorSpecificInfoFrame(pDispEvo,
+                                       head,
+                                       currentTransmitCtrl,
+@@ -871,6 +880,7 @@ void nvUpdateHdmiInfoFrames(const NVDispEvoRec *pDispEvo,
+                             NVDpyEvoRec *pDpyEvo)
+ {
+     NvBool allmActive;
++    NvBool hdrReplacesVsif;
+ 
+     if (!nvDpyIsHdmiEvo(pDpyEvo)) {
+         return;
+@@ -898,13 +908,19 @@ void nvUpdateHdmiInfoFrames(const NVDispEvoRec *pDispEvo,
+ 
+     allmActive = GetAllmActive(pDispEvo, pDpyEvo, pDpyEvo->apiHead);
+ 
++    /* SendHDRInfoFrame() uses the vendor-specific slot on these GPUs */
++    hdrReplacesVsif =
++        !pDispEvo->pDevEvo->caps.supportsGenericSharedInfoFrames &&
++        nvDpyIsHDRCapable(pDpyEvo);
++
+     SendVendorSpecificInfoFrame(pDispEvo,
+                                 head,
+                                 pInfoFrameState,
+                                 &flipState->vendorSpecificInfoframeTransmitCtrl,
+                                 newTransmitCtrl,
+                                 &pDpyEvo->parsedEdid.info,
+-                                allmActive);
++                                allmActive,
++                                hdrReplacesVsif);
+ 
+     SendHDRInfoFrame(pDpyEvo,
+                      head,

@@ -1,0 +1,206 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 31 Dec 2026 17:43:26 +0100
+Subject: [PATCH] nvidia: skip the last scrubber wait of a failed PMA
+ allocation
+
+When a PMA allocation with scrub on free fails, it waits for the
+scrubber to finish enough pages and retries once with eviction turned
+off. When the retry fails too, it waits for the scrubber a second time
+and returns NV_ERR_NO_MEMORY without another attempt. That second wait
+cannot change the result. It only holds the allocation mutex longer,
+and every other allocation of the GPU queues behind it, while the
+failed caller waits to fall back to system memory.
+
+Skip the second wait. The pages it would have collected are collected
+by the next allocation, which checks for scrubbed pages before its
+scan, as before. cheap_scrub2_skipped in
+/proc/driver/nvidia/pma_contig_fail counts the skipped waits;
+scrub2_ns_total of the previous patch shows what they cost before.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h     | 16 +++++++++++++++
+ kernel-open/nvidia/nv-procfs.c                | 11 +++++++++-
+ kernel-open/nvidia/os-interface.c             |  9 +++++++++
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h  | 16 +++++++++++++++
+ .../phys_mem_allocator/phys_mem_allocator.c   | 20 +++++++++++++++++--
+ 5 files changed, 69 insertions(+), 3 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index d7ec0201..5728375a 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -98,6 +98,17 @@ void NV_API_CALL os_vram_pressure_event(NvU32 event, NvU64 bytes);
+ void NV_API_CALL os_vram_pressure_get(NvU32 event, NvU64 *count, NvU64 *bytes,
+                                       NvU64 *last_ns);
+ 
++/*
++ * Failed PMA allocations made cheaper: the steps skipped because they could
++ * not change the result.
++ */
++typedef enum
++{
++    /* the wait for the scrubber after the last pass, with no pass after it */
++    NV_PMA_CHEAP_SCRUB2_SKIPPED = 0,
++    NV_PMA_CHEAP_EVENT_COUNT
++} nv_pma_cheap_event_t;
++
+ /*
+  * Details of the failed contiguous PMA allocations, read by
+  * /proc/driver/nvidia/pma_contig_fail. The last_* fields of one failure are
+@@ -208,6 +219,8 @@ typedef struct
+     NvU64 last_vidmem_owner;
+     NvU64 last_vidmem_type;
+     NvU64 last_vidmem_bytes;
++    /* steps of failed allocations skipped, by nv_pma_cheap_event_t */
++    NvU64 cheap[NV_PMA_CHEAP_EVENT_COUNT];
+ } nv_pma_contig_fail_t;
+ 
+ typedef enum
+@@ -259,6 +272,9 @@ void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *trace);
+ /* Record how long one PMA allocation waited for the allocation mutex. */
+ void NV_API_CALL os_pma_lock_wait_event(NvU64 wait_ns);
+ 
++/* Count one step of a failed PMA allocation skipped (nv_pma_cheap_event_t). */
++void NV_API_CALL os_pma_cheap_event(NvU32 event);
++
+ /*
+  * Count one failed contiguous video memory allocation by the attributes the
+  * client asked for. phys and format are the NVOS32_ATTR_PHYSICALITY and
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index ea694233..d501cdca 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -610,8 +610,15 @@ NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(vram_pressure);
+  * contiguous allocations (see nv_pma_contig_fail_t); alloc_lock_* is the
+  * wait for the allocation mutex of every allocation that took it. vidmem_*
+  * counts the failed contiguous video memory allocations by the physicality,
+- * format, ISO flag and type the client asked for.
++ * format, ISO flag and type the client asked for. cheap_* counts the steps
++ * of failed allocations skipped because they could not change the result.
+  */
++/* Names of the nv_pma_cheap_event_t counters, in order. */
++static const char * const nv_pma_cheap_names[NV_PMA_CHEAP_EVENT_COUNT] =
++{
++    [NV_PMA_CHEAP_SCRUB2_SKIPPED] = "cheap_scrub2_skipped",
++};
++
+ static int
+ nv_procfs_read_pma_contig_fail(
+     struct seq_file *s,
+@@ -705,6 +712,8 @@ nv_procfs_read_pma_contig_fail(
+     seq_printf(s, "last_vidmem_owner 0x%llx\n", st.last_vidmem_owner);
+     seq_printf(s, "last_vidmem_type %llu\n", st.last_vidmem_type);
+     seq_printf(s, "last_vidmem_bytes %llu\n", st.last_vidmem_bytes);
++    for (i = 0; i < NV_PMA_CHEAP_EVENT_COUNT; i++)
++        seq_printf(s, "%s %llu\n", nv_pma_cheap_names[i], st.cheap[i]);
+ 
+     return 0;
+ }
+diff --git a/kernel-open/nvidia/os-interface.c b/kernel-open/nvidia/os-interface.c
+index 2c595544..55f95629 100644
+--- a/kernel-open/nvidia/os-interface.c
++++ b/kernel-open/nvidia/os-interface.c
+@@ -1573,6 +1573,7 @@ static atomic64_t nv_pma_cf_last_in_flight;
+ static atomic64_t nv_pma_alloc_lock_count;
+ static atomic64_t nv_pma_alloc_lock_wait_ns_total;
+ static atomic64_t nv_pma_alloc_lock_wait_ns_max;
++static atomic64_t nv_pma_cheap[NV_PMA_CHEAP_EVENT_COUNT];
+ 
+ /* The failed contiguous video memory allocations by their attributes. */
+ static atomic64_t nv_pma_vm_fail;
+@@ -1708,6 +1709,8 @@ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats)
+     stats->alloc_lock_count  = atomic64_read(&nv_pma_alloc_lock_count);
+     stats->alloc_lock_wait_ns_total = atomic64_read(&nv_pma_alloc_lock_wait_ns_total);
+     stats->alloc_lock_wait_ns_max = atomic64_read(&nv_pma_alloc_lock_wait_ns_max);
++    for (i = 0; i < NV_PMA_CHEAP_EVENT_COUNT; i++)
++        stats->cheap[i] = atomic64_read(&nv_pma_cheap[i]);
+ 
+     stats->vidmem_fail       = atomic64_read(&nv_pma_vm_fail);
+     for (i = 0; i < 4; i++)
+@@ -1792,6 +1795,12 @@ void NV_API_CALL os_pma_lock_wait_event(NvU64 wait_ns)
+     nv_atomic64_max(&nv_pma_alloc_lock_wait_ns_max, wait_ns);
+ }
+ 
++void NV_API_CALL os_pma_cheap_event(NvU32 event)
++{
++    if (event < NV_PMA_CHEAP_EVENT_COUNT)
++        atomic64_inc(&nv_pma_cheap[event]);
++}
++
+ void NV_API_CALL os_pma_vidmem_fail_event(NvU32 attr, NvU32 attr2, NvU32 owner,
+                                           NvU32 type, NvU32 phys, NvU32 format,
+                                           NvBool iso, NvBool plain, NvU64 bytes)
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index d7ec0201..5728375a 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -98,6 +98,17 @@ void NV_API_CALL os_vram_pressure_event(NvU32 event, NvU64 bytes);
+ void NV_API_CALL os_vram_pressure_get(NvU32 event, NvU64 *count, NvU64 *bytes,
+                                       NvU64 *last_ns);
+ 
++/*
++ * Failed PMA allocations made cheaper: the steps skipped because they could
++ * not change the result.
++ */
++typedef enum
++{
++    /* the wait for the scrubber after the last pass, with no pass after it */
++    NV_PMA_CHEAP_SCRUB2_SKIPPED = 0,
++    NV_PMA_CHEAP_EVENT_COUNT
++} nv_pma_cheap_event_t;
++
+ /*
+  * Details of the failed contiguous PMA allocations, read by
+  * /proc/driver/nvidia/pma_contig_fail. The last_* fields of one failure are
+@@ -208,6 +219,8 @@ typedef struct
+     NvU64 last_vidmem_owner;
+     NvU64 last_vidmem_type;
+     NvU64 last_vidmem_bytes;
++    /* steps of failed allocations skipped, by nv_pma_cheap_event_t */
++    NvU64 cheap[NV_PMA_CHEAP_EVENT_COUNT];
+ } nv_pma_contig_fail_t;
+ 
+ typedef enum
+@@ -259,6 +272,9 @@ void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *trace);
+ /* Record how long one PMA allocation waited for the allocation mutex. */
+ void NV_API_CALL os_pma_lock_wait_event(NvU64 wait_ns);
+ 
++/* Count one step of a failed PMA allocation skipped (nv_pma_cheap_event_t). */
++void NV_API_CALL os_pma_cheap_event(NvU32 event);
++
+ /*
+  * Count one failed contiguous video memory allocation by the attributes the
+  * client asked for. phys and format are the NVOS32_ATTR_PHYSICALITY and
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+index 9a801ff3..85decdc0 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+@@ -1140,8 +1140,24 @@ pmaAllocatePages_retry:
+         NvU64       scrubStartNs;
+ 
+         scrubStartNs = _pmaTimeNs();
+-        status = scrubCheckAndWaitForSize(pPma->pScrubObj, numPagesLeftToAllocate,
+-                                          pageSize, &pPmaScrubList, &count);
++        if (tryAlloc)
++        {
++            status = scrubCheckAndWaitForSize(pPma->pScrubObj, numPagesLeftToAllocate,
++                                              pageSize, &pPmaScrubList, &count);
++        }
++        else
++        {
++            //
++            // The retry after the first wait has failed and there is no
++            // further one: waiting for the scrubber again cannot change the
++            // result, it only holds the allocation mutex longer while the
++            // other allocations queue behind it. The next allocation collects
++            // the scrubbed pages, before its scan.
++            //
++            os_pma_cheap_event(NV_PMA_CHEAP_SCRUB2_SKIPPED);
++            status = NV_ERR_NO_MEMORY;
++            count = 0;
++        }
+         pTrace->scrub_ns[scrubIdx] += _pmaTimeNs() - scrubStartNs;
+ 
+         if (status == NV_OK)

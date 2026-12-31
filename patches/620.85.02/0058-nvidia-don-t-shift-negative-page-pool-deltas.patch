@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Wed, 30 Dec 2026 20:22:39 +0100
+Subject: [PATCH] nvidia: don't shift negative page pool deltas
+
+nv_mem_pool_mod_node_reclaimable() and the uncached pool counter in
+nv_mem_pool_mod_misc_reclaimable() shift delta_compound_pages left by
+the pool order. The delta is negative whenever pages leave a pool, and
+a left shift of a negative value is undefined in C. The kernel builds
+with -fno-strict-overflow, and GCC and Clang give the expected result,
+so this changes no behaviour, but UBSan flags it. Multiply instead.
+
+The shift in nv_mem_pool_mod_node_reclaimable() comes from the
+driver's own nv_mem_pool_mod_misc_reclaimable(); the uncached counter
+was added by the patch named below. Belongs after "nvidia: reserve
+room in the uncached pool before adding pages", which split the two.
+
+Reported-by: maseckt <138674313+maseckt@users.noreply.github.com>
+Fixes: acecce35d392 ("nvidia: keep uncached and write-combined sysmem pages uncached in a pool")
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/nvidia/nv-vm.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
+index 09a1eb57..cebab37b 100644
+--- a/kernel-open/nvidia/nv-vm.c
++++ b/kernel-open/nvidia/nv-vm.c
+@@ -454,7 +454,7 @@ static void nv_mem_pool_mod_node_reclaimable(nv_page_pool_t *mem_pool, long delt
+     if (delta_compound_pages != 0)
+         mod_node_page_state(NODE_DATA(mem_pool->node_id),
+                             NR_KERNEL_MISC_RECLAIMABLE,
+-                            delta_compound_pages << mem_pool->order);
++                            delta_compound_pages * (1L << mem_pool->order));
+ #endif
+ }
+ 
+@@ -462,7 +462,7 @@ static void nv_mem_pool_mod_misc_reclaimable(nv_page_pool_t *mem_pool, long delt
+ {
+     nv_mem_pool_mod_node_reclaimable(mem_pool, delta_compound_pages);
+     if (mem_pool->uncached)
+-        atomic_long_add(delta_compound_pages << mem_pool->order, &nv_uncached_pool_pages);
++        atomic_long_add(delta_compound_pages * (1L << mem_pool->order), &nv_uncached_pool_pages);
+ }
+ 
+ static unsigned long

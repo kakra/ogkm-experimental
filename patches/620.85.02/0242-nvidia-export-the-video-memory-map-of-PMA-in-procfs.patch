@@ -1,0 +1,794 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 31 Dec 2026 16:20:15 +0100
+Subject: [PATCH] nvidia: export the video memory map of PMA in procfs
+
+The counters of the failed contiguous PMA allocations say that video
+memory was free but not in one piece; they cannot show where the free
+frames are, which frames block a run, or whether frames are held by the
+scrubber or by eviction. Export PMA's own bitmap, per GPU, under
+/proc/driver/nvidia/gpus/<bdf>/:
+
+vidmem_layout (text): version 1, clock monotonic, now_ns, frame_size
+65536, chunk_frames 32768, chunk_bytes, the planes in order (unpinned
+pinned evicting scrubbing persistent numa_reuse blacklist; a frame with
+neither of the first two set is free), the number of regions, one line
+per region ("region <i> base <addr> size <bytes> frames <n> first_frame
+<n> offset <bytes> bytes <bytes>"), and bitmap_bytes.
+
+vidmem_bitmap (binary): the regions one after the other, at the offsets
+of vidmem_layout. Each region is split into chunks of chunk_frames
+frames from its frame 0, the last one possibly shorter. A chunk holds
+the 7 planes one after the other, each ceil(frames / 64) little-endian
+64-bit words, bit i of word w for frame 64 * w + i of the chunk. Read
+offsets and lengths must be multiples of 8.
+
+vidmem_stats (text): total_frames, free_frames, total_2m_pages and
+free_2m_pages from the PMA statistics, without a scan.
+
+The files fail with ENODEV while the GPU is not initialized or lost,
+EAGAIN during a reset. A read holds the RM API lock for read, which GPU
+teardown takes for write, and nv_system_pm_lock like the other RM procfs
+files.
+
+Cost: nothing without a reader, PMA keeps these planes anyway. Each
+chunk of a read is copied under the PMA spinlock into a buffer allocated
+at open: 28 KiB for 32768 frames (2 GiB of video memory), during which
+PMA allocations and frees wait. A 12 GiB card has 6 chunks. Measured on
+such a card, a pread() of one chunk took 2 us (median), which bounds the
+time under the lock, and of the whole bitmap 12 us. Single reads took up
+to about 2 ms on a busy desktop; how much of that was under the lock was
+not measured.
+
+Readers should read whole chunks and not more often than a few times a
+second. vidmem_stats is O(1), about 1 us per read.
+
+Security: the files are world-readable (0444) for ease of use. Every
+local user can see the video memory use of all processes: the pattern
+of allocations, not their contents, which may serve as a side channel on
+the allocation behavior of others. A user reading in a tight loop can
+slow down allocations a little through the spinlock. To restrict them,
+chmod the files after the module has loaded (procfs keeps the mode until
+the entries are removed); a module parameter can follow if needed.
+
+Suggested-by: maseckt <138674313+maseckt@users.noreply.github.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv.h                   |  22 ++
+ kernel-open/nvidia/nv-procfs.c                | 300 ++++++++++++++++++
+ src/nvidia/arch/nvalloc/unix/include/nv.h     |  22 ++
+ src/nvidia/arch/nvalloc/unix/src/osapi.c      | 134 ++++++++
+ src/nvidia/exports_link_command.txt           |   2 +
+ .../phys_mem_allocator/phys_mem_allocator.h   |  20 ++
+ .../gpu/mem_mgr/phys_mem_allocator/regmap.h   |   3 +
+ .../phys_mem_allocator/phys_mem_allocator.c   |  75 +++++
+ .../gpu/mem_mgr/phys_mem_allocator/regmap.c   |  22 ++
+ 9 files changed, 600 insertions(+)
+
+diff --git a/kernel-open/common/inc/nv.h b/kernel-open/common/inc/nv.h
+index e0224ccc..98c7fd25 100644
+--- a/kernel-open/common/inc/nv.h
++++ b/kernel-open/common/inc/nv.h
+@@ -780,6 +780,26 @@ typedef struct
+     const char *db_support;
+ } nv_power_info_t;
+ 
++/* Video memory map of a GPU's PMA, see rm_vidmem_get_layout() */
++#define NV_VIDMEM_MAX_REGIONS     32
++#define NV_VIDMEM_FRAME_SHIFT     16      /* PMA frames of 64 KiB */
++#define NV_VIDMEM_PLANES          7       /* PMA bitplanes per frame */
++#define NV_VIDMEM_CHUNK_FRAMES    32768   /* frames per locked copy */
++
++typedef struct
++{
++    NvU32 count;
++    struct
++    {
++        NvU64 base;         /* physical address of frame 0 */
++        NvU64 frames;
++    } region[NV_VIDMEM_MAX_REGIONS];
++    NvU64 total_frames;
++    NvU64 free_frames;
++    NvU64 total_2m_pages;
++    NvU64 free_2m_pages;
++} nv_vidmem_layout_t;
++
+ /*
+  * Sensors read from the RM user shared data (RUSD) page for hwmon.
+  * A reading with timestamp 0 has no valid data.
+@@ -1340,6 +1360,8 @@ NV_STATUS  NV_API_CALL rm_ref_dynamic_power(nvidia_stack_t *, nv_state_t *, nv_d
+ void       NV_API_CALL rm_unref_dynamic_power(nvidia_stack_t *, nv_state_t *, nv_dynamic_power_mode_t);
+ NV_STATUS  NV_API_CALL rm_transition_dynamic_power(nvidia_stack_t *, nv_state_t *, NvBool, NvBool *);
+ void       NV_API_CALL rm_get_power_info(nvidia_stack_t *, nv_state_t *, nv_power_info_t *);
++NV_STATUS  NV_API_CALL rm_vidmem_get_layout(nvidia_stack_t *, nv_state_t *, nv_vidmem_layout_t *);
++NV_STATUS  NV_API_CALL rm_vidmem_read_chunk(nvidia_stack_t *, nv_state_t *, NvU32, NvU64, NvU64, NvU64 *);
+ NV_STATUS  NV_API_CALL rm_hwmon_set_polling(nvidia_stack_t *, nv_state_t *, NvBool, NvBool);
+ void       NV_API_CALL rm_hwmon_read(nvidia_stack_t *, nv_state_t *, nv_hwmon_reading_t *, NvU32 *);
+ 
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 9e1a2667..0058d803 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -229,6 +229,294 @@ nv_procfs_read_power(
+ 
+ NV_DEFINE_SINGLE_NVRM_PROCFS_FILE(power);
+ 
++/*
++ * Video memory map of the GPU's PMA, see the commit introducing it:
++ * vidmem_layout describes vidmem_bitmap, vidmem_stats gives the PMA-wide
++ * counts without a scan. The bitmap holds, for each region and from its
++ * frame 0, chunks of NV_VIDMEM_CHUNK_FRAMES frames (the last one may be
++ * shorter); a chunk holds the NV_VIDMEM_PLANES PMA bitplanes one after the
++ * other, each ceil(frames / 64) little-endian 64-bit words with bit i of
++ * word w for frame 64 * w + i of the chunk. Each chunk is copied under the
++ * PMA spinlock, so a chunk is consistent in itself, the file as a whole is
++ * not.
++ */
++static const char * const nv_vidmem_plane_names[NV_VIDMEM_PLANES] =
++{
++    "unpinned", "pinned", "evicting", "scrubbing", "persistent",
++    "numa_reuse", "blacklist",
++};
++
++static int nv_vidmem_errno(NV_STATUS status)
++{
++    switch (status)
++    {
++        case NV_OK:
++            return 0;
++        case NV_ERR_NOT_READY:
++        case NV_ERR_GPU_IS_LOST:
++            return -ENODEV;
++        case NV_ERR_GPU_IN_FULLCHIP_RESET:
++            return -EAGAIN;
++        case NV_ERR_INVALID_ARGUMENT:
++            return -EINVAL;
++        default:
++            return -EIO;
++    }
++}
++
++static NvU64 nv_vidmem_chunk_bytes(NvU64 frames)
++{
++    return (NvU64)NV_VIDMEM_PLANES * ((frames + 63) / 64) * sizeof(NvU64);
++}
++
++// Bytes of a region in vidmem_bitmap
++static NvU64 nv_vidmem_region_bytes(NvU64 frames)
++{
++    NvU64 full = frames / NV_VIDMEM_CHUNK_FRAMES;
++    NvU64 rest = frames % NV_VIDMEM_CHUNK_FRAMES;
++
++    return full * nv_vidmem_chunk_bytes(NV_VIDMEM_CHUNK_FRAMES) +
++           (rest ? nv_vidmem_chunk_bytes(rest) : 0);
++}
++
++static int nv_vidmem_get_layout(nv_state_t *nv, nv_vidmem_layout_t *layout)
++{
++    nvidia_stack_t *sp = NULL;
++    NV_STATUS status;
++
++    if (nv_kmem_cache_alloc_stack(&sp) != 0)
++        return -ENOMEM;
++
++    status = rm_vidmem_get_layout(sp, nv, layout);
++    nv_kmem_cache_free_stack(sp);
++
++    return nv_vidmem_errno(status);
++}
++
++static int
++nv_procfs_read_vidmem_layout(
++    struct seq_file *s,
++    void *v
++)
++{
++    nv_state_t *nv = s->private;
++    nv_vidmem_layout_t *layout;
++    NvU64 first_frame = 0, offset = 0;
++    NvU32 i;
++    int ret;
++
++    layout = kzalloc(sizeof(*layout), GFP_KERNEL);
++    if (layout == NULL)
++        return -ENOMEM;
++
++    ret = nv_vidmem_get_layout(nv, layout);
++    if (ret != 0)
++        goto done;
++
++    seq_printf(s, "version 1\n");
++    seq_printf(s, "clock monotonic\n");
++    seq_printf(s, "now_ns %llu\n", ktime_get_ns());
++    seq_printf(s, "frame_size %u\n", 1U << NV_VIDMEM_FRAME_SHIFT);
++    seq_printf(s, "chunk_frames %u\n", NV_VIDMEM_CHUNK_FRAMES);
++    seq_printf(s, "chunk_bytes %llu\n", nv_vidmem_chunk_bytes(NV_VIDMEM_CHUNK_FRAMES));
++    seq_printf(s, "planes");
++    for (i = 0; i < NV_VIDMEM_PLANES; i++)
++        seq_printf(s, " %s", nv_vidmem_plane_names[i]);
++    seq_printf(s, "\n");
++    seq_printf(s, "regions %u\n", layout->count);
++
++    // region id base size frames first_frame bitmap_offset bitmap_bytes
++    for (i = 0; i < layout->count; i++)
++    {
++        NvU64 frames = layout->region[i].frames;
++        NvU64 bytes = nv_vidmem_region_bytes(frames);
++
++        seq_printf(s, "region %u base 0x%llx size %llu frames %llu first_frame %llu offset %llu bytes %llu\n",
++                   i, layout->region[i].base,
++                   frames << NV_VIDMEM_FRAME_SHIFT, frames, first_frame,
++                   offset, bytes);
++        first_frame += frames;
++        offset += bytes;
++    }
++    seq_printf(s, "bitmap_bytes %llu\n", offset);
++
++done:
++    kfree(layout);
++    return ret;
++}
++
++NV_DEFINE_SINGLE_NVRM_PROCFS_FILE(vidmem_layout);
++
++static int
++nv_procfs_read_vidmem_stats(
++    struct seq_file *s,
++    void *v
++)
++{
++    nv_state_t *nv = s->private;
++    nv_vidmem_layout_t *layout;
++    int ret;
++
++    layout = kzalloc(sizeof(*layout), GFP_KERNEL);
++    if (layout == NULL)
++        return -ENOMEM;
++
++    ret = nv_vidmem_get_layout(nv, layout);
++    if (ret == 0)
++    {
++        seq_printf(s, "now_ns %llu\n", ktime_get_ns());
++        seq_printf(s, "total_frames %llu\n", layout->total_frames);
++        seq_printf(s, "free_frames %llu\n", layout->free_frames);
++        seq_printf(s, "total_2m_pages %llu\n", layout->total_2m_pages);
++        seq_printf(s, "free_2m_pages %llu\n", layout->free_2m_pages);
++    }
++
++    kfree(layout);
++    return ret;
++}
++
++NV_DEFINE_SINGLE_NVRM_PROCFS_FILE(vidmem_stats);
++
++typedef struct
++{
++    nv_state_t *nv;
++    nv_vidmem_layout_t layout;
++    NvU64 buf[NV_VIDMEM_PLANES * (NV_VIDMEM_CHUNK_FRAMES / 64)];
++} nv_vidmem_bitmap_file_t;
++
++static int
++nv_procfs_open_vidmem_bitmap(
++    struct inode *inode,
++    struct file *file
++)
++{
++    nv_vidmem_bitmap_file_t *f = kvzalloc(sizeof(*f), GFP_KERNEL);
++
++    if (f == NULL)
++        return -ENOMEM;
++
++    f->nv = NV_PDE_DATA(inode);
++    file->private_data = f;
++
++    return 0;
++}
++
++static int
++nv_procfs_release_vidmem_bitmap(
++    struct inode *inode,
++    struct file *file
++)
++{
++    kvfree(file->private_data);
++    return 0;
++}
++
++/*
++ * Reads whole or partial chunks; offset and size must be multiples of 8.
++ * Each chunk is fetched under the PMA lock right before it is copied out.
++ */
++static ssize_t
++nv_procfs_read_vidmem_bitmap(
++    struct file *file,
++    char __user *ubuf,
++    size_t size,
++    loff_t *ppos
++)
++{
++    nv_vidmem_bitmap_file_t *f = file->private_data;
++    nvidia_stack_t *sp = NULL;
++    NvU64 pos = *ppos, region_start = 0;
++    size_t done = 0;
++    NvU32 r;
++    int ret;
++
++    if ((pos % sizeof(NvU64)) != 0 || (size % sizeof(NvU64)) != 0)
++        return -EINVAL;
++
++    ret = nv_down_read_interruptible(&nv_system_pm_lock);
++    if (ret < 0)
++        return ret;
++
++    ret = nv_vidmem_get_layout(f->nv, &f->layout);
++    if (ret != 0)
++        goto out;
++
++    if (nv_kmem_cache_alloc_stack(&sp) != 0)
++    {
++        ret = -ENOMEM;
++        goto out;
++    }
++
++    for (r = 0; r < f->layout.count && done < size; r++)
++    {
++        NvU64 frames = f->layout.region[r].frames;
++        NvU64 region_bytes = nv_vidmem_region_bytes(frames);
++        NvU64 full_bytes = nv_vidmem_chunk_bytes(NV_VIDMEM_CHUNK_FRAMES);
++
++        while (done < size && pos >= region_start &&
++               pos < region_start + region_bytes)
++        {
++            NvU64 in_region = pos - region_start;
++            NvU64 chunk = in_region / full_bytes;
++            NvU64 first = chunk * NV_VIDMEM_CHUNK_FRAMES;
++            NvU64 n = min_t(NvU64, NV_VIDMEM_CHUNK_FRAMES, frames - first);
++            NvU64 plane_words = (n + 63) / 64;
++            NvU64 in_chunk = in_region - chunk * full_bytes;
++            NvU64 chunk_bytes = nv_vidmem_chunk_bytes(n);
++            NvU64 len = min_t(NvU64, chunk_bytes - in_chunk, size - done);
++            NvU32 p;
++            NV_STATUS status;
++
++            status = rm_vidmem_read_chunk(sp, f->nv, r, first, n, f->buf);
++            if (status != NV_OK)
++            {
++                ret = nv_vidmem_errno(status);
++                goto out;
++            }
++
++            // RM laid the planes out for a full chunk; close the gaps of a short one
++            for (p = 1; p < NV_VIDMEM_PLANES && plane_words < NV_VIDMEM_CHUNK_FRAMES / 64; p++)
++            {
++                memmove(&f->buf[p * plane_words],
++                        &f->buf[p * (NV_VIDMEM_CHUNK_FRAMES / 64)],
++                        plane_words * sizeof(NvU64));
++            }
++
++            if (copy_to_user(ubuf + done, (char *)f->buf + in_chunk, len))
++            {
++                ret = -EFAULT;
++                goto out;
++            }
++
++            done += len;
++            pos += len;
++        }
++
++        region_start += region_bytes;
++    }
++
++out:
++    if (sp != NULL)
++        nv_kmem_cache_free_stack(sp);
++    up_read(&nv_system_pm_lock);
++
++    if (done > 0)
++    {
++        *ppos = pos;
++        return done;
++    }
++
++    return ret;
++}
++
++static const nv_proc_ops_t nv_procfs_vidmem_bitmap_fops = {
++    NV_PROC_OPS_SET_OWNER()
++    .NV_PROC_OPS_OPEN    = nv_procfs_open_vidmem_bitmap,
++    .NV_PROC_OPS_READ    = nv_procfs_read_vidmem_bitmap,
++    .NV_PROC_OPS_LSEEK   = default_llseek,
++    .NV_PROC_OPS_RELEASE = nv_procfs_release_vidmem_bitmap,
++};
++
+ static int
+ nv_procfs_read_version(
+     struct seq_file *s,
+@@ -1678,6 +1966,18 @@ int nv_procfs_add_gpu(nv_linux_state_t *nvl)
+     if (!entry)
+         goto failed;
+ 
++    entry = NV_CREATE_PROC_FILE("vidmem_layout", proc_nvidia_gpu, vidmem_layout, nv);
++    if (!entry)
++        goto failed;
++
++    entry = NV_CREATE_PROC_FILE("vidmem_bitmap", proc_nvidia_gpu, vidmem_bitmap, nv);
++    if (!entry)
++        goto failed;
++
++    entry = NV_CREATE_PROC_FILE("vidmem_stats", proc_nvidia_gpu, vidmem_stats, nv);
++    if (!entry)
++        goto failed;
++
+     if (IS_EXERCISE_ERROR_FORWARDING_ENABLED())
+     {
+         entry = NV_CREATE_PROC_FILE("exercise_error_forwarding", proc_nvidia_gpu,
+diff --git a/src/nvidia/arch/nvalloc/unix/include/nv.h b/src/nvidia/arch/nvalloc/unix/include/nv.h
+index 5e34e658..b7dc2fa9 100644
+--- a/src/nvidia/arch/nvalloc/unix/include/nv.h
++++ b/src/nvidia/arch/nvalloc/unix/include/nv.h
+@@ -780,6 +780,26 @@ typedef struct
+     const char *db_support;
+ } nv_power_info_t;
+ 
++/* Video memory map of a GPU's PMA, see rm_vidmem_get_layout() */
++#define NV_VIDMEM_MAX_REGIONS     32
++#define NV_VIDMEM_FRAME_SHIFT     16      /* PMA frames of 64 KiB */
++#define NV_VIDMEM_PLANES          7       /* PMA bitplanes per frame */
++#define NV_VIDMEM_CHUNK_FRAMES    32768   /* frames per locked copy */
++
++typedef struct
++{
++    NvU32 count;
++    struct
++    {
++        NvU64 base;         /* physical address of frame 0 */
++        NvU64 frames;
++    } region[NV_VIDMEM_MAX_REGIONS];
++    NvU64 total_frames;
++    NvU64 free_frames;
++    NvU64 total_2m_pages;
++    NvU64 free_2m_pages;
++} nv_vidmem_layout_t;
++
+ /*
+  * Sensors read from the RM user shared data (RUSD) page for hwmon.
+  * A reading with timestamp 0 has no valid data.
+@@ -1338,6 +1358,8 @@ NV_STATUS  NV_API_CALL rm_ref_dynamic_power(nvidia_stack_t *, nv_state_t *, nv_d
+ void       NV_API_CALL rm_unref_dynamic_power(nvidia_stack_t *, nv_state_t *, nv_dynamic_power_mode_t);
+ NV_STATUS  NV_API_CALL rm_transition_dynamic_power(nvidia_stack_t *, nv_state_t *, NvBool, NvBool *);
+ void       NV_API_CALL rm_get_power_info(nvidia_stack_t *, nv_state_t *, nv_power_info_t *);
++NV_STATUS  NV_API_CALL rm_vidmem_get_layout(nvidia_stack_t *, nv_state_t *, nv_vidmem_layout_t *);
++NV_STATUS  NV_API_CALL rm_vidmem_read_chunk(nvidia_stack_t *, nv_state_t *, NvU32, NvU64, NvU64, NvU64 *);
+ NV_STATUS  NV_API_CALL rm_hwmon_set_polling(nvidia_stack_t *, nv_state_t *, NvBool, NvBool);
+ void       NV_API_CALL rm_hwmon_read(nvidia_stack_t *, nv_state_t *, nv_hwmon_reading_t *, NvU32 *);
+ 
+diff --git a/src/nvidia/arch/nvalloc/unix/src/osapi.c b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+index 94d9c273..485c86c6 100644
+--- a/src/nvidia/arch/nvalloc/unix/src/osapi.c
++++ b/src/nvidia/arch/nvalloc/unix/src/osapi.c
+@@ -88,6 +88,8 @@
+ #include <virtualization/hypervisor/hypervisor.h>
+ 
+ #include "gpu/bus/kern_bus.h"
++#include "gpu/mem_mgr/heap.h"
++#include "gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h"
+ 
+ //
+ // If timer callback comes when PM resume is in progress, then it can't be
+@@ -5258,6 +5260,138 @@ rm_get_device_remove_flag
+ // - offline_addresses
+ //
+ // Rest of the fields should be updated by caller.
++/*
++ * The PMA of a GPU for the video memory map in procfs. The caller holds the
++ * API lock, which GPU teardown takes for write, so the PMA stays.
++ */
++static NV_STATUS _rmVidmemGetPma(nv_state_t *nv, PMA **ppPma)
++{
++    OBJGPU *pGpu = NV_GET_NV_PRIV_PGPU(nv);
++    nv_priv_t *nvp = NV_GET_NV_PRIV(nv);
++    MemoryManager *pMemoryManager;
++    Heap *pHeap;
++
++    // Not before RM has loaded the GPU state, nor after it unloaded it
++    if (pGpu == NULL || !(nvp->flags & NV_INIT_FLAG_GPU_STATE_LOAD))
++        return NV_ERR_NOT_READY;
++
++    if (pGpu->getProperty(pGpu, PDB_PROP_GPU_IS_LOST))
++        return NV_ERR_GPU_IS_LOST;
++
++    if (pGpu->getProperty(pGpu, PDB_PROP_GPU_IN_FULLCHIP_RESET) ||
++        pGpu->getProperty(pGpu, PDB_PROP_GPU_IN_SECONDARY_BUS_RESET))
++        return NV_ERR_GPU_IN_FULLCHIP_RESET;
++
++    pMemoryManager = GPU_GET_MEMORY_MANAGER(pGpu);
++    if (pMemoryManager == NULL || !memmgrIsPmaInitialized(pMemoryManager))
++        return NV_ERR_NOT_READY;
++
++    pHeap = MEMORY_MANAGER_GET_HEAP(pMemoryManager);
++    if (pHeap == NULL || pHeap->pPmaObject == NULL)
++        return NV_ERR_NOT_READY;
++
++    *ppPma = pHeap->pPmaObject;
++    return NV_OK;
++}
++
++NV_STATUS NV_API_CALL rm_vidmem_get_layout(
++    nvidia_stack_t     *sp,
++    nv_state_t         *nv,
++    nv_vidmem_layout_t *pLayout
++)
++{
++    THREAD_STATE_NODE threadState;
++    void *fp;
++    NV_STATUS status;
++    NvU64 base[NV_VIDMEM_MAX_REGIONS], frames[NV_VIDMEM_MAX_REGIONS];
++    NvU32 i;
++
++    portMemSet(pLayout, 0, sizeof(*pLayout));
++
++    NV_ENTER_RM_RUNTIME(sp,fp);
++    threadStateInit(&threadState, THREAD_STATE_FLAGS_NONE);
++
++    // LOCK: acquire API lock
++    status = rmapiLockAcquire(RMAPI_LOCK_FLAGS_READ, RM_LOCK_MODULES_OSAPI);
++    if (status == NV_OK)
++    {
++        PMA *pPma = NULL;
++
++        status = _rmVidmemGetPma(nv, &pPma);
++        if (status == NV_OK)
++        {
++            pmaExportLayout(pPma, NV_VIDMEM_MAX_REGIONS, &pLayout->count,
++                            base, frames, &pLayout->total_frames,
++                            &pLayout->free_frames, &pLayout->total_2m_pages,
++                            &pLayout->free_2m_pages);
++            for (i = 0; i < pLayout->count; i++)
++            {
++                pLayout->region[i].base = base[i];
++                pLayout->region[i].frames = frames[i];
++            }
++        }
++
++        // UNLOCK: release API lock
++        rmapiLockRelease();
++    }
++
++    threadStateFree(&threadState, THREAD_STATE_FLAGS_NONE);
++    NV_EXIT_RM_RUNTIME(sp,fp);
++
++    return status;
++}
++
++/*
++ * Copies the PMA bitplanes of num_frames frames of a region from first_frame
++ * on into buf, NV_VIDMEM_PLANES planes of NV_VIDMEM_CHUNK_FRAMES / 64 words.
++ * buf must be resident: PMA copies into it under its spinlock.
++ */
++NV_STATUS NV_API_CALL rm_vidmem_read_chunk(
++    nvidia_stack_t *sp,
++    nv_state_t     *nv,
++    NvU32           region,
++    NvU64           first_frame,
++    NvU64           num_frames,
++    NvU64          *buf
++)
++{
++    THREAD_STATE_NODE threadState;
++    void *fp;
++    NV_STATUS status;
++
++    ct_assert(NV_VIDMEM_PLANES == PMA_BITS_PER_PAGE);
++    ct_assert(NV_VIDMEM_FRAME_SHIFT == PMA_PAGE_SHIFT);
++    ct_assert((NV_VIDMEM_CHUNK_FRAMES % 64) == 0);
++
++    if (num_frames > NV_VIDMEM_CHUNK_FRAMES)
++        return NV_ERR_INVALID_ARGUMENT;
++
++    NV_ENTER_RM_RUNTIME(sp,fp);
++    threadStateInit(&threadState, THREAD_STATE_FLAGS_NONE);
++
++    // LOCK: acquire API lock
++    status = rmapiLockAcquire(RMAPI_LOCK_FLAGS_READ, RM_LOCK_MODULES_OSAPI);
++    if (status == NV_OK)
++    {
++        PMA *pPma = NULL;
++
++        status = _rmVidmemGetPma(nv, &pPma);
++        if (status == NV_OK)
++        {
++            status = pmaExportBitplanes(pPma, region, first_frame, num_frames,
++                                        buf, NV_VIDMEM_CHUNK_FRAMES / 64);
++        }
++
++        // UNLOCK: release API lock
++        rmapiLockRelease();
++    }
++
++    threadStateFree(&threadState, THREAD_STATE_FLAGS_NONE);
++    NV_EXIT_RM_RUNTIME(sp,fp);
++
++    return status;
++}
++
+ NV_STATUS NV_API_CALL rm_get_gpu_numa_info(
+     nvidia_stack_t          *sp,
+     nv_state_t              *nv,
+diff --git a/src/nvidia/exports_link_command.txt b/src/nvidia/exports_link_command.txt
+index 17f64cf6..aa5c6aef 100644
+--- a/src/nvidia/exports_link_command.txt
++++ b/src/nvidia/exports_link_command.txt
+@@ -210,6 +210,8 @@
+ --undefined=rm_transition_dynamic_power
+ --undefined=rm_acpi_notify
+ --undefined=rm_get_power_info
++--undefined=rm_vidmem_get_layout
++--undefined=rm_vidmem_read_chunk
+ --undefined=rm_hwmon_set_polling
+ --undefined=rm_hwmon_read
+ --undefined=rm_disable_iomap_wc
+diff --git a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h
+index 552f2b9e..10cf11a2 100644
+--- a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h
++++ b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.h
+@@ -575,6 +575,26 @@ PMA_STATS *pmaGetStats(PMA *pPma);
+  */
+ void pmaGetFreeMemory(PMA *pPma, NvU64 *pBytesFree);
+ 
++/*!
++ * @brief Copies the state and attribute bitplanes of numFrames frames of a
++ * region, from frame firstFrame (a multiple of 64) on, into pBuf: plane p
++ * at word p * planeWords, one bit per frame, PMA_BITS_PER_PAGE planes in
++ * MAP_IDX order. Holds the PMA lock only for the copy.
++ *
++ * @return NV_ERR_INVALID_ARGUMENT for a region or range that does not exist
++ */
++NV_STATUS pmaExportBitplanes(PMA *pPma, NvU32 regionIdx, NvU64 firstFrame,
++                             NvU64 numFrames, NvU64 *pBuf, NvU64 planeWords);
++
++/*!
++ * @brief Returns the regions (base address, frames) and the PMA-wide frame
++ * and 2 MiB page counts, without a scan. At most maxRegions regions.
++ */
++void pmaExportLayout(PMA *pPma, NvU32 maxRegions, NvU32 *pCount,
++                     NvU64 *pBase, NvU64 *pFrames, NvU64 *pTotalFrames,
++                     NvU64 *pFreeFrames, NvU64 *pTotal2mPages,
++                     NvU64 *pFree2mPages);
++
+ /*!
+  * @brief Returns information about the total free FB memory available
+  * for localized allocations on the requested uGPU core.
+diff --git a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
+index f7173fde..39e297a4 100644
+--- a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
++++ b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
+@@ -60,6 +60,9 @@ typedef struct pma_regmap
+ 
+ void pmaRegmapPrint(PMA_REGMAP *pMap);
+ 
++void pmaRegmapCopyPlanes(PMA_REGMAP *pMap, NvU64 firstFrame, NvU64 numFrames,
++                         NvU64 *pBuf, NvU64 planeWords);
++
+ 
+ /*!
+  * @brief Initializes the regmap for PMA uses
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+index 35f7d60d..37152bb0 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+@@ -1845,6 +1845,81 @@ pmaUnregisterEvictionCb
+     portSyncMutexRelease(pPma->pEvictionCallbacksLock);
+ }
+ 
++NV_STATUS
++pmaExportBitplanes
++(
++    PMA   *pPma,
++    NvU32  regionIdx,
++    NvU64  firstFrame,
++    NvU64  numFrames,
++    NvU64 *pBuf,
++    NvU64  planeWords
++)
++{
++    PMA_REGMAP *pRegmap;
++    NV_STATUS status = NV_ERR_INVALID_ARGUMENT;
++
++    if ((firstFrame % 64) != 0 || numFrames == 0 ||
++        ((numFrames + 63) / 64) > planeWords)
++        return NV_ERR_INVALID_ARGUMENT;
++
++    portSyncSpinlockAcquire(pPma->pPmaLock);
++    if (regionIdx < pPma->regSize && pPma->pRegions[regionIdx] != NULL)
++    {
++        pRegmap = (PMA_REGMAP *)pPma->pRegions[regionIdx];
++        if (firstFrame < pRegmap->totalFrames &&
++            numFrames <= pRegmap->totalFrames - firstFrame)
++        {
++            pmaRegmapCopyPlanes(pRegmap, firstFrame, numFrames, pBuf, planeWords);
++            status = NV_OK;
++        }
++    }
++    portSyncSpinlockRelease(pPma->pPmaLock);
++
++    return status;
++}
++
++void
++pmaExportLayout
++(
++    PMA   *pPma,
++    NvU32  maxRegions,
++    NvU32 *pCount,
++    NvU64 *pBase,
++    NvU64 *pFrames,
++    NvU64 *pTotalFrames,
++    NvU64 *pFreeFrames,
++    NvU64 *pTotal2mPages,
++    NvU64 *pFree2mPages
++)
++{
++    NvU32 i, n = 0;
++    NvU64 total = 0;
++
++    portSyncSpinlockAcquire(pPma->pPmaLock);
++    for (i = 0; i < pPma->regSize; i++)
++    {
++        PMA_REGMAP *pRegmap = (PMA_REGMAP *)pPma->pRegions[i];
++
++        if (pRegmap == NULL || pPma->pRegDescriptors[i] == NULL)
++            continue;
++
++        total += pRegmap->totalFrames;
++        if (n < maxRegions)
++        {
++            pBase[n] = pPma->pRegDescriptors[i]->base;
++            pFrames[n] = pRegmap->totalFrames;
++            n++;
++        }
++    }
++    *pCount = n;
++    *pTotalFrames = total;
++    *pFreeFrames = pPma->pmaStats.numFreeFrames;
++    *pTotal2mPages = pPma->pmaStats.num2mbPages;
++    *pFree2mPages = pPma->pmaStats.numFree2mbPages;
++    portSyncSpinlockRelease(pPma->pPmaLock);
++}
++
+ void
+ pmaGetFreeMemory
+ (
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+index 607f490b..6d5d542f 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+@@ -2220,6 +2220,28 @@ alignAndReturn:
+ }
+ 
+ 
++// The caller holds the PMA lock; firstFrame is a multiple of 64
++void
++pmaRegmapCopyPlanes
++(
++    PMA_REGMAP *pRegmap,
++    NvU64       firstFrame,
++    NvU64       numFrames,
++    NvU64      *pBuf,
++    NvU64       planeWords
++)
++{
++    NvU64 startIdx = PAGE_MAPIDX(firstFrame);
++    NvU64 words = PAGE_MAPIDX(numFrames - 1) + 1;
++    NvU32 p;
++
++    for (p = 0; p < PMA_BITS_PER_PAGE; p++)
++    {
++        portMemCopy(&pBuf[p * planeWords], words * sizeof(NvU64),
++                    &pRegmap->map[p][startIdx], words * sizeof(NvU64));
++    }
++}
++
+ void
+ pmaRegmapGetSize
+ (

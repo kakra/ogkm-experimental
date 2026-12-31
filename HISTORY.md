@@ -5,7 +5,144 @@ numbers refer to `patches/<release>/README.md`.
 
 ## 620.85.02
 
-Fork branch `ogkm/620.85.02`, 217 patches on the upstream tag `620.85.02`.
+Fork branch `ogkm/620.85.02`, 254 patches on the upstream tag `620.85.02`.
+
+### 2027-01-01: maseckt's unmap series, HDR without a modeset, PMA placement and diagnostics (254)
+
+Head `e7e5cf46`. A recut of the series, not a plain append; patch
+numbers from 34 on change. It replaces the recut of 2026-12-31 (head
+`52b4d1e5`, 239 patches), which was not published; the analysis of that
+recut uses its numbering.
+
+- 34 to 46 (maseckt, based on upstream PRs [#1705][pr-1705],
+  [#1706][pr-1706], [#1542][pr-1542], [#1653][pr-1653] and
+  [#1532][pr-1532]): maseckt's partial unmap series from
+  [maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02)
+  replaces our own fixes for the same problems: the VA bookkeeping of
+  partial unmaps, the DevMemoryTable node on a failed insert and the
+  full unmaps the Vulkan driver shifts by a sub-big-page offset. It
+  aligns partial unmaps to the pages of the mapping, stages the split of
+  a DMA mapping before the page tables change, and rolls an explicit
+  unmap back as a whole when a later step fails. 45 and 46 are
+  maseckt's fixes for the findings of our review of the series. 182
+  counts the shifted full unmaps and the unmaps the series refuses or
+  rolls back in `fix_hits` (`dma_unmap_shift_normalized`,
+  `dma_unmap_align_refused`, `dma_split_refused`,
+  `dma_unmap_free_retained`, `gvas_unmap_refused`).
+- 57 (own, fixes Tom Englund's uncached pool, 55): pages that failed to
+  turn uncached no longer go into the uncached pool, where a later
+  allocation would have mapped write-back pages as uncached. Found by a
+  host test; the published series has the same problem. 58 (own,
+  reported by maseckt): the page pool accounting no longer shifts a
+  negative delta left. 59 (maseckt): the pool scans stop before
+  teardown. 221 (maseckt): UVM's eviction honors the inclusive end of
+  the PMA range.
+- 88 and 89, v2 (reported by maseckt): a fail-fast sysmem allocation
+  logs at info level only for `NV_ERR_NO_MEMORY`, other errors at error
+  level again; an explicit big page request steps down to smaller pages
+  only on that error.
+- 199 (Tom Englund): the wait for a core channel notifier only gives up
+  when GET stops moving, not after 10 s of a slow but working channel
+  (pointed out in upstream issue [#1637][issue-1637]). 200 (own, found
+  in a review): the whole wait ends after 30 s, so a GET that keeps
+  moving without reaching PUT no longer holds the NVKMS lock for ever.
+- 208 to 210: freeing a GPU VA block takes every mapping node out, also
+  one outside the block or with a failed unmap, instead of looking up
+  the same first node again (upstream issue [#1747][issue-1747]). 209 is
+  Tom Englund's bound on the retries of a failed unmap, adapted to 208;
+  210 counts the frees that give up in `fix_hits`
+  (`gvas_free_stray_node`, `gvas_free_orphan_node`,
+  `gvas_free_loop_aborted`).
+- 218 and 219 (HypoxanthineOvO, upstream PR [#1723][pr-1723]): the GSP
+  RPC timeout count is reset on a successful reply, but not when a
+  condition wait completes without one. They replace maseckt's versions
+  of the same two changes; the code is the same but for a comment.
+- 222 (yhorian, with the DPCD revision part of upstream PR
+  [#1737][pr-1737]) and 223 (Prazwal Ratti, upstream PR
+  [#1739][pr-1739]), both via gulafaran/patches: a re-detected DP sink
+  refreshes stale capabilities, and an active display's ELD is rebuilt
+  when its EDID changes.
+- 224 to 227 (fazzi, Tom Englund, via gulafaran/patches): DP and HDMI
+  colorimetry and HDR metadata change without a modeset; BT.2020 flips
+  in YUV420 or below 8 bpc are refused; the HDMI infoframe slot that HDR
+  reuses is no longer disabled first. Switching HDR in KWin still blanks
+  the monitor for about 3 s on a DP display in our test, although the kernel
+  log shows no modeset; whether NVKMS or the monitor causes it is open.
+  Not taken: fazzi's later change in gulafaran/patches (PR 16 there)
+  that uses a modeset again for colorimetry changes and for entering or
+  leaving HDR, with a parameter `hdr_modeset=0` to flip HDR on and off.
+  It is meant for monitors whose firmware does not take BT.2020 changes
+  in a flip. Switching HDR in KWin also changes the colorimetry, which
+  then always needs a modeset, so HDR could no longer be switched by a
+  flip on the test system, where it switches that way without problems.
+- 236 and 237, v2: after a shrink, the pageblock reserve refills
+  5 s after allocations ask for it instead of 60 s (60 s without them);
+  while free memory outside CMA is below the high watermarks plus the
+  missing blocks, a run adds one buddy block and the next run waits
+  5 s, but CMA blocks are still taken. In a Star Wars Jedi: Survivor
+  session, 53 % of the block allocations came from the reserve, against
+  31 % before.
+- 240 to 242: diagnostics for failed contiguous video memory
+  allocations in `/proc/driver/nvidia/pma_contig_fail` (size, largest
+  free run, timing, eviction helper calls, scrubber wait), the reserve's
+  shrinks and refills in `vram_pressure`, and the video memory map of
+  PMA in procfs (`vidmem_layout`, `vidmem_bitmap`, `vidmem_stats` per
+  GPU); see [docs/driver-internals.md](docs/driver-internals.md).
+  233: deferred mm accounting is drained on module exit (port of a
+  maseckt fix).
+- 243 to 249: a failed contiguous allocation no longer waits for the
+  scrubber when the wait cannot change the result, and the same request
+  failing again is refused from a small negative cache without a scan.
+  A free whose frames are marked as being scrubbed but not yet handed to
+  the scrubber counts as scrubber work, so that these skips do not refuse
+  a request the unpatched driver would serve (`cheap_scrub_pending`;
+  found in a review).
+  The time of failed allocations is split into lock wait, scans,
+  scrubber waits and diagnostics, and `/proc/driver/nvidia/pma_latency`
+  has latency histograms of all PMA allocations. A refusal took 2.3 to
+  3.0 ms before and 13 µs after, in Star Wars Jedi: Survivor sessions;
+  successful allocations still wait for the scrubber, about 250 times
+  per session for 4 to 16 ms each. 244 and 250 fix two bugs of the
+  unpatched driver that a review of the series found: the largest free
+  run in a map word could be counted up to 63 frames too long (only
+  diagnostics use it), and the scan from the top could return a
+  misaligned run next to localized memory, which only some GPUs have.
+- 251 to 253: contiguous allocations of at least 4 MiB are placed from
+  the top of video memory (`nv_pma_large_from_top`, on), and the bottom
+  96 MiB (`nv_pma_small_reserve_mb`, at most 1/64 of a region, its end
+  rounded up to a physical 2 MiB boundary, 96.5 MiB on the test card) is
+  kept for allocations up to 64 KiB (`nv_pma_small_max_kb`). Best fit for
+  small allocations (252, `nv_pma_small_best_fit`) is off. For a failure
+  held above the reserve, the largest free run and `frag_fail` in
+  `pma_contig_fail` only count the memory above the reserve. The reserve
+  is hard: a held allocation does not fall back into it. In a replay of
+  the two sessions, that cost 3 allocations of 29 to 35 MiB per session,
+  against 4.1 to 4.7 GiB sent to system memory;
+  `reserve_held_would_fit` counts it from now on.
+- 254 (maseckt): `vram_pressure` counts the GEM allocations that
+  succeed in system memory after video memory was full
+  (`gem_sysmem_alloc_ok`).
+
+Applies to the upstream tag, and every changed patch builds on its own
+on 7.3.11. The series up to the reserve, with a PMA trace patch on top,
+without the review fixes (200, 244, 250, the pending frees in 246 and
+247, `reserve_held_would_fit`), the change to `frag_fail` and the
+rounding of the reserve's end, ran in three Star Wars Jedi: Survivor
+sessions on a 12 GiB card, two of them with the reserve, without an Xid
+or a kernel warning: the reserve held at most 68 MiB, nothing overflowed
+it, and the largest free run after the game was 2694 MiB against 897 MiB
+without the reserve. The number of failed contiguous allocations did not
+go down (3167 and 3004 against 3093); they fail because the memory above
+the reserve is full. The exported series, with the review fixes, ran
+once more in the same game after a reboot: no Xid or kernel warning, no
+system-wide stall, the reserve held at most 80 MiB and did not overflow.
+The review fixes are host tested; in that run they were not triggered on
+purpose (244 and 250 cannot act on this card). HDR switching and
+suspend/resume were not tested with this series. The regular short
+stutter once video memory is full is open. The measurements are in
+[analysis/2027-01-01-pma-placement.md](analysis/2027-01-01-pma-placement.md),
+the reasons for the recut and the picks in
+[analysis/2026-12-31-620.85.02-recut.md](analysis/2026-12-31-620.85.02-recut.md).
 
 ### 2026-12-29: maseckt's unmap, GSP timeout and gr fixes (217)
 
@@ -1101,6 +1238,8 @@ no longer logged as errors.
 [issue-1453]: https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1453
 [issue-1510]: https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1510
 [issue-1540]: https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1540
+[issue-1637]: https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1637
+[issue-1747]: https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1747
 [pr-1278]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1278
 [pr-1286]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1286
 [pr-1368]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1368
@@ -1130,3 +1269,9 @@ no longer logged as errors.
 [pr-1617]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1617
 [pr-1723]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1723
 [pr-1735]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1735
+[pr-1532]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1532
+[pr-1653]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1653
+[pr-1705]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1705
+[pr-1706]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1706
+[pr-1737]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1737
+[pr-1739]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1739

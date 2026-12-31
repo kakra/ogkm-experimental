@@ -1,0 +1,682 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 31 Dec 2026 17:42:49 +0100
+Subject: [PATCH] nvidia: split the time of failed contiguous PMA allocations
+
+A failed contiguous PMA allocation took 2.3 ms on average and up to
+11 ms in a game session with full VRAM, about 745 times a minute. The
+trace so far gives the total only. It includes waiting for the
+allocation mutex, which every allocation with scrub on free takes and
+holds through its waits for the scrubber, so a failure may be slow
+because of its own work or because it queues behind others.
+
+Record in /proc/driver/nvidia/pma_contig_fail for each failed
+contiguous allocation:
+- lock_wait_*: the wait for the allocation mutex and the scrubber
+  valid lock;
+- scan1_*, scan2_*: the pass before and after the first wait for the
+  scrubber, from collecting the scrubbed pages to the result of the
+  scan, including any eviction helper;
+- scrub1_*, scrub2_*: the waits for the scrubber after these passes,
+  and how many of them collected finished scrub work;
+- diag_*: reading the free memory and the largest free run for these
+  statistics after the failure, which takes the PMA lock;
+- in_flight_*: the other allocations inside pmaAllocatePages() when
+  the failed one entered;
+- alloc_lock_*: the mutex wait of every allocation that took it, to
+  see what failures cost the others.
+
+The failed contiguous video memory allocations are also counted by
+what the client asked for: physicality, format, ISO flag and type, with
+the attributes, owner and size of the last one. vidmem_plain counts
+the requests with default physicality that are neither swizzled, nor
+ISO, nor a primary surface or a cursor. On a system without NUMA, RM
+allocates a default-physicality request contiguously and never retries
+it noncontiguously; these are the requests a noncontiguous retry could
+take.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h     |  79 +++++++++++
+ kernel-open/nvidia/nv-procfs.c                |  52 ++++++++
+ kernel-open/nvidia/os-interface.c             | 125 ++++++++++++++++++
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h  |  79 +++++++++++
+ .../phys_mem_allocator_private.h              |   3 +
+ .../phys_mem_allocator/phys_mem_allocator.c   |  57 +++++++-
+ src/nvidia/src/kernel/mem_mgr/video_mem.c     |  22 +++
+ 7 files changed, 416 insertions(+), 1 deletion(-)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index 4508388b..d7ec0201 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -152,6 +152,62 @@ typedef struct
+     NvU64 last_free_frames_before_scrub;
+     NvU64 last_free_frames_after_scrub;
+     NvU64 last_scrub_retired;
++    /*
++     * Where the time of the failed contiguous allocations goes: waiting for
++     * the allocation mutex, the scan before and after the first wait for the
++     * scrubber, the two waits for the scrubber, and the free memory and
++     * largest free run that pmaAllocatePages() reads for these statistics
++     * after the failure (diag_*). scrubN_items counts the waits that
++     * collected finished scrub work. in_flight_* counts the other
++     * allocations inside pmaAllocatePages() when the failed one entered.
++     */
++    NvU64 lock_wait_ns_total;
++    NvU64 lock_wait_ns_max;
++    NvU64 scan1_ns_total;
++    NvU64 scan1_ns_max;
++    NvU64 scrub1_ns_total;
++    NvU64 scrub1_ns_max;
++    NvU64 scrub1_items;
++    NvU64 scan2_ns_total;
++    NvU64 scan2_ns_max;
++    NvU64 scrub2_ns_total;
++    NvU64 scrub2_ns_max;
++    NvU64 scrub2_items;
++    NvU64 diag_ns_total;
++    NvU64 diag_ns_max;
++    NvU64 in_flight_total;
++    NvU64 in_flight_max;
++    NvU64 last_lock_wait_ns;
++    NvU64 last_scan1_ns;
++    NvU64 last_scrub1_ns;
++    NvU64 last_scan2_ns;
++    NvU64 last_scrub2_ns;
++    NvU64 last_in_flight;
++    /* every allocation that took the allocation mutex, failed or not */
++    NvU64 alloc_lock_count;
++    NvU64 alloc_lock_wait_ns_total;
++    NvU64 alloc_lock_wait_ns_max;
++    /*
++     * The failed contiguous video memory allocations (vidmem) by what the
++     * client asked for: NVOS32_ATTR_PHYSICALITY (default, noncontiguous,
++     * contiguous, allow noncontiguous), NVOS32_ATTR_FORMAT (pitch, swizzled,
++     * block linear, other), NVOS32_ATTR2_ISO and NVOS32_TYPE (types above
++     * NV_PMA_VIDMEM_TYPES - 1 count in the last one). vidmem_plain counts
++     * those with default physicality that are neither swizzled, nor ISO,
++     * nor a primary surface or a cursor.
++     */
++    NvU64 vidmem_fail;
++    NvU64 vidmem_phys[4];
++    NvU64 vidmem_format[4];
++    NvU64 vidmem_iso;
++    NvU64 vidmem_plain;
++#define NV_PMA_VIDMEM_TYPES 32
++    NvU64 vidmem_type[NV_PMA_VIDMEM_TYPES];
++    NvU64 last_vidmem_attr;
++    NvU64 last_vidmem_attr2;
++    NvU64 last_vidmem_owner;
++    NvU64 last_vidmem_type;
++    NvU64 last_vidmem_bytes;
+ } nv_pma_contig_fail_t;
+ 
+ typedef enum
+@@ -171,6 +227,17 @@ typedef struct
+     NvBool scrub_retired;
+     NvU64 free_frames_before_scrub;
+     NvU64 free_frames_after_scrub;
++    /* waiting for the allocation mutex and the scrubber valid lock */
++    NvU64 lock_wait_ns;
++    /* the scans before [0] and after [1] the first wait for the scrubber */
++    NvU64 scan_ns[2];
++    /* the waits for the scrubber after these scans, and the scrub work they collected */
++    NvU64 scrub_ns[2];
++    NvU64 scrub_items[2];
++    /* reading the free memory and the largest free run after the failure */
++    NvU64 diag_ns;
++    /* other allocations inside pmaAllocatePages() at entry */
++    NvU32 in_flight;
+ } nv_pma_alloc_trace_t;
+ 
+ /* Count one failed contiguous PMA allocation that took fail_ns. */
+@@ -189,6 +256,18 @@ void NV_API_CALL os_pma_evict_helper_event(NvU32 event);
+ 
+ void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *trace);
+ 
++/* Record how long one PMA allocation waited for the allocation mutex. */
++void NV_API_CALL os_pma_lock_wait_event(NvU64 wait_ns);
++
++/*
++ * Count one failed contiguous video memory allocation by the attributes the
++ * client asked for. phys and format are the NVOS32_ATTR_PHYSICALITY and
++ * NVOS32_ATTR_FORMAT values, plain as described in nv_pma_contig_fail_t.
++ */
++void NV_API_CALL os_pma_vidmem_fail_event(NvU32 attr, NvU32 attr2, NvU32 owner,
++                                          NvU32 type, NvU32 phys, NvU32 format,
++                                          NvBool iso, NvBool plain, NvU64 bytes);
++
+ /* Read the details of the failed contiguous PMA allocations. */
+ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats);
+ 
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 0058d803..ea694233 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -606,6 +606,11 @@ NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(vram_pressure);
+  * waited for the scrubber and retried with eviction turned off. The last_*
+  * fields below describe the last such failure: the free frames (64 KiB)
+  * before and after its first wait for the scrubber, 0 without a wait.
++ * lock_wait_*, scanN_*, scrubN_* and diag_* split the time of the failed
++ * contiguous allocations (see nv_pma_contig_fail_t); alloc_lock_* is the
++ * wait for the allocation mutex of every allocation that took it. vidmem_*
++ * counts the failed contiguous video memory allocations by the physicality,
++ * format, ISO flag and type the client asked for.
+  */
+ static int
+ nv_procfs_read_pma_contig_fail(
+@@ -614,6 +619,7 @@ nv_procfs_read_pma_contig_fail(
+ )
+ {
+     nv_pma_contig_fail_t st;
++    unsigned int i;
+ 
+     os_pma_contig_fail_get(&st);
+ 
+@@ -653,6 +659,52 @@ nv_procfs_read_pma_contig_fail(
+     seq_printf(s, "last_free_frames_before_scrub %llu\n", st.last_free_frames_before_scrub);
+     seq_printf(s, "last_free_frames_after_scrub %llu\n", st.last_free_frames_after_scrub);
+     seq_printf(s, "last_scrub_retired %llu\n", st.last_scrub_retired);
++    seq_printf(s, "lock_wait_ns_total %llu\n", st.lock_wait_ns_total);
++    seq_printf(s, "lock_wait_ns_max %llu\n", st.lock_wait_ns_max);
++    seq_printf(s, "scan1_ns_total %llu\n", st.scan1_ns_total);
++    seq_printf(s, "scan1_ns_max %llu\n", st.scan1_ns_max);
++    seq_printf(s, "scrub1_ns_total %llu\n", st.scrub1_ns_total);
++    seq_printf(s, "scrub1_ns_max %llu\n", st.scrub1_ns_max);
++    seq_printf(s, "scrub1_items %llu\n", st.scrub1_items);
++    seq_printf(s, "scan2_ns_total %llu\n", st.scan2_ns_total);
++    seq_printf(s, "scan2_ns_max %llu\n", st.scan2_ns_max);
++    seq_printf(s, "scrub2_ns_total %llu\n", st.scrub2_ns_total);
++    seq_printf(s, "scrub2_ns_max %llu\n", st.scrub2_ns_max);
++    seq_printf(s, "scrub2_items %llu\n", st.scrub2_items);
++    seq_printf(s, "diag_ns_total %llu\n", st.diag_ns_total);
++    seq_printf(s, "diag_ns_max %llu\n", st.diag_ns_max);
++    seq_printf(s, "in_flight_total %llu\n", st.in_flight_total);
++    seq_printf(s, "in_flight_max %llu\n", st.in_flight_max);
++    seq_printf(s, "last_lock_wait_ns %llu\n", st.last_lock_wait_ns);
++    seq_printf(s, "last_scan1_ns %llu\n", st.last_scan1_ns);
++    seq_printf(s, "last_scrub1_ns %llu\n", st.last_scrub1_ns);
++    seq_printf(s, "last_scan2_ns %llu\n", st.last_scan2_ns);
++    seq_printf(s, "last_scrub2_ns %llu\n", st.last_scrub2_ns);
++    seq_printf(s, "last_in_flight %llu\n", st.last_in_flight);
++    seq_printf(s, "alloc_lock_count %llu\n", st.alloc_lock_count);
++    seq_printf(s, "alloc_lock_wait_ns_total %llu\n", st.alloc_lock_wait_ns_total);
++    seq_printf(s, "alloc_lock_wait_ns_max %llu\n", st.alloc_lock_wait_ns_max);
++    seq_printf(s, "vidmem_fail %llu\n", st.vidmem_fail);
++    seq_printf(s, "vidmem_phys_default %llu\n", st.vidmem_phys[0]);
++    seq_printf(s, "vidmem_phys_noncontiguous %llu\n", st.vidmem_phys[1]);
++    seq_printf(s, "vidmem_phys_contiguous %llu\n", st.vidmem_phys[2]);
++    seq_printf(s, "vidmem_phys_allow_noncontiguous %llu\n", st.vidmem_phys[3]);
++    seq_printf(s, "vidmem_format_pitch %llu\n", st.vidmem_format[0]);
++    seq_printf(s, "vidmem_format_swizzled %llu\n", st.vidmem_format[1]);
++    seq_printf(s, "vidmem_format_block_linear %llu\n", st.vidmem_format[2]);
++    seq_printf(s, "vidmem_format_other %llu\n", st.vidmem_format[3]);
++    seq_printf(s, "vidmem_iso %llu\n", st.vidmem_iso);
++    seq_printf(s, "vidmem_plain %llu\n", st.vidmem_plain);
++    for (i = 0; i < NV_PMA_VIDMEM_TYPES; i++)
++    {
++        if (st.vidmem_type[i] != 0)
++            seq_printf(s, "vidmem_type_%u %llu\n", i, st.vidmem_type[i]);
++    }
++    seq_printf(s, "last_vidmem_attr 0x%llx\n", st.last_vidmem_attr);
++    seq_printf(s, "last_vidmem_attr2 0x%llx\n", st.last_vidmem_attr2);
++    seq_printf(s, "last_vidmem_owner 0x%llx\n", st.last_vidmem_owner);
++    seq_printf(s, "last_vidmem_type %llu\n", st.last_vidmem_type);
++    seq_printf(s, "last_vidmem_bytes %llu\n", st.last_vidmem_bytes);
+ 
+     return 0;
+ }
+diff --git a/kernel-open/nvidia/os-interface.c b/kernel-open/nvidia/os-interface.c
+index 03d8d6a5..2c595544 100644
+--- a/kernel-open/nvidia/os-interface.c
++++ b/kernel-open/nvidia/os-interface.c
+@@ -1552,6 +1552,41 @@ static atomic64_t nv_pma_cf_last_free_before_scrub;
+ static atomic64_t nv_pma_cf_last_free_after_scrub;
+ static atomic64_t nv_pma_cf_last_scrub_retired;
+ 
++/* Where the time of the failed contiguous allocations goes. */
++enum
++{
++    NV_PMA_CF_T_LOCK_WAIT = 0,
++    NV_PMA_CF_T_SCAN1,
++    NV_PMA_CF_T_SCRUB1,
++    NV_PMA_CF_T_SCAN2,
++    NV_PMA_CF_T_SCRUB2,
++    NV_PMA_CF_T_DIAG,
++    NV_PMA_CF_T_COUNT
++};
++static atomic64_t nv_pma_cf_t_total[NV_PMA_CF_T_COUNT];
++static atomic64_t nv_pma_cf_t_max[NV_PMA_CF_T_COUNT];
++static atomic64_t nv_pma_cf_t_last[NV_PMA_CF_T_COUNT];
++static atomic64_t nv_pma_cf_scrub_items[2];
++static atomic64_t nv_pma_cf_in_flight_total;
++static atomic64_t nv_pma_cf_in_flight_max;
++static atomic64_t nv_pma_cf_last_in_flight;
++static atomic64_t nv_pma_alloc_lock_count;
++static atomic64_t nv_pma_alloc_lock_wait_ns_total;
++static atomic64_t nv_pma_alloc_lock_wait_ns_max;
++
++/* The failed contiguous video memory allocations by their attributes. */
++static atomic64_t nv_pma_vm_fail;
++static atomic64_t nv_pma_vm_phys[4];
++static atomic64_t nv_pma_vm_format[4];
++static atomic64_t nv_pma_vm_iso;
++static atomic64_t nv_pma_vm_plain;
++static atomic64_t nv_pma_vm_type[NV_PMA_VIDMEM_TYPES];
++static atomic64_t nv_pma_vm_last_attr;
++static atomic64_t nv_pma_vm_last_attr2;
++static atomic64_t nv_pma_vm_last_owner;
++static atomic64_t nv_pma_vm_last_type;
++static atomic64_t nv_pma_vm_last_bytes;
++
+ static void nv_atomic64_max(atomic64_t *v, NvU64 val)
+ {
+     NvU64 old = atomic64_read(v);
+@@ -1610,6 +1645,7 @@ void NV_API_CALL os_pma_contig_fail_event(NvU64 bytes, NvU64 page_size,
+ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats)
+ {
+     NvU64 min_largest_free = atomic64_read(&nv_pma_cf_min_largest_free);
++    unsigned int i;
+ 
+     stats->count             = atomic64_read(&nv_pma_cf_count);
+     stats->last_ns           = atomic64_read(&nv_pma_cf_last_ns);
+@@ -1646,6 +1682,48 @@ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats)
+     stats->last_free_frames_before_scrub = atomic64_read(&nv_pma_cf_last_free_before_scrub);
+     stats->last_free_frames_after_scrub = atomic64_read(&nv_pma_cf_last_free_after_scrub);
+     stats->last_scrub_retired = atomic64_read(&nv_pma_cf_last_scrub_retired);
++
++    stats->lock_wait_ns_total = atomic64_read(&nv_pma_cf_t_total[NV_PMA_CF_T_LOCK_WAIT]);
++    stats->lock_wait_ns_max  = atomic64_read(&nv_pma_cf_t_max[NV_PMA_CF_T_LOCK_WAIT]);
++    stats->scan1_ns_total    = atomic64_read(&nv_pma_cf_t_total[NV_PMA_CF_T_SCAN1]);
++    stats->scan1_ns_max      = atomic64_read(&nv_pma_cf_t_max[NV_PMA_CF_T_SCAN1]);
++    stats->scrub1_ns_total   = atomic64_read(&nv_pma_cf_t_total[NV_PMA_CF_T_SCRUB1]);
++    stats->scrub1_ns_max     = atomic64_read(&nv_pma_cf_t_max[NV_PMA_CF_T_SCRUB1]);
++    stats->scrub1_items      = atomic64_read(&nv_pma_cf_scrub_items[0]);
++    stats->scan2_ns_total    = atomic64_read(&nv_pma_cf_t_total[NV_PMA_CF_T_SCAN2]);
++    stats->scan2_ns_max      = atomic64_read(&nv_pma_cf_t_max[NV_PMA_CF_T_SCAN2]);
++    stats->scrub2_ns_total   = atomic64_read(&nv_pma_cf_t_total[NV_PMA_CF_T_SCRUB2]);
++    stats->scrub2_ns_max     = atomic64_read(&nv_pma_cf_t_max[NV_PMA_CF_T_SCRUB2]);
++    stats->scrub2_items      = atomic64_read(&nv_pma_cf_scrub_items[1]);
++    stats->diag_ns_total     = atomic64_read(&nv_pma_cf_t_total[NV_PMA_CF_T_DIAG]);
++    stats->diag_ns_max       = atomic64_read(&nv_pma_cf_t_max[NV_PMA_CF_T_DIAG]);
++    stats->in_flight_total   = atomic64_read(&nv_pma_cf_in_flight_total);
++    stats->in_flight_max     = atomic64_read(&nv_pma_cf_in_flight_max);
++    stats->last_lock_wait_ns = atomic64_read(&nv_pma_cf_t_last[NV_PMA_CF_T_LOCK_WAIT]);
++    stats->last_scan1_ns     = atomic64_read(&nv_pma_cf_t_last[NV_PMA_CF_T_SCAN1]);
++    stats->last_scrub1_ns    = atomic64_read(&nv_pma_cf_t_last[NV_PMA_CF_T_SCRUB1]);
++    stats->last_scan2_ns     = atomic64_read(&nv_pma_cf_t_last[NV_PMA_CF_T_SCAN2]);
++    stats->last_scrub2_ns    = atomic64_read(&nv_pma_cf_t_last[NV_PMA_CF_T_SCRUB2]);
++    stats->last_in_flight    = atomic64_read(&nv_pma_cf_last_in_flight);
++    stats->alloc_lock_count  = atomic64_read(&nv_pma_alloc_lock_count);
++    stats->alloc_lock_wait_ns_total = atomic64_read(&nv_pma_alloc_lock_wait_ns_total);
++    stats->alloc_lock_wait_ns_max = atomic64_read(&nv_pma_alloc_lock_wait_ns_max);
++
++    stats->vidmem_fail       = atomic64_read(&nv_pma_vm_fail);
++    for (i = 0; i < 4; i++)
++    {
++        stats->vidmem_phys[i]   = atomic64_read(&nv_pma_vm_phys[i]);
++        stats->vidmem_format[i] = atomic64_read(&nv_pma_vm_format[i]);
++    }
++    stats->vidmem_iso        = atomic64_read(&nv_pma_vm_iso);
++    stats->vidmem_plain      = atomic64_read(&nv_pma_vm_plain);
++    for (i = 0; i < NV_PMA_VIDMEM_TYPES; i++)
++        stats->vidmem_type[i] = atomic64_read(&nv_pma_vm_type[i]);
++    stats->last_vidmem_attr  = atomic64_read(&nv_pma_vm_last_attr);
++    stats->last_vidmem_attr2 = atomic64_read(&nv_pma_vm_last_attr2);
++    stats->last_vidmem_owner = atomic64_read(&nv_pma_vm_last_owner);
++    stats->last_vidmem_type  = atomic64_read(&nv_pma_vm_last_type);
++    stats->last_vidmem_bytes = atomic64_read(&nv_pma_vm_last_bytes);
+ }
+ 
+ void NV_API_CALL os_pma_nomem_event(NvU64 fail_ns)
+@@ -1669,6 +1747,13 @@ void NV_API_CALL os_pma_evict_helper_event(NvU32 event)
+         atomic64_inc(&nv_pma_evict_helper[event]);
+ }
+ 
++static void nv_pma_cf_time(unsigned int which, NvU64 ns)
++{
++    atomic64_add(ns, &nv_pma_cf_t_total[which]);
++    nv_atomic64_max(&nv_pma_cf_t_max[which], ns);
++    atomic64_set(&nv_pma_cf_t_last[which], ns);
++}
++
+ void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *trace)
+ {
+     if (trace->helper_calls == 0)
+@@ -1684,6 +1769,46 @@ void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *trace)
+     atomic64_set(&nv_pma_cf_last_free_before_scrub, trace->free_frames_before_scrub);
+     atomic64_set(&nv_pma_cf_last_free_after_scrub, trace->free_frames_after_scrub);
+     atomic64_set(&nv_pma_cf_last_scrub_retired, trace->scrub_retired);
++
++    nv_pma_cf_time(NV_PMA_CF_T_LOCK_WAIT, trace->lock_wait_ns);
++    nv_pma_cf_time(NV_PMA_CF_T_SCAN1, trace->scan_ns[0]);
++    nv_pma_cf_time(NV_PMA_CF_T_SCRUB1, trace->scrub_ns[0]);
++    nv_pma_cf_time(NV_PMA_CF_T_SCAN2, trace->scan_ns[1]);
++    nv_pma_cf_time(NV_PMA_CF_T_SCRUB2, trace->scrub_ns[1]);
++    nv_pma_cf_time(NV_PMA_CF_T_DIAG, trace->diag_ns);
++    if (trace->scrub_items[0] != 0)
++        atomic64_inc(&nv_pma_cf_scrub_items[0]);
++    if (trace->scrub_items[1] != 0)
++        atomic64_inc(&nv_pma_cf_scrub_items[1]);
++    atomic64_add(trace->in_flight, &nv_pma_cf_in_flight_total);
++    nv_atomic64_max(&nv_pma_cf_in_flight_max, trace->in_flight);
++    atomic64_set(&nv_pma_cf_last_in_flight, trace->in_flight);
++}
++
++void NV_API_CALL os_pma_lock_wait_event(NvU64 wait_ns)
++{
++    atomic64_inc(&nv_pma_alloc_lock_count);
++    atomic64_add(wait_ns, &nv_pma_alloc_lock_wait_ns_total);
++    nv_atomic64_max(&nv_pma_alloc_lock_wait_ns_max, wait_ns);
++}
++
++void NV_API_CALL os_pma_vidmem_fail_event(NvU32 attr, NvU32 attr2, NvU32 owner,
++                                          NvU32 type, NvU32 phys, NvU32 format,
++                                          NvBool iso, NvBool plain, NvU64 bytes)
++{
++    atomic64_inc(&nv_pma_vm_fail);
++    atomic64_inc(&nv_pma_vm_phys[phys & 3]);
++    atomic64_inc(&nv_pma_vm_format[format & 3]);
++    if (iso)
++        atomic64_inc(&nv_pma_vm_iso);
++    if (plain)
++        atomic64_inc(&nv_pma_vm_plain);
++    atomic64_inc(&nv_pma_vm_type[min_t(NvU32, type, NV_PMA_VIDMEM_TYPES - 1)]);
++    atomic64_set(&nv_pma_vm_last_attr, attr);
++    atomic64_set(&nv_pma_vm_last_attr2, attr2);
++    atomic64_set(&nv_pma_vm_last_owner, owner);
++    atomic64_set(&nv_pma_vm_last_type, type);
++    atomic64_set(&nv_pma_vm_last_bytes, bytes);
+ }
+ 
+ /*
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index 4508388b..d7ec0201 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -152,6 +152,62 @@ typedef struct
+     NvU64 last_free_frames_before_scrub;
+     NvU64 last_free_frames_after_scrub;
+     NvU64 last_scrub_retired;
++    /*
++     * Where the time of the failed contiguous allocations goes: waiting for
++     * the allocation mutex, the scan before and after the first wait for the
++     * scrubber, the two waits for the scrubber, and the free memory and
++     * largest free run that pmaAllocatePages() reads for these statistics
++     * after the failure (diag_*). scrubN_items counts the waits that
++     * collected finished scrub work. in_flight_* counts the other
++     * allocations inside pmaAllocatePages() when the failed one entered.
++     */
++    NvU64 lock_wait_ns_total;
++    NvU64 lock_wait_ns_max;
++    NvU64 scan1_ns_total;
++    NvU64 scan1_ns_max;
++    NvU64 scrub1_ns_total;
++    NvU64 scrub1_ns_max;
++    NvU64 scrub1_items;
++    NvU64 scan2_ns_total;
++    NvU64 scan2_ns_max;
++    NvU64 scrub2_ns_total;
++    NvU64 scrub2_ns_max;
++    NvU64 scrub2_items;
++    NvU64 diag_ns_total;
++    NvU64 diag_ns_max;
++    NvU64 in_flight_total;
++    NvU64 in_flight_max;
++    NvU64 last_lock_wait_ns;
++    NvU64 last_scan1_ns;
++    NvU64 last_scrub1_ns;
++    NvU64 last_scan2_ns;
++    NvU64 last_scrub2_ns;
++    NvU64 last_in_flight;
++    /* every allocation that took the allocation mutex, failed or not */
++    NvU64 alloc_lock_count;
++    NvU64 alloc_lock_wait_ns_total;
++    NvU64 alloc_lock_wait_ns_max;
++    /*
++     * The failed contiguous video memory allocations (vidmem) by what the
++     * client asked for: NVOS32_ATTR_PHYSICALITY (default, noncontiguous,
++     * contiguous, allow noncontiguous), NVOS32_ATTR_FORMAT (pitch, swizzled,
++     * block linear, other), NVOS32_ATTR2_ISO and NVOS32_TYPE (types above
++     * NV_PMA_VIDMEM_TYPES - 1 count in the last one). vidmem_plain counts
++     * those with default physicality that are neither swizzled, nor ISO,
++     * nor a primary surface or a cursor.
++     */
++    NvU64 vidmem_fail;
++    NvU64 vidmem_phys[4];
++    NvU64 vidmem_format[4];
++    NvU64 vidmem_iso;
++    NvU64 vidmem_plain;
++#define NV_PMA_VIDMEM_TYPES 32
++    NvU64 vidmem_type[NV_PMA_VIDMEM_TYPES];
++    NvU64 last_vidmem_attr;
++    NvU64 last_vidmem_attr2;
++    NvU64 last_vidmem_owner;
++    NvU64 last_vidmem_type;
++    NvU64 last_vidmem_bytes;
+ } nv_pma_contig_fail_t;
+ 
+ typedef enum
+@@ -171,6 +227,17 @@ typedef struct
+     NvBool scrub_retired;
+     NvU64 free_frames_before_scrub;
+     NvU64 free_frames_after_scrub;
++    /* waiting for the allocation mutex and the scrubber valid lock */
++    NvU64 lock_wait_ns;
++    /* the scans before [0] and after [1] the first wait for the scrubber */
++    NvU64 scan_ns[2];
++    /* the waits for the scrubber after these scans, and the scrub work they collected */
++    NvU64 scrub_ns[2];
++    NvU64 scrub_items[2];
++    /* reading the free memory and the largest free run after the failure */
++    NvU64 diag_ns;
++    /* other allocations inside pmaAllocatePages() at entry */
++    NvU32 in_flight;
+ } nv_pma_alloc_trace_t;
+ 
+ /* Count one failed contiguous PMA allocation that took fail_ns. */
+@@ -189,6 +256,18 @@ void NV_API_CALL os_pma_evict_helper_event(NvU32 event);
+ 
+ void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *trace);
+ 
++/* Record how long one PMA allocation waited for the allocation mutex. */
++void NV_API_CALL os_pma_lock_wait_event(NvU64 wait_ns);
++
++/*
++ * Count one failed contiguous video memory allocation by the attributes the
++ * client asked for. phys and format are the NVOS32_ATTR_PHYSICALITY and
++ * NVOS32_ATTR_FORMAT values, plain as described in nv_pma_contig_fail_t.
++ */
++void NV_API_CALL os_pma_vidmem_fail_event(NvU32 attr, NvU32 attr2, NvU32 owner,
++                                          NvU32 type, NvU32 phys, NvU32 format,
++                                          NvBool iso, NvBool plain, NvU64 bytes);
++
+ /* Read the details of the failed contiguous PMA allocations. */
+ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats);
+ 
+diff --git a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
+index 038b67a6..d665eaf3 100644
+--- a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
++++ b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
+@@ -153,6 +153,9 @@ struct _PMA
+     // RUSD Callback
+     pmaUpdateStatsCb_t      pStatsUpdateCb;                     // RUSD update free pages
+     void                   *pStatsUpdateCtx;                    // Context for RUSD update
++
++    // Diagnostics
++    volatile NvU32          allocInFlight;                      // Callers inside pmaAllocatePages()
+ };
+ 
+ #ifdef __cplusplus
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+index 37152bb0..9a801ff3 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+@@ -59,6 +59,26 @@ _pmaTimeNs(void)
+     return ns;
+ }
+ 
++//
++// Add the time of one allocation pass to the trace, once per pass: the pass
++// ends either after its scan of all regions or at its exit.
++//
++static void
++_pmaScanTimed
++(
++    nv_pma_alloc_trace_t *pTrace,
++    NvU32                 scanIdx,
++    NvU64                 scanStartNs,
++    NvBool               *pbScanTimed
++)
++{
++    if (*pbScanTimed)
++        return;
++
++    pTrace->scan_ns[scanIdx] += _pmaTimeNs() - scanStartNs;
++    *pbScanTimed = NV_TRUE;
++}
++
+ typedef NV_STATUS (*scanFunc)(void *, NvU64, NvU64, NvU64, NvU64, NvU64*, NvU64, NvU64, NvBool, NvU32, NvU64*, NvBool, NvBool);
+ 
+ static void
+@@ -651,6 +671,9 @@ _pmaAllocatePages
+     NvBool tryEvict = NV_TRUE;
+     NvBool tryAlloc = NV_TRUE;
+     NvU64 evictStartNs;
++    NvU64 scanStartNs = 0;
++    NvU32 scanIdx = 0;
++    NvBool bScanTimed = NV_TRUE;
+ 
+     if (pPma == NULL || pPages == NULL || allocationCount == 0
+         || (pageSize != _PMA_64KB && pageSize != _PMA_128KB && pageSize != _PMA_2MB && pageSize != _PMA_512MB)
+@@ -794,8 +817,12 @@ _pmaAllocatePages
+ 
+     if (bScrubOnFree)
+     {
++        NvU64 lockStartNs = _pmaTimeNs();
++
+         portSyncMutexAcquire(pPma->pAllocLock);
+         portSyncRwLockAcquireRead(pPma->pScrubberValidLock);
++        pTrace->lock_wait_ns = _pmaTimeNs() - lockStartNs;
++        os_pma_lock_wait_event(pTrace->lock_wait_ns);
+         if (portAtomicGetSize(&pPma->scrubberValid) != PMA_SCRUBBER_VALID)
+         {
+             NV_PRINTF(LEVEL_WARNING, "PMA object is not valid\n");
+@@ -820,6 +847,15 @@ pmaAllocatePages_retry:
+                           (NvU64)allocationCount, pageSize, framesPerPage);
+ #endif
+ 
++    //
++    // Time each pass up to its result, including the scrubbed pages it
++    // collects first and the eviction helpers it calls: [0] before the first
++    // wait for the scrubber, [1] after it.
++    //
++    scanIdx = tryAlloc ? 0 : 1;
++    scanStartNs = _pmaTimeNs();
++    bScanTimed = NV_FALSE;
++
+     // Check if scrubbing is done before allocating each time before we retry
+     if (bScrubOnFree)
+     {
+@@ -1047,6 +1083,8 @@ pmaAllocatePages_retry:
+         }
+     }
+ 
++    _pmaScanTimed(pTrace, scanIdx, scanStartNs, &bScanTimed);
++
+     //
+     // if scrubbing is active in the background, release lock and spin until it
+     // completes, then re-try.
+@@ -1098,11 +1136,17 @@ pmaAllocatePages_retry:
+             pTrace->free_frames_before_scrub = freeBytes >> PMA_PAGE_SHIFT;
+         }
+ 
++        NvU32       scrubIdx = tryAlloc ? 0 : 1;
++        NvU64       scrubStartNs;
++
++        scrubStartNs = _pmaTimeNs();
+         status = scrubCheckAndWaitForSize(pPma->pScrubObj, numPagesLeftToAllocate,
+                                           pageSize, &pPmaScrubList, &count);
++        pTrace->scrub_ns[scrubIdx] += _pmaTimeNs() - scrubStartNs;
+ 
+         if (status == NV_OK)
+         {
++            pTrace->scrub_items[scrubIdx] += count;
+             if (count > 0)
+             {
+                 _pmaClearScrubBit(pPma, pPmaScrubList, count);
+@@ -1298,6 +1342,8 @@ pmaAllocatePages_retry:
+     }
+ 
+ normal_exit:
++    _pmaScanTimed(pTrace, scanIdx, scanStartNs, &bScanTimed);
++
+     if (blacklistOffFlag)
+     {
+         for (regionIdx = 0; regionIdx < pPma->regSize; regionIdx++)
+@@ -1359,12 +1405,19 @@ pmaAllocatePages
+     NvU64 bytes, largestFree, regionBase, largestOffset, freeBytes;
+     NvU32 flags;
+     NvBool bEvictCb;
+-    NvU64 startNs, failNs;
++    NvU64 startNs, failNs, diagStartNs;
+     nv_pma_alloc_trace_t trace = { 0 };
+ 
++    if (pPma != NULL)
++        trace.in_flight = portAtomicIncrementU32(&pPma->allocInFlight) - 1;
++
+     startNs = _pmaTimeNs();
+     status = _pmaAllocatePages(pPma, allocationCount, pageSize,
+                                allocationOptions, pPages, &trace);
++
++    if (pPma != NULL)
++        portAtomicDecrementU32(&pPma->allocInFlight);
++
+     if (status != NV_ERR_NO_MEMORY)
+         return status;
+ 
+@@ -1381,8 +1434,10 @@ pmaAllocatePages
+     os_vram_pressure_event(NV_VRAM_PRESSURE_PMA_CONTIG_FAIL, bytes);
+ 
+     largestOffset = 0;
++    diagStartNs = _pmaTimeNs();
+     pmaGetLargestFree(pPma, &largestFree, &regionBase, &largestOffset);
+     pmaGetFreeMemory(pPma, &freeBytes);
++    trace.diag_ns = _pmaTimeNs() - diagStartNs;
+     bEvictCb = (pPma->evictPagesCb != NULL);
+ 
+     os_pma_contig_fail_event(bytes, pageSize, flags, largestFree, freeBytes,
+diff --git a/src/nvidia/src/kernel/mem_mgr/video_mem.c b/src/nvidia/src/kernel/mem_mgr/video_mem.c
+index 2389d31c..0491fe70 100644
+--- a/src/nvidia/src/kernel/mem_mgr/video_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/video_mem.c
+@@ -323,6 +323,28 @@ retry_alloc:
+         portMemFree(pAllocRequest->pPmaAllocInfo);
+         pAllocRequest->pPmaAllocInfo = NULL;
+ 
++        if (bContig && (status == NV_ERR_NO_MEMORY))
++        {
++            NvU32  phys   = DRF_VAL(OS32, _ATTR, _PHYSICALITY, pAllocData->attr);
++            NvU32  format = DRF_VAL(OS32, _ATTR, _FORMAT, pAllocData->attr);
++            NvBool bIso   = FLD_TEST_DRF(OS32, _ATTR2, _ISO, _YES, pAllocData->attr2);
++
++            //
++            // Record what the client asked for: whether a noncontiguous
++            // retry could take over for requests that do not need
++            // contiguous memory. "plain" is a default-physicality request
++            // that is neither swizzled, nor isochronous, nor a primary
++            // surface or a cursor.
++            //
++            os_pma_vidmem_fail_event(pAllocData->attr, pAllocData->attr2,
++                pAllocData->owner, pAllocData->type, phys, format, bIso,
++                (phys == NVOS32_ATTR_PHYSICALITY_DEFAULT) &&
++                (format != NVOS32_ATTR_FORMAT_SWIZZLED) && !bIso &&
++                (pAllocData->type != NVOS32_TYPE_PRIMARY) &&
++                (pAllocData->type != NVOS32_TYPE_CURSOR),
++                ((NvU64)pageCount) * pageSize);
++        }
++
+         if (bContig)
+         {
+             if (FLD_TEST_DRF(OS32, _ATTR, _PHYSICALITY, _ALLOW_NONCONTIGUOUS, pAllocData->attr) ||

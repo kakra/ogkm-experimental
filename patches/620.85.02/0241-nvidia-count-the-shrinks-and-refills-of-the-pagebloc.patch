@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 31 Dec 2026 16:10:52 +0100
+Subject: [PATCH] nvidia: count the shrinks and refills of the pageblock
+ reserve
+
+The share of sysmem_block_reserve in sysmem_block tells how often the
+reserve had a block when one was needed, not why it had none: whether
+the shrinker took it, the refill failed, or the refill held back under
+low memory. Count these in /proc/driver/nvidia/vram_pressure:
+
+  sysmem_block_reserve_shrink       shrinker calls that gave blocks
+                                    back (bytes given back)
+  sysmem_block_reserve_refill       blocks added to the reserve (bytes)
+  sysmem_block_reserve_refill_fail  refills that got no block and wait
+                                    for a retry
+  sysmem_block_reserve_refill_low   refills that held a buddy block
+                                    back for low free memory and
+                                    found none in CMA
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h    | 8 ++++++++
+ kernel-open/nvidia/nv-procfs.c               | 4 ++++
+ kernel-open/nvidia/nv-vm.c                   | 8 ++++++++
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h | 8 ++++++++
+ 4 files changed, 28 insertions(+)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index 47f65b78..4508388b 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -80,6 +80,14 @@ typedef enum
+     NV_VRAM_PRESSURE_PMA_ALLOC_FAIL,
+     /* RM: a contiguous PMA video memory allocation failed with NV_ERR_NO_MEMORY. */
+     NV_VRAM_PRESSURE_PMA_CONTIG_FAIL,
++    /* kernel: the shrinker gave blocks of the pageblock reserve back (bytes given back). */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_SHRINK,
++    /* kernel: a block added to the pageblock reserve. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL,
++    /* kernel: a refill of the pageblock reserve got no block and waits for a retry. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_FAIL,
++    /* kernel: a refill of the pageblock reserve held a buddy block back for low free memory and found none in CMA. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_LOW,
+     NV_VRAM_PRESSURE_EVENT_COUNT
+ } nv_vram_pressure_event_t;
+ 
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index f66cd049..9e1a2667 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -271,6 +271,10 @@ static const char * const nv_vram_pressure_names[NV_VRAM_PRESSURE_EVENT_COUNT] =
+     [NV_VRAM_PRESSURE_SYSMEM_ARENA_FALLBACK] = "sysmem_arena_fallback",
+     [NV_VRAM_PRESSURE_PMA_ALLOC_FAIL]      = "pma_alloc_fail",
+     [NV_VRAM_PRESSURE_PMA_CONTIG_FAIL]     = "pma_contig_fail",
++    [NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_SHRINK] = "sysmem_block_reserve_shrink",
++    [NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL] = "sysmem_block_reserve_refill",
++    [NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_FAIL] = "sysmem_block_reserve_refill_fail",
++    [NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_LOW] = "sysmem_block_reserve_refill_low",
+ };
+ 
+ static int
+diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
+index 531cb7a4..1ee4e515 100644
+--- a/kernel-open/nvidia/nv-vm.c
++++ b/kernel-open/nvidia/nv-vm.c
+@@ -1891,6 +1891,7 @@ static void nv_block_reserve_refill(struct work_struct *work)
+         // The next buddy block after a pause
+         if (block == NULL && low)
+         {
++            os_vram_pressure_event(NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_LOW, 0);
+             WRITE_ONCE(nv_block_reserve_retry_not_before,
+                        jiffies + msecs_to_jiffies(NV_BLOCK_RESERVE_RETRY_MIN_MS));
+             queue_delayed_work(system_unbound_wq, &nv_block_reserve_work,
+@@ -1904,6 +1905,8 @@ static void nv_block_reserve_refill(struct work_struct *work)
+             if (READ_ONCE(nv_block_reserve_target) == 0)
+                 return;
+ 
++            os_vram_pressure_event(NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_FAIL, 0);
++
+             if (added || nv_block_reserve_retry_ms == 0)
+                 nv_block_reserve_retry_ms = NV_BLOCK_RESERVE_RETRY_MIN_MS;
+             else
+@@ -1933,6 +1936,8 @@ static void nv_block_reserve_refill(struct work_struct *work)
+         nv_block_reserve_blocks++;
+         spin_unlock(&nv_block_reserve_lock);
+ 
++        os_vram_pressure_event(NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL,
++                               (NvU64)NV_BLOCK_RESERVE_PAGES << PAGE_SHIFT);
+         added = NV_TRUE;
+     }
+ 
+@@ -2149,6 +2154,9 @@ nv_block_reserve_shrinker_scan
+     if (blocks_freed == 0)
+         return SHRINK_STOP;
+ 
++    os_vram_pressure_event(NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_SHRINK,
++                           (NvU64)blocks_freed * NV_BLOCK_RESERVE_PAGES << PAGE_SHIFT);
++
+     // Kicks wait for this pause, see nv_block_reserve_kick()
+     WRITE_ONCE(nv_block_reserve_shrunk_until,
+                jiffies + msecs_to_jiffies(NV_BLOCK_RESERVE_SHRUNK_MS));
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index 47f65b78..4508388b 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -80,6 +80,14 @@ typedef enum
+     NV_VRAM_PRESSURE_PMA_ALLOC_FAIL,
+     /* RM: a contiguous PMA video memory allocation failed with NV_ERR_NO_MEMORY. */
+     NV_VRAM_PRESSURE_PMA_CONTIG_FAIL,
++    /* kernel: the shrinker gave blocks of the pageblock reserve back (bytes given back). */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_SHRINK,
++    /* kernel: a block added to the pageblock reserve. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL,
++    /* kernel: a refill of the pageblock reserve got no block and waits for a retry. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_FAIL,
++    /* kernel: a refill of the pageblock reserve held a buddy block back for low free memory and found none in CMA. */
++    NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_LOW,
+     NV_VRAM_PRESSURE_EVENT_COUNT
+ } nv_vram_pressure_event_t;
+ 

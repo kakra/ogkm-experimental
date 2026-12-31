@@ -1,0 +1,131 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Sat, 24 Oct 2026 15:07:21 +0200
+Subject: [PATCH] nvidia: don't log fail-fast sysmem allocation failures as
+ errors
+
+A failed MEMDESC_FLAGS_ALLOC_FAIL_FAST allocation is expected under
+memory fragmentation and is retried by its caller with smaller pages.
+Still, each one logs a check failure in memdescAlloc() and in
+sysmemConstruct(), and for UVM an assertion failure in
+nvGpuOpsAllocPhysical(), all at LEVEL_ERROR. They look like real
+allocation failures in the kernel log, but nothing failed.
+
+Log these at LEVEL_INFO instead, and skip the assertion in
+nvGpuOpsAllocPhysical() for NV_ERR_NO_MEMORY on a bFailFast sysmem
+allocation. The same goes for the "Allocation failed with big page
+size" message of the client shadow fault buffer. Other errors and the
+final small-page attempts are still reported as before.
+
+Only NV_ERR_NO_MEMORY counts as expected: memdescAlloc() and
+sysmemConstruct() check the status as well as the flag, as
+nvGpuOpsAllocPhysical() and the shadow fault buffer already do.
+
+Changes:
+- v2 (2026-12-31):
+  - Lower the level in memdescAlloc() and sysmemConstruct() only for
+    NV_ERR_NO_MEMORY. v1 did it for any status of a fail-fast
+    allocation, which hid other errors, such as a failed IOMMU mapping,
+    from release builds. memdescAlloc() now prints the error itself, as
+    NV_CHECK_OK() did.
+
+Reported-by: maseckt <138674313+maseckt@users.noreply.github.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/nvidia/src/kernel/gpu/mem_mgr/mem_desc.c | 18 +++++++++++++++--
+ src/nvidia/src/kernel/gpu/mmu/kern_gmmu.c    |  2 +-
+ src/nvidia/src/kernel/mem_mgr/system_mem.c   |  6 ++++++
+ src/nvidia/src/kernel/rmapi/nv_gpu_ops.c     | 21 +++++++++++++-------
+ 4 files changed, 37 insertions(+), 10 deletions(-)
+
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/mem_desc.c b/src/nvidia/src/kernel/gpu/mem_mgr/mem_desc.c
+index cff7468c..6dcef244 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/mem_desc.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/mem_desc.c
+@@ -1192,8 +1192,22 @@ memdescAlloc
+         return status;
+     }
+ 
+-    // Actually allocate the memory
+-    NV_CHECK_OK(status, LEVEL_ERROR, _memdescAllocInternal(pMemDesc));
++    //
++    // Actually allocate the memory. The caller of a fail-fast allocation
++    // retries with smaller pages when it runs out of memory, so that
++    // failure is not an error. Other errors are.
++    //
++    status = _memdescAllocInternal(pMemDesc);
++    if (status == NV_ERR_NO_MEMORY &&
++        memdescGetFlag(pMemDesc, MEMDESC_FLAGS_ALLOC_FAIL_FAST))
++    {
++        NV_PRINTF(LEVEL_INFO, "Fail-fast allocation out of memory, the caller retries\n");
++    }
++    else if (status != NV_OK)
++    {
++        NV_PRINTF(LEVEL_ERROR, "_memdescAllocInternal() failed: %s (0x%x)\n",
++                  nvstatusToString(status), status);
++    }
+ 
+     if (status != NV_OK)
+     {
+diff --git a/src/nvidia/src/kernel/gpu/mmu/kern_gmmu.c b/src/nvidia/src/kernel/gpu/mmu/kern_gmmu.c
+index d252bf8d..5e8d4a3b 100644
+--- a/src/nvidia/src/kernel/gpu/mmu/kern_gmmu.c
++++ b/src/nvidia/src/kernel/gpu/mmu/kern_gmmu.c
+@@ -1639,7 +1639,7 @@ _kgmmuClientShadowFaultBufferPagesAllocate
+     // TODO: Bug 5042223
+     if (status == NV_ERR_NO_MEMORY)
+     {
+-        NV_PRINTF(LEVEL_ERROR, "Allocation failed with big page size, retrying with default page size\n");
++        NV_PRINTF(LEVEL_INFO, "Allocation failed with big page size, retrying with default page size\n");
+         memdescSetPageSize(pMemDesc, AT_GPU, RM_PAGE_SIZE);
+         memdescSetFlag(pMemDesc, MEMDESC_FLAGS_ALLOC_FAIL_FAST, NV_FALSE);
+         memdescTagAlloc(status, NV_FB_ALLOC_RM_INTERNAL_OWNER_UNNAMED_TAG_33, pMemDesc);
+diff --git a/src/nvidia/src/kernel/mem_mgr/system_mem.c b/src/nvidia/src/kernel/mem_mgr/system_mem.c
+index ac478af9..5b74c3a5 100644
+--- a/src/nvidia/src/kernel/mem_mgr/system_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/system_mem.c
+@@ -557,6 +557,12 @@ sysmemConstruct_IMPL
+                 }
+                 NV_PRINTF(LEVEL_INFO, "Sysmem alloc failed, retrying with page size 0x%llx.\n", pageSize);
+             }
++            else if (rmStatus == NV_ERR_NO_MEMORY &&
++                     memdescGetFlag(pMemDesc, MEMDESC_FLAGS_ALLOC_FAIL_FAST))
++            {
++                // The client retries with a smaller page size.
++                NV_CHECK_OK_OR_GOTO(rmStatus, LEVEL_INFO, rmStatus, failed_free_memdesc);
++            }
+             else
+             {
+                 NV_CHECK_OK_OR_GOTO(rmStatus, LEVEL_ERROR, rmStatus, failed_free_memdesc);
+diff --git a/src/nvidia/src/kernel/rmapi/nv_gpu_ops.c b/src/nvidia/src/kernel/rmapi/nv_gpu_ops.c
+index 24f83717..55c1bd31 100644
+--- a/src/nvidia/src/kernel/rmapi/nv_gpu_ops.c
++++ b/src/nvidia/src/kernel/rmapi/nv_gpu_ops.c
+@@ -5150,13 +5150,20 @@ static NV_STATUS nvGpuOpsAllocPhysical(struct gpuDevice *device,
+     // here. It is safe in this scenario because we still have the API lock and nothing
+     // from a GPU interrupt can change anything in the OPS state.
+     physHandle = NV01_NULL_OBJECT;
+-    NV_ASSERT_OK_OR_GOTO(status, pRmApi->Alloc(pRmApi,
+-                                                device->session->handle,
+-                                                isSystemMemory ? device->handle : device->subhandle,
+-                                                &physHandle,
+-                                                isSystemMemory ? NV01_MEMORY_SYSTEM : NV01_MEMORY_LOCAL_USER,
+-                                                &memAllocParams,
+-                                                sizeof(memAllocParams)), done);
++    status = pRmApi->Alloc(pRmApi,
++                           device->session->handle,
++                           isSystemMemory ? device->handle : device->subhandle,
++                           &physHandle,
++                           isSystemMemory ? NV01_MEMORY_SYSTEM : NV01_MEMORY_LOCAL_USER,
++                           &memAllocParams,
++                           sizeof(memAllocParams));
++    if (status != NV_OK)
++    {
++        // The client retries a failed fail-fast allocation with smaller pages.
++        if (!(isSystemMemory && allocInfo->bFailFast && (status == NV_ERR_NO_MEMORY)))
++            NV_ASSERT_OK_FAILED("pRmApi->Alloc", status);
++        goto done;
++    }
+     if (allocInfo->bContiguousPhysAlloc)
+         allocInfo->gpuPhysOffset = memAllocParams.offset;
+ 

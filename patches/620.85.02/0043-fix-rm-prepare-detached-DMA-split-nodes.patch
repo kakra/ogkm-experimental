@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 11:19:55 +0000
+Subject: [PATCH] fix(rm): prepare detached DMA split nodes
+
+---
+ src/nvidia/inc/kernel/rmapi/mapping_list.h  |  1 +
+ src/nvidia/src/kernel/mem_mgr/virtual_mem.c | 74 +++++++++++++++------
+ src/nvidia/src/kernel/rmapi/mapping_list.c  | 37 +++++++----
+ 3 files changed, 78 insertions(+), 34 deletions(-)
+
+diff --git a/src/nvidia/inc/kernel/rmapi/mapping_list.h b/src/nvidia/inc/kernel/rmapi/mapping_list.h
+index fc99e656..772eaa92 100644
+--- a/src/nvidia/inc/kernel/rmapi/mapping_list.h
++++ b/src/nvidia/inc/kernel/rmapi/mapping_list.h
+@@ -193,6 +193,7 @@ RsCpuMapping       *CliFindMappingInClient          (NvHandle, NvHandle, NvP64);
+ 
+ // DMA Mappings
+ NV_STATUS           intermapCreateDmaMapping        (RsClient *, VirtualMemory *, PCLI_DMA_MAPPING_INFO *, NvU32, NvU32);
++NV_STATUS           intermapPrepareDmaNode          (PCLI_DMA_MAPPING_INFO, NvU64, PNODE *);
+ NV_STATUS           intermapRegisterDmaMapping      (RsClient *, VirtualMemory *, PCLI_DMA_MAPPING_INFO,  NvU64);
+ NV_STATUS           intermapDelDmaMapping           (RsClient *, VirtualMemory *, NvU64);
+ void                intermapFreeDmaMapping          (PCLI_DMA_MAPPING_INFO);
+diff --git a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+index 954e2e67..edb9a5b4 100644
+--- a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+@@ -1550,7 +1550,7 @@ virtmemUnmapFrom_IMPL
+     NvBool                bDmaMappingInfoRightRegistered = NV_FALSE;
+     CLI_DMA_MAPPING_INFO *pDmaMappingInfoUnmap = NULL;
+     PNODE                 pSplitNode = NULL;
+-    NvU64                 savedStart = 0, savedEnd = 0;
++    PNODE                 pLeftNode = NULL, pRightNode = NULL;
+ 
+     CLI_DMA_MAPPING_INFO *pDmaMappingInfo   = NULL;
+ 
+@@ -1720,11 +1720,8 @@ virtmemUnmapFrom_IMPL
+             failed);
+ 
+         //
+-        // For ordinary explicit NV50 unmaps, stage both remainders while
+-        // the original descriptor and GPU mapping are still intact.
+-        // Shrinking a locked, non-overlapping interval preserves tree order.
+-        // Keep the original node in the hole so DevMemoryTable stays linked
+-        // and restoring its keys cannot require a new allocation.
++        // Keep the original interval visible through dmaFreeMap. Validate
++        // the aligned keys before unmapping, while failure is reversible.
+         //
+         if (pParams->pbRetained != NULL && !pMemory->bRpcAlloc &&
+             pVirtualMemory->bReserveVaOnAlloc && !bIsIndirectPeer &&
+@@ -1744,26 +1741,32 @@ virtmemUnmapFrom_IMPL
+             }
+ 
+             pSplitNode = pOriginal;
+-            savedStart = pOriginal->keyStart;
+-            savedEnd = pOriginal->keyEnd;
+-            pOriginal->keyStart = dmaOffset;
+-            pOriginal->keyEnd = dmaOffset + (unmapSize - 1);
+-
+             if (pDmaMappingInfoLeft != NULL)
+             {
+                 NV_ASSERT_OK_OR_GOTO(status,
+-                    intermapRegisterDmaMapping(pClient, pVirtualMemory, pDmaMappingInfoLeft,
+-                                               pDmaMappingInfoLeft->DmaOffset),
++                    intermapPrepareDmaNode(pDmaMappingInfoLeft,
++                                           pDmaMappingInfoLeft->DmaOffset, &pLeftNode),
+                     failed);
+-                bDmaMappingInfoLeftRegistered = NV_TRUE;
+             }
+             if (pDmaMappingInfoRight != NULL)
+             {
+                 NV_ASSERT_OK_OR_GOTO(status,
+-                    intermapRegisterDmaMapping(pClient, pVirtualMemory, pDmaMappingInfoRight,
+-                                               pDmaMappingInfoRight->DmaOffset),
++                    intermapPrepareDmaNode(pDmaMappingInfoRight,
++                                           pDmaMappingInfoRight->DmaOffset, &pRightNode),
+                     failed);
+-                bDmaMappingInfoRightRegistered = NV_TRUE;
++            }
++            if ((pLeftNode == NULL && pRightNode == NULL) ||
++                (pLeftNode != NULL &&
++                 (pLeftNode->keyStart < pOriginal->keyStart ||
++                  pLeftNode->keyStart > pLeftNode->keyEnd ||
++                  pLeftNode->keyEnd >= dmaOffset)) ||
++                (pRightNode != NULL &&
++                 (pRightNode->keyEnd > pOriginal->keyEnd ||
++                  pRightNode->keyStart > pRightNode->keyEnd ||
++                  pRightNode->keyStart <= dmaOffset + (unmapSize - 1))))
++            {
++                status = NV_ERR_INVALID_STATE;
++                goto failed;
+             }
+         }
+     }
+@@ -1799,15 +1802,40 @@ virtmemUnmapFrom_IMPL
+         }
+     }
+ 
++    if (pSplitNode != NULL)
++    {
++        // Under the mapping lock the original interval excludes all other
++        // keys. The prepared subsets are disjoint and btreeInsert does not
++        // allocate. Keep DevMemoryTable linked even for the last mapping.
++        NV_ASSERT_OK(btreeUnlink(pSplitNode, &pVirtualMemory->pDmaMappingList));
++        if (pLeftNode != NULL)
++        {
++            NV_ASSERT_OK(btreeInsert(pLeftNode, &pVirtualMemory->pDmaMappingList));
++            bDmaMappingInfoLeftRegistered = NV_TRUE;
++        }
++        if (pRightNode != NULL)
++        {
++            NV_ASSERT_OK(btreeInsert(pRightNode, &pVirtualMemory->pDmaMappingList));
++            bDmaMappingInfoRightRegistered = NV_TRUE;
++        }
++    }
++
+     // free memory descriptor
+     memdescFree(pDmaMappingInfo->pMemDesc);
+     memdescDestroy(pDmaMappingInfo->pMemDesc);
+     pDmaMappingInfo->pMemDesc = NULL;
+ 
+     // delete client dma mapping
+-    intermapDelDmaMapping(pClient, pVirtualMemory,
+-                          pSplitNode != NULL ? dmaOffset : pDmaMappingInfo->DmaOffset);
+-    pSplitNode = NULL;
++    if (pSplitNode != NULL)
++    {
++        portMemFree(pSplitNode);
++        intermapFreeDmaMapping(pDmaMappingInfo);
++        pSplitNode = NULL;
++    }
++    else
++    {
++        intermapDelDmaMapping(pClient, pVirtualMemory, pDmaMappingInfo->DmaOffset);
++    }
+ 
+     if (pDmaMappingInfoLeft != NULL && !bDmaMappingInfoLeftRegistered)
+     {
+@@ -1859,8 +1887,10 @@ failed:
+ 
+         if (pSplitNode != NULL)
+         {
+-            pSplitNode->keyStart = savedStart;
+-            pSplitNode->keyEnd = savedEnd;
++            if (pLeftNode != NULL)
++                portMemFree(pLeftNode);
++            if (pRightNode != NULL)
++                portMemFree(pRightNode);
+             *pParams->pbRetained = NV_TRUE;
+         }
+     }
+diff --git a/src/nvidia/src/kernel/rmapi/mapping_list.c b/src/nvidia/src/kernel/rmapi/mapping_list.c
+index 18d31d7a..6b26c929 100644
+--- a/src/nvidia/src/kernel/rmapi/mapping_list.c
++++ b/src/nvidia/src/kernel/rmapi/mapping_list.c
+@@ -157,25 +157,17 @@ intermapCreateDmaMapping
+     return NV_OK;
+ }
+ 
+-//
+-// registers/stores a pDmaMapping created by intermapCreateDmaMapping() at the dmaOffset.
+-//
+-// important: we assume the dmaOffset does NOT change (needs to be re-registerd)
+-//
++// The caller owns the detached node until insertion. Data is borrowed.
+ NV_STATUS
+-intermapRegisterDmaMapping
++intermapPrepareDmaNode
+ (
+-    RsClient              *pClient,
+-    VirtualMemory         *pVirtualMemory,
+     PCLI_DMA_MAPPING_INFO  pDmaMapping,
+-    NvU64                  dmaOffset
++    NvU64                  dmaOffset,
++    PNODE                 *ppNode
+ )
+ {
+-    Device               *pDevice = staticCast(pVirtualMemory, Memory)->pDevice;
+-    NV_STATUS             rmStatus = NV_OK;
+     PNODE                 pNode;
+     NvU64 alignment = 0;
+-    NvBool                bDevMemoryTableNodeInserted = NV_FALSE;
+ 
+     //
+     // OS46_FLAGS_DMA_UNICAST_REUSE_ALLOC asked for one more mapping of a VA that
+@@ -248,6 +240,27 @@ intermapRegisterDmaMapping
+     pNode->keyEnd   = RM_ALIGN_UP(dmaOffset + pDmaMapping->pMemDesc->Size,
+                                   alignment) - 1;
+     pNode->Data     = pDmaMapping;
++    *ppNode = pNode;
++    return NV_OK;
++}
++
++// Changing dmaOffset requires re-registration.
++NV_STATUS
++intermapRegisterDmaMapping
++(
++    RsClient              *pClient,
++    VirtualMemory         *pVirtualMemory,
++    PCLI_DMA_MAPPING_INFO  pDmaMapping,
++    NvU64                  dmaOffset
++)
++{
++    Device *pDevice = staticCast(pVirtualMemory, Memory)->pDevice;
++    NvBool bDevMemoryTableNodeInserted = NV_FALSE;
++    PNODE pNode = NULL;
++    NV_STATUS rmStatus = intermapPrepareDmaNode(pDmaMapping, dmaOffset, &pNode);
++
++    if (rmStatus != NV_OK)
++        return rmStatus;
+ 
+     if (pVirtualMemory->pDmaMappingList == NULL)
+     {

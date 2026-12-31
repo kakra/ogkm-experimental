@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 07:00:12 +0000
+Subject: [PATCH] RM: avoid passing NVOS46 map flags to implicit unmaps
+
+NVOS46 READ_ONLY shares bit 0 with NVOS47 deferred TLB invalidation.
+Keep the zero-initialized unmap flags during RM automatic cleanup and
+map rollback so read-only access does not request a deferred unmap.
+Preserve standalone ResServ behavior and explicit unmap flags.
+---
+ src/nvidia/src/libraries/resserv/src/rs_client.c | 5 ++++-
+ src/nvidia/src/libraries/resserv/src/rs_server.c | 4 ++++
+ 2 files changed, 8 insertions(+), 1 deletion(-)
+
+diff --git a/src/nvidia/src/libraries/resserv/src/rs_client.c b/src/nvidia/src/libraries/resserv/src/rs_client.c
+index 5b8e4f8a..ee09f16d 100644
+--- a/src/nvidia/src/libraries/resserv/src/rs_client.c
++++ b/src/nvidia/src/libraries/resserv/src/rs_client.c
+@@ -1288,8 +1288,11 @@ _unmapInterMapping
+     params.hMapper = pMapperRef->hResource;
+     params.hDevice = pMapping->pContextRef->hResource;
+ 
+-    // This is a bug. Passing NVOS46 flags to virtmemUnmap which checks against NVOS47 flags.
++    // In RM, leave unmap flags zero: NVOS46 READ_ONLY would request
++    // deferred TLB invalidation in NVOS47 during automatic cleanup.
++#if RS_STANDALONE
+     params.flags = pMapping->flags;
++#endif
+     params.dmaOffset = pMapping->dmaOffset;
+     params.size = 0;
+     params.pMemDesc = pMapping->pMemDesc;
+diff --git a/src/nvidia/src/libraries/resserv/src/rs_server.c b/src/nvidia/src/libraries/resserv/src/rs_server.c
+index 0750a44b..8a7a9624 100644
+--- a/src/nvidia/src/libraries/resserv/src/rs_server.c
++++ b/src/nvidia/src/libraries/resserv/src/rs_server.c
+@@ -2376,7 +2376,11 @@ done:
+             unmapParams.hClient = pParams->hClient;
+             unmapParams.hMapper = pParams->hMapper;
+             unmapParams.hDevice = pParams->hDevice;
++            // In RM, use the zero-initialized NVOS47 flags for rollback.
++            // NVOS46 access bits must not defer TLB invalidation.
++#if RS_STANDALONE
+             unmapParams.flags = pParams->flags;
++#endif
+             unmapParams.dmaOffset = pParams->dmaOffset;
+             unmapParams.size = pParams->length;
+             unmapParams.hMappable = pParams->hMappable;

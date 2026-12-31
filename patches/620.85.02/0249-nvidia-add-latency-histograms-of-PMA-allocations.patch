@@ -1,0 +1,311 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 31 Dec 2026 19:40:55 +0100
+Subject: [PATCH] nvidia: add latency histograms of PMA allocations
+
+pma_contig_fail sums and maximums show where the time of the failed
+allocations goes, but not how it is spread: whether a mean of 6 ms
+for the scrubber wait means every wait or a few long ones, and how
+the allocations that succeed fare beside them.
+
+Count every PMA allocation that succeeds or fails for lack of memory
+in log2 histograms, from below 1 us to 16.384 ms and more in 16
+buckets: the wait for the allocation mutex, the scans, the waits for
+the scrubber split by success and failure, and the whole allocation
+split the same way. The failures from the negative cache count in the
+last row only. The timestamps are the ones the PMA trace takes
+already, plus one read of the performance counter at the end of a
+successful allocation; each allocation adds at most four atomic
+increments, without a lock.
+
+/proc/driver/nvidia/pma_latency shows them since the module was
+loaded, for all GPUs like pma_contig_fail: a version line, the upper
+bounds of the buckets in ns, then one line per phase with its name
+and the 16 counts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h     | 38 +++++++++++++
+ kernel-open/nvidia/nv-procfs.c                | 53 +++++++++++++++++++
+ kernel-open/nvidia/os-interface.c             | 38 +++++++++++++
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h  | 38 +++++++++++++
+ .../phys_mem_allocator/phys_mem_allocator.c   | 10 +++-
+ 5 files changed, 176 insertions(+), 1 deletion(-)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index b582353c..d0db9404 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -286,8 +286,36 @@ typedef struct
+     NvU32 in_flight;
+     /* failed from the negative cache, without a scan */
+     NvBool neg_cache_hit;
++    /* took the allocation mutex (lock_wait_ns is valid) */
++    NvBool locked;
++    /* passes whose scan was timed, and waits for the scrubber that ran */
++    NvU32 passes;
++    NvU32 scrub_calls;
+ } nv_pma_alloc_trace_t;
+ 
++/*
++ * Latency histograms of all PMA allocations, in log2 buckets of
++ * NV_PMA_LATENCY_BOUND_NS(0) << k: bucket 0 holds times below 1 us, bucket k
++ * times from 1 us << (k - 1) up to below 1 us << k, the last one 16.384 ms
++ * and more. lock_wait and scan count the allocations that took the mutex or
++ * scanned; scrub_* those that waited for the scrubber; total_* every
++ * allocation that succeeded or failed for lack of memory, the failures from
++ * the negative cache included.
++ */
++#define NV_PMA_LATENCY_BUCKETS 16
++#define NV_PMA_LATENCY_BOUND_NS(k) (1000ULL << (k))
++
++typedef enum
++{
++    NV_PMA_LATENCY_LOCK_WAIT = 0,
++    NV_PMA_LATENCY_SCAN,
++    NV_PMA_LATENCY_SCRUB_OK,
++    NV_PMA_LATENCY_SCRUB_FAIL,
++    NV_PMA_LATENCY_TOTAL_OK,
++    NV_PMA_LATENCY_TOTAL_FAIL,
++    NV_PMA_LATENCY_PHASES
++} nv_pma_latency_phase_t;
++
+ /* Count one failed contiguous PMA allocation that took fail_ns. */
+ void NV_API_CALL os_pma_contig_fail_event(NvU64 bytes, NvU64 page_size,
+                                           NvU32 flags, NvU64 largest_free,
+@@ -322,4 +350,14 @@ void NV_API_CALL os_pma_vidmem_fail_event(NvU32 attr, NvU32 attr2, NvU32 owner,
+ /* Read the details of the failed contiguous PMA allocations. */
+ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats);
+ 
++/*
++ * Add one PMA allocation to the latency histograms: its trace, its whole
++ * time and whether it succeeded (otherwise it failed for lack of memory).
++ */
++void NV_API_CALL os_pma_alloc_latency(const nv_pma_alloc_trace_t *trace,
++                                      NvU64 total_ns, NvBool ok);
++
++/* Read the latency histograms, NV_PMA_LATENCY_PHASES rows. */
++void NV_API_CALL os_pma_latency_get(NvU64 counts[][NV_PMA_LATENCY_BUCKETS]);
++
+ #endif /* _NV_VRAM_PRESSURE_H_ */
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index b814ed57..59680420 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -732,6 +732,55 @@ nv_procfs_read_pma_contig_fail(
+ 
+ NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(pma_contig_fail);
+ 
++/* Rows of pma_latency, in nv_pma_latency_phase_t order. */
++static const char * const nv_pma_latency_names[NV_PMA_LATENCY_PHASES] =
++{
++    [NV_PMA_LATENCY_LOCK_WAIT] = "lock_wait",
++    [NV_PMA_LATENCY_SCAN] = "scan",
++    [NV_PMA_LATENCY_SCRUB_OK] = "scrub_ok",
++    [NV_PMA_LATENCY_SCRUB_FAIL] = "scrub_fail",
++    [NV_PMA_LATENCY_TOTAL_OK] = "total_ok",
++    [NV_PMA_LATENCY_TOTAL_FAIL] = "total_fail",
++};
++
++/*
++ * Latency histograms of the PMA allocations of all GPUs since the module
++ * was loaded (see nv_pma_latency_phase_t): a version line, the upper bounds
++ * of the buckets in ns (the last bucket has none), then one row per phase
++ * with its name and NV_PMA_LATENCY_BUCKETS counts.
++ */
++static int
++nv_procfs_read_pma_latency(
++    struct seq_file *s,
++    void *v
++)
++{
++    static NvU64 counts[NV_PMA_LATENCY_PHASES][NV_PMA_LATENCY_BUCKETS];
++    static DEFINE_MUTEX(lock);
++    unsigned int p, k;
++
++    mutex_lock(&lock);
++    os_pma_latency_get(counts);
++
++    seq_printf(s, "version 1\n");
++    seq_printf(s, "bounds_ns");
++    for (k = 0; k < NV_PMA_LATENCY_BUCKETS - 1; k++)
++        seq_printf(s, " %llu", NV_PMA_LATENCY_BOUND_NS(k));
++    seq_printf(s, "\n");
++    for (p = 0; p < NV_PMA_LATENCY_PHASES; p++)
++    {
++        seq_printf(s, "%s", nv_pma_latency_names[p]);
++        for (k = 0; k < NV_PMA_LATENCY_BUCKETS; k++)
++            seq_printf(s, " %llu", counts[p][k]);
++        seq_printf(s, "\n");
++    }
++    mutex_unlock(&lock);
++
++    return 0;
++}
++
++NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(pma_latency);
++
+ static int
+ nv_procfs_read_sysmem(
+     struct seq_file *s,
+@@ -1988,6 +2037,10 @@ int nv_procfs_init(void)
+     if (!entry)
+         goto failed;
+ 
++    entry = NV_CREATE_PROC_FILE("pma_latency", proc_nvidia, pma_latency, NULL);
++    if (!entry)
++        goto failed;
++
+     proc_nvidia_gpus = NV_CREATE_PROC_DIR("gpus", proc_nvidia);
+     if (!proc_nvidia_gpus)
+         goto failed;
+diff --git a/kernel-open/nvidia/os-interface.c b/kernel-open/nvidia/os-interface.c
+index 82bd09ed..2cbe0a79 100644
+--- a/kernel-open/nvidia/os-interface.c
++++ b/kernel-open/nvidia/os-interface.c
+@@ -1805,6 +1805,44 @@ void NV_API_CALL os_pma_cheap_event(NvU32 event)
+         atomic64_inc(&nv_pma_cheap[event]);
+ }
+ 
++static atomic64_t nv_pma_latency[NV_PMA_LATENCY_PHASES][NV_PMA_LATENCY_BUCKETS];
++
++static void nv_pma_latency_add(unsigned int phase, NvU64 ns)
++{
++    unsigned int k;
++
++    for (k = 0; k < NV_PMA_LATENCY_BUCKETS - 1; k++)
++    {
++        if (ns < NV_PMA_LATENCY_BOUND_NS(k))
++            break;
++    }
++    atomic64_inc(&nv_pma_latency[phase][k]);
++}
++
++void NV_API_CALL os_pma_alloc_latency(const nv_pma_alloc_trace_t *trace,
++                                      NvU64 total_ns, NvBool ok)
++{
++    if (trace->locked)
++        nv_pma_latency_add(NV_PMA_LATENCY_LOCK_WAIT, trace->lock_wait_ns);
++    if (trace->passes != 0)
++        nv_pma_latency_add(NV_PMA_LATENCY_SCAN,
++                           trace->scan_ns[0] + trace->scan_ns[1]);
++    if (trace->scrub_calls != 0)
++        nv_pma_latency_add(ok ? NV_PMA_LATENCY_SCRUB_OK : NV_PMA_LATENCY_SCRUB_FAIL,
++                           trace->scrub_ns[0] + trace->scrub_ns[1]);
++    nv_pma_latency_add(ok ? NV_PMA_LATENCY_TOTAL_OK : NV_PMA_LATENCY_TOTAL_FAIL,
++                       total_ns);
++}
++
++void NV_API_CALL os_pma_latency_get(NvU64 counts[][NV_PMA_LATENCY_BUCKETS])
++{
++    unsigned int p, k;
++
++    for (p = 0; p < NV_PMA_LATENCY_PHASES; p++)
++        for (k = 0; k < NV_PMA_LATENCY_BUCKETS; k++)
++            counts[p][k] = atomic64_read(&nv_pma_latency[p][k]);
++}
++
+ void NV_API_CALL os_pma_vidmem_fail_event(NvU32 attr, NvU32 attr2, NvU32 owner,
+                                           NvU32 type, NvU32 phys, NvU32 format,
+                                           NvBool iso, NvBool plain, NvU64 bytes)
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index b582353c..d0db9404 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -286,8 +286,36 @@ typedef struct
+     NvU32 in_flight;
+     /* failed from the negative cache, without a scan */
+     NvBool neg_cache_hit;
++    /* took the allocation mutex (lock_wait_ns is valid) */
++    NvBool locked;
++    /* passes whose scan was timed, and waits for the scrubber that ran */
++    NvU32 passes;
++    NvU32 scrub_calls;
+ } nv_pma_alloc_trace_t;
+ 
++/*
++ * Latency histograms of all PMA allocations, in log2 buckets of
++ * NV_PMA_LATENCY_BOUND_NS(0) << k: bucket 0 holds times below 1 us, bucket k
++ * times from 1 us << (k - 1) up to below 1 us << k, the last one 16.384 ms
++ * and more. lock_wait and scan count the allocations that took the mutex or
++ * scanned; scrub_* those that waited for the scrubber; total_* every
++ * allocation that succeeded or failed for lack of memory, the failures from
++ * the negative cache included.
++ */
++#define NV_PMA_LATENCY_BUCKETS 16
++#define NV_PMA_LATENCY_BOUND_NS(k) (1000ULL << (k))
++
++typedef enum
++{
++    NV_PMA_LATENCY_LOCK_WAIT = 0,
++    NV_PMA_LATENCY_SCAN,
++    NV_PMA_LATENCY_SCRUB_OK,
++    NV_PMA_LATENCY_SCRUB_FAIL,
++    NV_PMA_LATENCY_TOTAL_OK,
++    NV_PMA_LATENCY_TOTAL_FAIL,
++    NV_PMA_LATENCY_PHASES
++} nv_pma_latency_phase_t;
++
+ /* Count one failed contiguous PMA allocation that took fail_ns. */
+ void NV_API_CALL os_pma_contig_fail_event(NvU64 bytes, NvU64 page_size,
+                                           NvU32 flags, NvU64 largest_free,
+@@ -322,4 +350,14 @@ void NV_API_CALL os_pma_vidmem_fail_event(NvU32 attr, NvU32 attr2, NvU32 owner,
+ /* Read the details of the failed contiguous PMA allocations. */
+ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats);
+ 
++/*
++ * Add one PMA allocation to the latency histograms: its trace, its whole
++ * time and whether it succeeded (otherwise it failed for lack of memory).
++ */
++void NV_API_CALL os_pma_alloc_latency(const nv_pma_alloc_trace_t *trace,
++                                      NvU64 total_ns, NvBool ok);
++
++/* Read the latency histograms, NV_PMA_LATENCY_PHASES rows. */
++void NV_API_CALL os_pma_latency_get(NvU64 counts[][NV_PMA_LATENCY_BUCKETS]);
++
+ #endif /* _NV_VRAM_PRESSURE_H_ */
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+index 89705288..66f2a026 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+@@ -76,6 +76,7 @@ _pmaScanTimed
+         return;
+ 
+     pTrace->scan_ns[scanIdx] += _pmaTimeNs() - scanStartNs;
++    pTrace->passes++;
+     *pbScanTimed = NV_TRUE;
+ }
+ 
+@@ -994,6 +995,7 @@ _pmaAllocatePages
+         portSyncMutexAcquire(pPma->pAllocLock);
+         portSyncRwLockAcquireRead(pPma->pScrubberValidLock);
+         pTrace->lock_wait_ns = _pmaTimeNs() - lockStartNs;
++        pTrace->locked = NV_TRUE;
+         os_pma_lock_wait_event(pTrace->lock_wait_ns);
+         if (portAtomicGetSize(&pPma->scrubberValid) != PMA_SCRUBBER_VALID)
+         {
+@@ -1406,6 +1408,7 @@ pmaAllocatePages_retry:
+         }
+         else if (tryAlloc)
+         {
++            pTrace->scrub_calls++;
+             status = scrubCheckAndWaitForSize(pPma->pScrubObj, numPagesLeftToAllocate,
+                                               pageSize, &pPmaScrubList, &count);
+         }
+@@ -1740,10 +1743,15 @@ pmaAllocatePages
+     if (pPma != NULL)
+         portAtomicDecrementU32(&pPma->allocInFlight);
+ 
+-    if (status != NV_ERR_NO_MEMORY)
++    if ((status != NV_OK) && (status != NV_ERR_NO_MEMORY))
+         return status;
+ 
+     failNs = _pmaTimeNs() - startNs;
++    os_pma_alloc_latency(&trace, failNs, status == NV_OK);
++
++    if (status == NV_OK)
++        return status;
++
+     os_pma_nomem_event(failNs);
+ 
+     bytes = (NvU64)allocationCount * pageSize;

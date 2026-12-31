@@ -1,0 +1,70 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Fri, 1 Jan 2027 17:39:14 +0100
+Subject: [PATCH] nvidia: count the runs of free frames in a map word correctly
+
+maxZerosGet() returns the longest run of zeros in a 64-bit word of the
+PMA map. It counts the leading zeros first, then shifts the word left by
+them and counts the runs from the least significant bit up. The shift
+moves zeros in at the bottom, which lengthen the lowest run by the
+leading zeros: for a word with only bit 16 set it returns 63 instead of
+47, starting at bit 47 instead of 17. For words with few set bits, a
+host test found a wrong length in 40 % of them.
+
+Count the runs below the highest set bit from the unshifted word. The
+function only serves pmaRegmapGetLargestFree() (pmaGetLargestFree(),
+which the PMA's users and the failure statistics of this series ask
+for); the scans that place allocations do not use it. The error makes a
+largest free run shorter than 64 frames (4 MiB) look up to 63 frames
+longer than it is; a run of 4 MiB or more is measured across the words
+and was right, and so was a word without set bits. The start offset of
+the run was wrong with it.
+
+Host tested against a bit by bit count on 20 million words.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../gpu/mem_mgr/phys_mem_allocator/regmap.c    | 18 +++++++++++-------
+ 1 file changed, 11 insertions(+), 7 deletions(-)
+
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+index 6d5d542f..eeb610fa 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+@@ -88,13 +88,17 @@ static NvU32 maxZerosGet(NvU64 bits, NvU32* pStartPos) {
+ 
+     // First count leading zeros
+     NvU32 leadingZeros = portUtilCountLeadingZeros64(bits);
++    NvU32 endPos = FRAME_TO_U64_SIZE - leadingZeros;
+     maxZeros = leadingZeros;
+-    bestStartPos = FRAME_TO_U64_SIZE - leadingZeros;  // Start from MSB
+-    currentPos = leadingZeros;
+-    remainingBits <<= leadingZeros;
++    bestStartPos = endPos;  // Start from MSB
+ 
+-    // Now look for internal sequences of zeros
+-    while (currentPos < FRAME_TO_U64_SIZE) {
++    //
++    // Now look for the other sequences of zeros, from the LSB up to the
++    // highest set bit. The bits are shifted right as they are counted;
++    // the leading zeros are already counted and must not be shifted in at
++    // the bottom, where they would lengthen the lowest sequence.
++    //
++    while (currentPos < endPos) {
+         // Skip ones
+         NvU32 ones = portUtilCountTrailingZeros64(~remainingBits);
+         if (ones == FRAME_TO_U64_SIZE) {
+@@ -108,11 +112,11 @@ static NvU32 maxZerosGet(NvU64 bits, NvU32* pStartPos) {
+             break;
+         }
+ 
+-        if (currentPos >= FRAME_TO_U64_SIZE) {
++        if (currentPos >= endPos) {
+             break;
+         }
+ 
+-        // Count zeros
++        // Count zeros, up to the highest set bit
+         NvU32 zeros = portUtilCountTrailingZeros64(remainingBits);
+         if (zeros > maxZeros) {
+             maxZeros = zeros;

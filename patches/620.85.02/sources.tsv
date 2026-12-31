@@ -24,14 +24,13 @@ nvidia: scan the non-stall interrupt tree once per interrupt	[gulafaran/patches]
 nvkms: fix the HDMI FRL DSC hblankMin lane count	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: keep kernel clients' user-space BAR1 mappings contiguous	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvkms: enable the DisplayPort SST EDID recovery fix by default	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
-nvkms: drop the default for the removed SST EDID recovery regkey	own, fixes patch 25; see [the series review](../../analysis/2026-11-19-series-review.md)
+nvkms: drop the default for the removed SST EDID recovery regkey	own, fixes patch 26; see [the series review](../../analysis/2026-11-19-series-review.md)
 nvidia: also clear RG_SEM_SKIPPED without an RG semaphore interrupt	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvkms: keep nvidia-drm's in-fence display semaphores in system memory	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: serialize claiming in-fence display semaphores	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvkms: don't yield after wrapping a display push buffer	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvkms: don't wake the NVKMS worker for unneeded non-stall interrupts	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: don't read the GEM object after dropping the import reference	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
-Fix VA space bookkeeping corruption on partial unmaps	upstream PR [#1483](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1483)
 mapping_reuse: release untracked VA when unmap stops at a foreign entry	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 bus: don't free a caller-owned range array on static BAR1 fallback	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 mapping_reuse: drop per-context physical maps once they are empty	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
@@ -64,7 +63,7 @@ nvidia-drm: add the scaling mode connector property	[gulafaran/patches](https://
 nvkms: fix the chroma offset of the full range YUV to RGB matrices	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: add the underscan connector properties	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: add the content type connector property	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
-nvidia-drm: pass the content type only for connectors that have it	own, review fix, fixes patch 65; see [the series review](../../analysis/2026-11-19-series-review.md)
+nvidia-drm: pass the content type only for connectors that have it	own, review fix, fixes patch 80; see [the series review](../../analysis/2026-11-19-series-review.md)
 nvidia-drm: skip the modeset for a max bpc change that keeps the bpc	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: skip the modeset for a higher max bpc that can't raise the bpc	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: don't report flips a vblank early when NVKMS takes long	own, fixes patch 3; use-after-free fix by Tom Englund folded in
@@ -102,7 +101,7 @@ nvidia: don't assert or leak a reference when a BAR1 mapping fails	upstream PR [
 nvidia-uvm: coalesce adjacent TLB batch ranges	upstream PR [#1375](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1375), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 uvm: only flush the bottom half queues that exist	upstream PR [#1340](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1340), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: expose opt-in per-connector MST DDC adapters	upstream PR [#1400](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1400), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
-nvkms: stop waiting for an MST I2C transfer on a signal or freeze	own, fixes patch 103; see [the check of an external review](../../analysis/2026-11-20-external-review-check.md)
+nvkms: stop waiting for an MST I2C transfer on a signal or freeze	own, fixes patch 117; see [the check of an external review](../../analysis/2026-11-20-external-review-check.md)
 nvidia: clear the hibernation marker when the PM notifier fails	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: report when VRR page flips are scanned out	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvkms: only unstall the VRR head the cursor moved on	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
@@ -121,14 +120,14 @@ nvkms: fix the HDMI FRL divide by zero on modes not in the EDID	[gulafaran/patch
 nvkms: keep the HDMI FRL bpp limits when raising the link rate	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvkms: don't replace an assessed HDMI FRL rate with the EDID rate	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvkms, nvidia-drm: report failed HDMI FRL link training of a modeset	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
-nvkms: forget failed FRL link training when a modeset doesn't use FRL	own, review fix, fixes patch 122; see [the series review](../../analysis/2026-11-19-series-review.md)
+nvkms: forget failed FRL link training when a modeset doesn't use FRL	own, review fix, fixes patch 136; see [the series review](../../analysis/2026-11-19-series-review.md)
 nvidia-drm: don't stall on flips of a commit that failed	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: return the display semaphores of a commit that failed	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: don't keep a flip's semaphore in later CRTC states	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: keep the plane ILUT in sync with the CRTC DEGAMMA_LUT	upstream PR [#1506](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1506), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvkms: keep the HDMI FRL caps of a sink that isn't ready for link training	upstream PR [#1505](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1505) (report), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
-nvkms: keep the HDMI FRL caps when a display that is off trains lower	own, fixes patch 128, adapted by Tom Englund in [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) with patch 129 of the previous export folded in; fixes [issue 2](https://github.com/kakra/ogkm-experimental/issues/2); see [the analysis](../../analysis/2026-12-23-hdmi-frl-resume-lower-rate.md)
-nvkms: tell the two cases of kept HDMI FRL caps apart, at info level	own, fixes patch 129, log level and texts only
+nvkms: keep the HDMI FRL caps when a display that is off trains lower	own, fixes patch 142, adapted by Tom Englund in [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) with patch 129 of the previous export folded in; fixes [issue 2](https://github.com/kakra/ogkm-experimental/issues/2); see [the analysis](../../analysis/2026-12-23-hdmi-frl-resume-lower-rate.md)
+nvkms: tell the two cases of kept HDMI FRL caps apart, at info level	own, fixes patch 143, log level and texts only
 nvkms, nvidia-drm: wait out a system suspend for a sync FD auto-update	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: keep the full size of an imported dma-buf	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: limit the DMA address array writes to the total page count	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
@@ -146,7 +145,6 @@ nvidia: don't propagate unprovided TGPU/PPMD limits from PSHARESTATUS	[gulafaran
 nvidia-drm: publish the full EDID, including HF-EEODB extension blocks	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: handle display events off the NVKMS event thread	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: zero UVM channel notifier arrays after allocation	upstream PR [#1539](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1539), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
-nvidia: keep the VirtualMemory in DevMemoryTable when a DMA mapping insert fails	upstream PR [#1542](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1542), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: count video memory pressure events in procfs	own, diagnostic only, not meant for upstream
 nvidia-drm: end the GEM allocation back-off when memory was freed	own, review fix, fixes patches 117 and 118; see [the series review](../../analysis/2026-11-19-series-review.md)
 nvidia: treat an unmap of an unregistered DMA mapping range as a no-op	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
@@ -154,7 +152,6 @@ nvidia: unmap the client remainder of a server fragment that starts in a hole	[g
 nvidia: don't unmap another resource's DMA mapping found by VA in virtmemUnmapFrom	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: free leftover DMA mappings when a VirtualMemory is destroyed	own, review fix, fixes patches 33 and 151; see [the series review](../../analysis/2026-11-19-series-review.md)
 nvidia: count unmaps of unregistered DMA mapping ranges	own, review fix, diagnostic only, not meant for upstream; see [the series review](../../analysis/2026-11-19-series-review.md)
-nvidia: correct the comment on unmaps of unregistered DMA ranges	own, review fix, fixes patch 151; see [the series review](../../analysis/2026-11-19-series-review.md)
 nvidia-modeset, nvidia-drm: run the vblank delivery threads at low RT priority	own; see [the series review](../../analysis/2026-11-19-series-review.md)
 nvidia: don't recurse over the parent chain in memdescDestroy	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: don't drop another waiter when registering a semsurf waiter fails	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
@@ -168,7 +165,7 @@ nvidia: add GPU utilization and VRAM usage to the hwmon device	[gulafaran/patche
 nvidia: retry hwmon reads that hit a GSP write of the sensor page	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvkms: release ELV once per interlocked update on one-shot VRR heads	upstream PR [#1574](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1574), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: count the hits of series fixes in procfs	own, diagnostic only, not meant for upstream
-nvidia: serve hwmon reads from a snapshot until GSP's next poll	own, follows up the hwmon retry (patch 167)
+nvidia: serve hwmon reads from a snapshot until GSP's next poll	own, follows up the hwmon retry (patch 179)
 nvkms: restore MSA_TIMING_PAR_IGNORE_EN after link training	upstream PR [#1595](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1595), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: don't take the console lock for PM once the firmware console is gone	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia-drm: check sync_file_create() for NULL	upstream PR [#1606](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1606), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
@@ -191,9 +188,7 @@ nvkms: back off LFC when repeats collide often, not only in a row	[gulafaran/pat
 nvkms: keep a minimum LFC hysteresis	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 8 there)
 nvkms: pass the GPU to the LFC event hook	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 8 there)
 nvkms: time LFC repeats from when frames take effect	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 8 there)
-nvidia: keep the L2 invalidate state when a partial unmap splits a mapping	part of upstream PR [#1705](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1705), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
-nvidia: normalize full VirtualMemory unmaps shifted by a sub-big-page offset	upstream PR [#1706](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1706), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
-nvidia: count normalized shifted full unmaps in fix_hits	own, diagnostic only, counts the previous patch
+nvidia: count normalized and refused unmaps in fix_hits	own, diagnostic only, counts the shifted full unmaps and the unmaps maseckt's partial unmap patches refuse or roll back, not meant for upstream
 nvidia: don't take the console lock for runtime PM once the firmware console is gone	upstream issue [#1713](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1713), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 displayport: power on the Gigabyte M27Q before link training	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 9 there)
 nvkms: keep nvidia-drm's EDID override for other clients' queries	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 10 there)
@@ -202,17 +197,59 @@ nvkms: spread LFC repeats until the next frame takes effect	[gulafaran/patches](
 nvkms: add an option to time LFC repeats in hardware	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 11 there); conflict with the 2Heads1OR VRR patches the series doesn't carry resolved
 nvkms: only refresh the cursor's monitor when its image changes	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 11 there)
 RM: avoid passing NVOS46 map flags to implicit unmaps	upstream PR [#1735](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1735), via [maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/fix/implicit-unmap-flags)
-fix(gsp): reset timeout count on RPC success	upstream PR [#1723](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1723), via [maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02)
-fix(gsp): preserve timeouts on callback completion	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02), follow-up to upstream PR [#1723](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1723)
+rm: reset pRpc->timeoutCount on successful GSP RPC reply in kgspRecvPoll_IMPL	upstream PR [#1723](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1723)
+rm: guard pRpc->timeoutCount reset with pConditionFunc == NULL	upstream PR [#1723](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1723), guard suggested by maseckt
 gr: unwind deferred initialization on allocation failure	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/fix/gr-deferred-init-cleanup)
-nvkms: ask RM whether an LFC flip is pending only while it can be	own, review fix, fixes patch 110, placed after the LFC follow-ups it builds on; see [the series review](../../analysis/2026-11-19-series-review.md)
+nvkms: ask RM whether an LFC flip is pending only while it can be	own, review fix, fixes patch 124, placed after the LFC follow-ups it builds on; see [the series review](../../analysis/2026-11-19-series-review.md)
 nvidia: stop walking every non-stall event in the ISR	[gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
 nvidia: allocate large order-0 sysmem from whole pageblocks	own; see [the pageblock mixing analysis](../../analysis/2026-12-08-sysmem-pageblock-mixing.md)
-nvidia: set the caching type of block-backed sysmem per pageblock	own, follows up patch 209
+nvidia: set the caching type of block-backed sysmem per pageblock	own, follows up patch 230
 nvidia: show sysmem use and page pools in /proc/driver/nvidia/sysmem	own, diagnostic
 nvidia: trim idle page pools back to the buddy allocator	own
-nvidia: keep a reserve of free pageblocks for large sysmem allocations	own, follows up patch 209
-nvidia: refill the pageblock reserve from CMA when available	own, follows up patch 213
-nvidia: grow the pageblock reserve from CMA during allocation bursts	own, follows up patch 214
-nvidia: serve 2-4 MiB block tails from the pageblock reserve	own, follows up patch 213
+nvidia: keep a reserve of free pageblocks for large sysmem allocations	own, follows up patch 230
+nvidia: refill the pageblock reserve from CMA when available	own, follows up patch 235
+nvidia: grow the pageblock reserve from CMA during allocation bursts	own, follows up patch 236
+nvidia: serve 2-4 MiB block tails from the pageblock reserve	own, follows up patch 235
 nvidia: serve small order-0 sysmem from an arena of pageblocks	own; see [the pageblock mixing analysis](../../analysis/2026-12-08-sysmem-pageblock-mixing.md)
+fix(rm): align partial unmaps to mapping pages	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02), based on upstream PR [#1705](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1705)
+fix(rm): normalize shifted full unmaps	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02), based on upstream PR [#1706](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1706); replaces our port of 1706
+fix(rm): retain existing device table entries	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02), based on upstream PR [#1542](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1542); replaces our DevMemoryTable fix
+fix(rm): free unlinked DMA node on insert failure	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02)
+fix(rm): validate local partial unmap bounds	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02), based on upstream PR [#1653](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1653)
+fix(rm): coordinate explicit unmap rollback	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02)
+fix(rm): stage DMA splits before unmapping	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02)
+fix(vas): propagate pre-walk errors to DMA	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02)
+fix(rm): prepare detached DMA split nodes	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02)
+fix(rm): undo DMA registration at the mapped VA	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02)
+fix(rm): validate DMA extents before partial unmap	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02), based on upstream PR [#1532](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1532)
+nvidia: don't shift negative page pool deltas	own, fixes the uncached sysmem pool patch; reported by maseckt
+fix(nvidia): stop pool scans before teardown	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02)
+fix(uvm): honor the inclusive PMA eviction limit	[maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02)
+nvidia-modeset: refresh stale capabilities when a DP sink is re-detected	yhorian, via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches); the DPCD revision part from upstream PR [#1737](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1737)
+nvidia-modeset: refresh the ELD when an active display's EDID changes	upstream PR [#1739](https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1739) (Prazwal Ratti), via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+nvkms: change DP colorimetry and HDR metadata without a modeset	fazzi, via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches) (PR 13 there)
+nvkms: reject BT.2020 flips in YUV420 or below 8 bpc	fazzi, via [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+nvkms: change HDMI colorimetry and HDR metadata without a modeset	Tom Englund, [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+nvkms: don't disable the HDMI infoframe slot that HDR is about to reuse	Tom Englund, [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+nvidia: record and time the failed contiguous PMA allocations	own, diagnostic
+nvidia: count the shrinks and refills of the pageblock reserve	own, diagnostic
+nvidia: export the video memory map of PMA in procfs	own, diagnostic, suggested by maseckt
+nvidia: drain deferred mm accounting on exit	own port of a fix in [maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02)
+nvidia: keep pages that failed to turn uncached out of the uncached pool	own, fixes patch 55, found by a host test
+nvkms: only give up on a core notifier when GET stops moving	Tom Englund, fixes patch 198, [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches)
+nvkms: bound the whole wait for a core notifier	own, review fix, fixes patch 199
+nvidia: take every mapping node out when freeing a GPU VA block	own, upstream issue [#1747](https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1747)
+nvidia: don't retry a failed unmap of a leaked mapping forever	Tom Englund, [gulafaran/patches](https://github.com/gulafaran/open-gpu-kernel-modules/tree/patches), adapted to patch 208
+nvidia: count the VA block frees that give up on a mapping node	own, diagnostic, counts patches 208 and 209
+nvidia: split the time of failed contiguous PMA allocations	own, diagnostic
+nvidia: count the runs of free frames in a map word correctly	own, fixes an upstream bug found in a review of the series
+nvidia: skip the last scrubber wait of a failed PMA allocation	own
+nvidia: skip the scrubber wait of a PMA allocation that cannot gain	own
+nvidia: fail repeated contiguous PMA allocations without a scan	own
+nvidia: skip the scrubber wait that cannot complete a run	own
+nvidia: add latency histograms of PMA allocations	own, diagnostic
+nvidia: keep the alignment when a reverse scan skips localized memory	own, fixes an upstream bug found in a review of the series
+nvidia: place large contiguous allocations from the top	own
+nvidia: optionally place small allocations in the smallest free run	own, off by default
+nvidia: keep a reserve at the bottom for small allocations	own
+nvidia-drm: count the successful sysmem fallbacks of GEM allocations	maseckt, based on a commit in [maseckt/open-gpu-kernel-modules](https://github.com/maseckt/open-gpu-kernel-modules/tree/patched-620.85.02), diagnostic

@@ -1,0 +1,841 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Tue, 29 Dec 2026 22:09:17 +0100
+Subject: [PATCH] nvidia: record and time the failed contiguous PMA allocations
+
+A contiguous video memory allocation can fail with NV_ERR_NO_MEMORY
+while plenty of memory is free in total. From the counters alone it
+cannot be told whether the free frames are too scattered, or whether
+the request's range, alignment or region refused a run that existed,
+how long a failure took, or whether PMA tried to evict before it gave
+up. PMA only evicts through callbacks that nvidia-uvm registers, so
+without a UVM client no eviction is tried at all.
+
+Wrap pmaAllocatePages() and, after it returned NV_ERR_NO_MEMORY with
+the PMA lock released, count the failure in vram_pressure as
+pma_alloc_fail, and a contiguous one also as pma_contig_fail. For a
+contiguous failure, sample pmaGetLargestFree() and pmaGetFreeMemory()
+and keep in /proc/driver/nvidia/pma_contig_fail:
+
+- the request size, page size and flags, the largest free run (last
+  and minimum), the free memory and whether an eviction callback was
+  registered
+- largest_fits: failures where the largest free run would have held
+  the request; total_fits: failures with at least as much free memory
+  in total as the request; frag_fail: those of them without a free run
+  large enough, so fragmentation refused the request
+- fail_ns_total, fail_ns_max, last_fail_ns: the time from entering
+  pmaAllocatePages() to the failed return of a contiguous allocation
+- nomem_ns_total, nomem_ns_max: the same for every failure for lack of
+  memory; the count is pma_alloc_fail in vram_pressure
+- evict_attempts, evict_success, evict_ns_total, evict_ns_max: the
+  eviction attempts inside the allocator, for any allocation
+
+evict_attempts counts calls into the helpers from the allocator, not
+the callbacks they make, and the allocator retries once with eviction
+turned off after it waited for the scrubber. So also count the entries
+into _pmaEvictContiguous() and _pmaEvictPages() and the
+evictRangeCb/evictPagesCb calls they make, separately, and have
+_pmaAllocatePages() fill a trace of each call: how often it called a
+helper and the status of the last call, the free frames before and
+after its first wait for the scrubber, and whether it then retried with
+eviction turned off. pmaAllocatePages() records the trace of each
+failed contiguous allocation:
+
+- contig_entries, contig_cb_calls, pages_entries, pages_cb_calls
+- fail_no_helper: failures that called no helper
+- fail_helper_failed: failures whose last helper call failed
+- fail_scrub_retired: failures that waited for the scrubber and retried
+  with eviction turned off
+- last_helper_calls, last_helper_status, last_scrub_waited,
+  last_free_frames_before_scrub, last_free_frames_after_scrub,
+  last_scrub_retired: the last failure
+
+The first five failures per load are also logged, with their duration
+and the same trace.
+
+The largest free run is taken over all PMA regions, not only the ones
+the request could use, and is sampled after the lock was dropped. The
+times include waiting for the allocation mutex and the scrubber, not
+only the scan and the eviction. They come from the raw monotonic clock
+(osGetPerformanceCounter()), not from osGetMonotonicTimeNs(), which
+counts jiffies: with that, a failure shorter than one tick reads as 0
+or as a whole tick.
+
+Suggested-by: maseckt <138674313+maseckt@users.noreply.github.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h     |  98 ++++++++++
+ kernel-open/nvidia/nv-procfs.c                |  76 ++++++++
+ kernel-open/nvidia/os-interface.c             | 171 ++++++++++++++++++
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h  |  98 ++++++++++
+ .../phys_mem_allocator/phys_mem_allocator.c   | 117 +++++++++++-
+ .../phys_mem_allocator_util.c                 |   9 +
+ 6 files changed, 566 insertions(+), 3 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index 48a9bff9..47f65b78 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -76,6 +76,10 @@ typedef enum
+     NV_VRAM_PRESSURE_SYSMEM_ARENA_BLOCK,
+     /* kernel: order-0 system memory of less than a pageblock left to single pages, the arena was full or got no pageblock. */
+     NV_VRAM_PRESSURE_SYSMEM_ARENA_FALLBACK,
++    /* RM: a PMA video memory allocation failed with NV_ERR_NO_MEMORY. */
++    NV_VRAM_PRESSURE_PMA_ALLOC_FAIL,
++    /* RM: a contiguous PMA video memory allocation failed with NV_ERR_NO_MEMORY. */
++    NV_VRAM_PRESSURE_PMA_CONTIG_FAIL,
+     NV_VRAM_PRESSURE_EVENT_COUNT
+ } nv_vram_pressure_event_t;
+ 
+@@ -86,4 +90,98 @@ void NV_API_CALL os_vram_pressure_event(NvU32 event, NvU64 bytes);
+ void NV_API_CALL os_vram_pressure_get(NvU32 event, NvU64 *count, NvU64 *bytes,
+                                       NvU64 *last_ns);
+ 
++/*
++ * Details of the failed contiguous PMA allocations, read by
++ * /proc/driver/nvidia/pma_contig_fail. The last_* fields of one failure are
++ * written one by one, so two failures at once can mix them.
++ */
++typedef struct
++{
++    NvU64 count;
++    NvU64 last_ns;
++    NvU64 last_bytes;
++    NvU64 max_bytes;
++    NvU64 last_page_size;
++    NvU64 last_flags;
++    NvU64 last_largest_free;
++    NvU64 min_largest_free;
++    NvU64 last_free_bytes;
++    /* failures with a PMA eviction callback registered (only nvidia-uvm registers one) */
++    NvU64 evict_cb;
++    /* failures with a free run at least as large as the request */
++    NvU64 largest_fits;
++    /* failures with at least as much free memory as the request in total */
++    NvU64 total_fits;
++    /* failures with enough free memory in total but no run large enough */
++    NvU64 frag_fail;
++    /* time from entering pmaAllocatePages() to the failed return, in ns */
++    NvU64 fail_ns_total;
++    NvU64 fail_ns_max;
++    NvU64 last_fail_ns;
++    /* the same for every NV_ERR_NO_MEMORY failure, contiguous or not */
++    NvU64 nomem_ns_total;
++    NvU64 nomem_ns_max;
++    /* eviction attempts inside pmaAllocatePages(), for any allocation */
++    NvU64 evict_attempts;
++    NvU64 evict_success;
++    NvU64 evict_ns_total;
++    NvU64 evict_ns_max;
++    /* entries into the eviction helpers and their callback invocations */
++    NvU64 contig_entries;
++    NvU64 contig_cb_calls;
++    NvU64 pages_entries;
++    NvU64 pages_cb_calls;
++    /* failed contiguous allocations that called no eviction helper */
++    NvU64 fail_no_helper;
++    /* ... that called one, and the last call failed */
++    NvU64 fail_helper_failed;
++    /* ... that waited for the scrubber and retried with eviction turned off */
++    NvU64 fail_scrub_retired;
++    /* the last failed contiguous allocation */
++    NvU64 last_helper_calls;
++    NvU64 last_helper_status;
++    NvU64 last_scrub_waited;
++    NvU64 last_free_frames_before_scrub;
++    NvU64 last_free_frames_after_scrub;
++    NvU64 last_scrub_retired;
++} nv_pma_contig_fail_t;
++
++typedef enum
++{
++    NV_PMA_EVICT_CONTIG_ENTRY = 0,
++    NV_PMA_EVICT_CONTIG_CB,
++    NV_PMA_EVICT_PAGES_ENTRY,
++    NV_PMA_EVICT_PAGES_CB,
++    NV_PMA_EVICT_HELPER_EVENT_COUNT
++} nv_pma_evict_helper_event_t;
++
++typedef struct
++{
++    NvU32 helper_calls;
++    NvU32 helper_status;
++    NvBool scrub_waited;
++    NvBool scrub_retired;
++    NvU64 free_frames_before_scrub;
++    NvU64 free_frames_after_scrub;
++} nv_pma_alloc_trace_t;
++
++/* Count one failed contiguous PMA allocation that took fail_ns. */
++void NV_API_CALL os_pma_contig_fail_event(NvU64 bytes, NvU64 page_size,
++                                          NvU32 flags, NvU64 largest_free,
++                                          NvU64 free_bytes, NvBool evict_cb,
++                                          NvU64 fail_ns);
++
++/* Record the duration of one PMA allocation that failed for lack of memory. */
++void NV_API_CALL os_pma_nomem_event(NvU64 fail_ns);
++
++/* Record one eviction attempt of PMA, its duration and whether it succeeded. */
++void NV_API_CALL os_pma_evict_event(NvU64 evict_ns, NvBool success);
++
++void NV_API_CALL os_pma_evict_helper_event(NvU32 event);
++
++void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *trace);
++
++/* Read the details of the failed contiguous PMA allocations. */
++void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats);
++
+ #endif /* _NV_VRAM_PRESSURE_H_ */
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 2d1e4e6c..f66cd049 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -269,6 +269,8 @@ static const char * const nv_vram_pressure_names[NV_VRAM_PRESSURE_EVENT_COUNT] =
+     [NV_VRAM_PRESSURE_SYSMEM_ARENA]        = "sysmem_arena",
+     [NV_VRAM_PRESSURE_SYSMEM_ARENA_BLOCK]  = "sysmem_arena_block",
+     [NV_VRAM_PRESSURE_SYSMEM_ARENA_FALLBACK] = "sysmem_arena_fallback",
++    [NV_VRAM_PRESSURE_PMA_ALLOC_FAIL]      = "pma_alloc_fail",
++    [NV_VRAM_PRESSURE_PMA_CONTIG_FAIL]     = "pma_contig_fail",
+ };
+ 
+ static int
+@@ -295,6 +297,76 @@ nv_procfs_read_vram_pressure(
+ 
+ NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(vram_pressure);
+ 
++/*
++ * Diagnostic: details of the failed contiguous PMA video memory allocations.
++ * largest_free is the largest free run over all PMA regions, sampled right
++ * after the failure; largest_fits counts the failures where that run was at
++ * least as large as the request, so placement (range, alignment, region)
++ * rather than fragmentation refused them; total_fits counts those with
++ * enough free memory in total, frag_fail those of them without a run large
++ * enough. The *_ns fields are durations: of the failed contiguous
++ * allocations, of all failures for lack of memory (nomem_*), and of the
++ * eviction attempts inside the allocator, failed or not (evict_*).
++ * contig_* and pages_* count the entries into the two eviction helpers and the
++ * eviction callbacks they called. For each failed contiguous allocation,
++ * fail_no_helper counts those that called no helper, fail_helper_failed
++ * those whose last helper call failed, and fail_scrub_retired those that
++ * waited for the scrubber and retried with eviction turned off. The last_*
++ * fields below describe the last such failure: the free frames (64 KiB)
++ * before and after its first wait for the scrubber, 0 without a wait.
++ */
++static int
++nv_procfs_read_pma_contig_fail(
++    struct seq_file *s,
++    void *v
++)
++{
++    nv_pma_contig_fail_t st;
++
++    os_pma_contig_fail_get(&st);
++
++    seq_printf(s, "now_ns %llu\n", ktime_get_ns());
++    seq_printf(s, "count %llu\n", st.count);
++    seq_printf(s, "last_ns %llu\n", st.last_ns);
++    seq_printf(s, "last_bytes %llu\n", st.last_bytes);
++    seq_printf(s, "max_bytes %llu\n", st.max_bytes);
++    seq_printf(s, "last_page_size %llu\n", st.last_page_size);
++    seq_printf(s, "last_flags 0x%llx\n", st.last_flags);
++    seq_printf(s, "last_largest_free %llu\n", st.last_largest_free);
++    seq_printf(s, "min_largest_free %llu\n", st.min_largest_free);
++    seq_printf(s, "last_free_bytes %llu\n", st.last_free_bytes);
++    seq_printf(s, "evict_cb %llu\n", st.evict_cb);
++    seq_printf(s, "largest_fits %llu\n", st.largest_fits);
++    seq_printf(s, "total_fits %llu\n", st.total_fits);
++    seq_printf(s, "frag_fail %llu\n", st.frag_fail);
++    seq_printf(s, "fail_ns_total %llu\n", st.fail_ns_total);
++    seq_printf(s, "fail_ns_max %llu\n", st.fail_ns_max);
++    seq_printf(s, "last_fail_ns %llu\n", st.last_fail_ns);
++    seq_printf(s, "nomem_ns_total %llu\n", st.nomem_ns_total);
++    seq_printf(s, "nomem_ns_max %llu\n", st.nomem_ns_max);
++    seq_printf(s, "evict_attempts %llu\n", st.evict_attempts);
++    seq_printf(s, "evict_success %llu\n", st.evict_success);
++    seq_printf(s, "evict_ns_total %llu\n", st.evict_ns_total);
++    seq_printf(s, "evict_ns_max %llu\n", st.evict_ns_max);
++    seq_printf(s, "contig_entries %llu\n", st.contig_entries);
++    seq_printf(s, "contig_cb_calls %llu\n", st.contig_cb_calls);
++    seq_printf(s, "pages_entries %llu\n", st.pages_entries);
++    seq_printf(s, "pages_cb_calls %llu\n", st.pages_cb_calls);
++    seq_printf(s, "fail_no_helper %llu\n", st.fail_no_helper);
++    seq_printf(s, "fail_helper_failed %llu\n", st.fail_helper_failed);
++    seq_printf(s, "fail_scrub_retired %llu\n", st.fail_scrub_retired);
++    seq_printf(s, "last_helper_calls %llu\n", st.last_helper_calls);
++    seq_printf(s, "last_helper_status 0x%llx\n", st.last_helper_status);
++    seq_printf(s, "last_scrub_waited %llu\n", st.last_scrub_waited);
++    seq_printf(s, "last_free_frames_before_scrub %llu\n", st.last_free_frames_before_scrub);
++    seq_printf(s, "last_free_frames_after_scrub %llu\n", st.last_free_frames_after_scrub);
++    seq_printf(s, "last_scrub_retired %llu\n", st.last_scrub_retired);
++
++    return 0;
++}
++
++NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(pma_contig_fail);
++
+ static int
+ nv_procfs_read_sysmem(
+     struct seq_file *s,
+@@ -1547,6 +1619,10 @@ int nv_procfs_init(void)
+     if (!entry)
+         goto failed;
+ 
++    entry = NV_CREATE_PROC_FILE("pma_contig_fail", proc_nvidia, pma_contig_fail, NULL);
++    if (!entry)
++        goto failed;
++
+     proc_nvidia_gpus = NV_CREATE_PROC_DIR("gpus", proc_nvidia);
+     if (!proc_nvidia_gpus)
+         goto failed;
+diff --git a/kernel-open/nvidia/os-interface.c b/kernel-open/nvidia/os-interface.c
+index 23af4eba..03d8d6a5 100644
+--- a/kernel-open/nvidia/os-interface.c
++++ b/kernel-open/nvidia/os-interface.c
+@@ -1515,6 +1515,177 @@ void NV_API_CALL os_vram_pressure_get(NvU32 event, NvU64 *count, NvU64 *bytes,
+     *last_ns = atomic64_read(&nv_vram_pressure_last_ns[event]);
+ }
+ 
++/*
++ * Failed contiguous PMA allocations (nv-vram-pressure.h). Updated without
++ * locks; the minimum and maximum use a compare-and-exchange loop.
++ */
++static atomic64_t nv_pma_cf_count;
++static atomic64_t nv_pma_cf_last_ns;
++static atomic64_t nv_pma_cf_last_bytes;
++static atomic64_t nv_pma_cf_max_bytes;
++static atomic64_t nv_pma_cf_last_page_size;
++static atomic64_t nv_pma_cf_last_flags;
++static atomic64_t nv_pma_cf_last_largest_free;
++static atomic64_t nv_pma_cf_min_largest_free = ATOMIC64_INIT(-1);
++static atomic64_t nv_pma_cf_last_free_bytes;
++static atomic64_t nv_pma_cf_evict_cb;
++static atomic64_t nv_pma_cf_largest_fits;
++static atomic64_t nv_pma_cf_total_fits;
++static atomic64_t nv_pma_cf_frag_fail;
++static atomic64_t nv_pma_cf_fail_ns_total;
++static atomic64_t nv_pma_cf_fail_ns_max;
++static atomic64_t nv_pma_cf_last_fail_ns;
++static atomic64_t nv_pma_nomem_ns_total;
++static atomic64_t nv_pma_nomem_ns_max;
++static atomic64_t nv_pma_evict_attempts;
++static atomic64_t nv_pma_evict_success;
++static atomic64_t nv_pma_evict_ns_total;
++static atomic64_t nv_pma_evict_ns_max;
++static atomic64_t nv_pma_evict_helper[NV_PMA_EVICT_HELPER_EVENT_COUNT];
++static atomic64_t nv_pma_cf_fail_no_helper;
++static atomic64_t nv_pma_cf_fail_helper_failed;
++static atomic64_t nv_pma_cf_fail_scrub_retired;
++static atomic64_t nv_pma_cf_last_helper_calls;
++static atomic64_t nv_pma_cf_last_helper_status;
++static atomic64_t nv_pma_cf_last_scrub_waited;
++static atomic64_t nv_pma_cf_last_free_before_scrub;
++static atomic64_t nv_pma_cf_last_free_after_scrub;
++static atomic64_t nv_pma_cf_last_scrub_retired;
++
++static void nv_atomic64_max(atomic64_t *v, NvU64 val)
++{
++    NvU64 old = atomic64_read(v);
++
++    while (val > old)
++    {
++        NvU64 cur = atomic64_cmpxchg(v, old, val);
++        if (cur == old)
++            break;
++        old = cur;
++    }
++}
++
++static void nv_atomic64_min(atomic64_t *v, NvU64 val)
++{
++    NvU64 old = atomic64_read(v);
++
++    while (val < old)
++    {
++        NvU64 cur = atomic64_cmpxchg(v, old, val);
++        if (cur == old)
++            break;
++        old = cur;
++    }
++}
++
++void NV_API_CALL os_pma_contig_fail_event(NvU64 bytes, NvU64 page_size,
++                                          NvU32 flags, NvU64 largest_free,
++                                          NvU64 free_bytes, NvBool evict_cb,
++                                          NvU64 fail_ns)
++{
++    atomic64_set(&nv_pma_cf_last_bytes, bytes);
++    atomic64_set(&nv_pma_cf_last_fail_ns, fail_ns);
++    atomic64_add(fail_ns, &nv_pma_cf_fail_ns_total);
++    nv_atomic64_max(&nv_pma_cf_fail_ns_max, fail_ns);
++    if (free_bytes >= bytes)
++    {
++        atomic64_inc(&nv_pma_cf_total_fits);
++        if (largest_free < bytes)
++            atomic64_inc(&nv_pma_cf_frag_fail);
++    }
++    atomic64_set(&nv_pma_cf_last_page_size, page_size);
++    atomic64_set(&nv_pma_cf_last_flags, flags);
++    atomic64_set(&nv_pma_cf_last_largest_free, largest_free);
++    atomic64_set(&nv_pma_cf_last_free_bytes, free_bytes);
++    nv_atomic64_max(&nv_pma_cf_max_bytes, bytes);
++    nv_atomic64_min(&nv_pma_cf_min_largest_free, largest_free);
++    if (evict_cb)
++        atomic64_inc(&nv_pma_cf_evict_cb);
++    if (largest_free >= bytes)
++        atomic64_inc(&nv_pma_cf_largest_fits);
++    atomic64_set(&nv_pma_cf_last_ns, ktime_get_ns());
++    atomic64_inc(&nv_pma_cf_count);
++}
++
++void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats)
++{
++    NvU64 min_largest_free = atomic64_read(&nv_pma_cf_min_largest_free);
++
++    stats->count             = atomic64_read(&nv_pma_cf_count);
++    stats->last_ns           = atomic64_read(&nv_pma_cf_last_ns);
++    stats->last_bytes        = atomic64_read(&nv_pma_cf_last_bytes);
++    stats->max_bytes         = atomic64_read(&nv_pma_cf_max_bytes);
++    stats->last_page_size    = atomic64_read(&nv_pma_cf_last_page_size);
++    stats->last_flags        = atomic64_read(&nv_pma_cf_last_flags);
++    stats->last_largest_free = atomic64_read(&nv_pma_cf_last_largest_free);
++    stats->min_largest_free  = (min_largest_free == (NvU64)-1) ? 0 : min_largest_free;
++    stats->last_free_bytes   = atomic64_read(&nv_pma_cf_last_free_bytes);
++    stats->evict_cb          = atomic64_read(&nv_pma_cf_evict_cb);
++    stats->largest_fits      = atomic64_read(&nv_pma_cf_largest_fits);
++    stats->total_fits        = atomic64_read(&nv_pma_cf_total_fits);
++    stats->frag_fail         = atomic64_read(&nv_pma_cf_frag_fail);
++    stats->fail_ns_total     = atomic64_read(&nv_pma_cf_fail_ns_total);
++    stats->fail_ns_max       = atomic64_read(&nv_pma_cf_fail_ns_max);
++    stats->last_fail_ns      = atomic64_read(&nv_pma_cf_last_fail_ns);
++    stats->nomem_ns_total    = atomic64_read(&nv_pma_nomem_ns_total);
++    stats->nomem_ns_max      = atomic64_read(&nv_pma_nomem_ns_max);
++    stats->evict_attempts    = atomic64_read(&nv_pma_evict_attempts);
++    stats->evict_success     = atomic64_read(&nv_pma_evict_success);
++    stats->evict_ns_total    = atomic64_read(&nv_pma_evict_ns_total);
++    stats->evict_ns_max      = atomic64_read(&nv_pma_evict_ns_max);
++    stats->contig_entries    = atomic64_read(&nv_pma_evict_helper[NV_PMA_EVICT_CONTIG_ENTRY]);
++    stats->contig_cb_calls   = atomic64_read(&nv_pma_evict_helper[NV_PMA_EVICT_CONTIG_CB]);
++    stats->pages_entries     = atomic64_read(&nv_pma_evict_helper[NV_PMA_EVICT_PAGES_ENTRY]);
++    stats->pages_cb_calls    = atomic64_read(&nv_pma_evict_helper[NV_PMA_EVICT_PAGES_CB]);
++    stats->fail_no_helper    = atomic64_read(&nv_pma_cf_fail_no_helper);
++    stats->fail_helper_failed = atomic64_read(&nv_pma_cf_fail_helper_failed);
++    stats->fail_scrub_retired = atomic64_read(&nv_pma_cf_fail_scrub_retired);
++    stats->last_helper_calls = atomic64_read(&nv_pma_cf_last_helper_calls);
++    stats->last_helper_status = atomic64_read(&nv_pma_cf_last_helper_status);
++    stats->last_scrub_waited = atomic64_read(&nv_pma_cf_last_scrub_waited);
++    stats->last_free_frames_before_scrub = atomic64_read(&nv_pma_cf_last_free_before_scrub);
++    stats->last_free_frames_after_scrub = atomic64_read(&nv_pma_cf_last_free_after_scrub);
++    stats->last_scrub_retired = atomic64_read(&nv_pma_cf_last_scrub_retired);
++}
++
++void NV_API_CALL os_pma_nomem_event(NvU64 fail_ns)
++{
++    atomic64_add(fail_ns, &nv_pma_nomem_ns_total);
++    nv_atomic64_max(&nv_pma_nomem_ns_max, fail_ns);
++}
++
++void NV_API_CALL os_pma_evict_event(NvU64 evict_ns, NvBool success)
++{
++    atomic64_inc(&nv_pma_evict_attempts);
++    if (success)
++        atomic64_inc(&nv_pma_evict_success);
++    atomic64_add(evict_ns, &nv_pma_evict_ns_total);
++    nv_atomic64_max(&nv_pma_evict_ns_max, evict_ns);
++}
++
++void NV_API_CALL os_pma_evict_helper_event(NvU32 event)
++{
++    if (event < NV_PMA_EVICT_HELPER_EVENT_COUNT)
++        atomic64_inc(&nv_pma_evict_helper[event]);
++}
++
++void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *trace)
++{
++    if (trace->helper_calls == 0)
++        atomic64_inc(&nv_pma_cf_fail_no_helper);
++    else if (trace->helper_status != 0)
++        atomic64_inc(&nv_pma_cf_fail_helper_failed);
++    if (trace->scrub_retired)
++        atomic64_inc(&nv_pma_cf_fail_scrub_retired);
++
++    atomic64_set(&nv_pma_cf_last_helper_calls, trace->helper_calls);
++    atomic64_set(&nv_pma_cf_last_helper_status, trace->helper_status);
++    atomic64_set(&nv_pma_cf_last_scrub_waited, trace->scrub_waited);
++    atomic64_set(&nv_pma_cf_last_free_before_scrub, trace->free_frames_before_scrub);
++    atomic64_set(&nv_pma_cf_last_free_after_scrub, trace->free_frames_after_scrub);
++    atomic64_set(&nv_pma_cf_last_scrub_retired, trace->scrub_retired);
++}
++
+ /*
+  * Fix hit counters (nv-fix-hits.h), read by /proc/driver/nvidia/fix_hits.
+  * Updated without locks like the video memory pressure counters above; the
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index 48a9bff9..47f65b78 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -76,6 +76,10 @@ typedef enum
+     NV_VRAM_PRESSURE_SYSMEM_ARENA_BLOCK,
+     /* kernel: order-0 system memory of less than a pageblock left to single pages, the arena was full or got no pageblock. */
+     NV_VRAM_PRESSURE_SYSMEM_ARENA_FALLBACK,
++    /* RM: a PMA video memory allocation failed with NV_ERR_NO_MEMORY. */
++    NV_VRAM_PRESSURE_PMA_ALLOC_FAIL,
++    /* RM: a contiguous PMA video memory allocation failed with NV_ERR_NO_MEMORY. */
++    NV_VRAM_PRESSURE_PMA_CONTIG_FAIL,
+     NV_VRAM_PRESSURE_EVENT_COUNT
+ } nv_vram_pressure_event_t;
+ 
+@@ -86,4 +90,98 @@ void NV_API_CALL os_vram_pressure_event(NvU32 event, NvU64 bytes);
+ void NV_API_CALL os_vram_pressure_get(NvU32 event, NvU64 *count, NvU64 *bytes,
+                                       NvU64 *last_ns);
+ 
++/*
++ * Details of the failed contiguous PMA allocations, read by
++ * /proc/driver/nvidia/pma_contig_fail. The last_* fields of one failure are
++ * written one by one, so two failures at once can mix them.
++ */
++typedef struct
++{
++    NvU64 count;
++    NvU64 last_ns;
++    NvU64 last_bytes;
++    NvU64 max_bytes;
++    NvU64 last_page_size;
++    NvU64 last_flags;
++    NvU64 last_largest_free;
++    NvU64 min_largest_free;
++    NvU64 last_free_bytes;
++    /* failures with a PMA eviction callback registered (only nvidia-uvm registers one) */
++    NvU64 evict_cb;
++    /* failures with a free run at least as large as the request */
++    NvU64 largest_fits;
++    /* failures with at least as much free memory as the request in total */
++    NvU64 total_fits;
++    /* failures with enough free memory in total but no run large enough */
++    NvU64 frag_fail;
++    /* time from entering pmaAllocatePages() to the failed return, in ns */
++    NvU64 fail_ns_total;
++    NvU64 fail_ns_max;
++    NvU64 last_fail_ns;
++    /* the same for every NV_ERR_NO_MEMORY failure, contiguous or not */
++    NvU64 nomem_ns_total;
++    NvU64 nomem_ns_max;
++    /* eviction attempts inside pmaAllocatePages(), for any allocation */
++    NvU64 evict_attempts;
++    NvU64 evict_success;
++    NvU64 evict_ns_total;
++    NvU64 evict_ns_max;
++    /* entries into the eviction helpers and their callback invocations */
++    NvU64 contig_entries;
++    NvU64 contig_cb_calls;
++    NvU64 pages_entries;
++    NvU64 pages_cb_calls;
++    /* failed contiguous allocations that called no eviction helper */
++    NvU64 fail_no_helper;
++    /* ... that called one, and the last call failed */
++    NvU64 fail_helper_failed;
++    /* ... that waited for the scrubber and retried with eviction turned off */
++    NvU64 fail_scrub_retired;
++    /* the last failed contiguous allocation */
++    NvU64 last_helper_calls;
++    NvU64 last_helper_status;
++    NvU64 last_scrub_waited;
++    NvU64 last_free_frames_before_scrub;
++    NvU64 last_free_frames_after_scrub;
++    NvU64 last_scrub_retired;
++} nv_pma_contig_fail_t;
++
++typedef enum
++{
++    NV_PMA_EVICT_CONTIG_ENTRY = 0,
++    NV_PMA_EVICT_CONTIG_CB,
++    NV_PMA_EVICT_PAGES_ENTRY,
++    NV_PMA_EVICT_PAGES_CB,
++    NV_PMA_EVICT_HELPER_EVENT_COUNT
++} nv_pma_evict_helper_event_t;
++
++typedef struct
++{
++    NvU32 helper_calls;
++    NvU32 helper_status;
++    NvBool scrub_waited;
++    NvBool scrub_retired;
++    NvU64 free_frames_before_scrub;
++    NvU64 free_frames_after_scrub;
++} nv_pma_alloc_trace_t;
++
++/* Count one failed contiguous PMA allocation that took fail_ns. */
++void NV_API_CALL os_pma_contig_fail_event(NvU64 bytes, NvU64 page_size,
++                                          NvU32 flags, NvU64 largest_free,
++                                          NvU64 free_bytes, NvBool evict_cb,
++                                          NvU64 fail_ns);
++
++/* Record the duration of one PMA allocation that failed for lack of memory. */
++void NV_API_CALL os_pma_nomem_event(NvU64 fail_ns);
++
++/* Record one eviction attempt of PMA, its duration and whether it succeeded. */
++void NV_API_CALL os_pma_evict_event(NvU64 evict_ns, NvBool success);
++
++void NV_API_CALL os_pma_evict_helper_event(NvU32 event);
++
++void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *trace);
++
++/* Read the details of the failed contiguous PMA allocations. */
++void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats);
++
+ #endif /* _NV_VRAM_PRESSURE_H_ */
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+index 4fd33004..35f7d60d 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+@@ -35,6 +35,8 @@
+ #include "gpu/mem_mgr/mem_scrub.h"
+ #include "utils/nvprintf.h"
+ #include "utils/nvassert.h"
++#include "os/os.h"
++#include "nv-vram-pressure.h"
+ 
+ #if !defined(SRT_BUILD)
+ #define PMA_DEBUG 1
+@@ -43,6 +45,20 @@
+ #define PMA_DEBUG 0
+ #endif
+ 
++//
++// The times of the failed allocations and the eviction attempts. Not
++// osGetMonotonicTimeNs(): that one counts jiffies, so a duration below one
++// tick (3.3 ms at HZ=300) reads as 0 or a whole tick.
++//
++static NvU64
++_pmaTimeNs(void)
++{
++    NvU64 ns = 0;
++
++    osGetPerformanceCounter(&ns);
++    return ns;
++}
++
+ typedef NV_STATUS (*scanFunc)(void *, NvU64, NvU64, NvU64, NvU64, NvU64*, NvU64, NvU64, NvBool, NvU32, NvU64*, NvBool, NvBool);
+ 
+ static void
+@@ -592,14 +608,15 @@ pmaRegisterRegion
+     return status;
+ }
+ 
+-NV_STATUS
+-pmaAllocatePages
++static NV_STATUS
++_pmaAllocatePages
+ (
+     PMA                    *pPma,
+     NvLength                allocationCount,
+     NvU64                   pageSize,
+     PMA_ALLOCATION_OPTIONS *allocationOptions,
+-    NvU64                  *pPages
++    NvU64                  *pPages,
++    nv_pma_alloc_trace_t   *pTrace
+ )
+ {
+     NvS32 regionList[PMA_REGION_SIZE];
+@@ -633,6 +650,7 @@ pmaAllocatePages
+     //
+     NvBool tryEvict = NV_TRUE;
+     NvBool tryAlloc = NV_TRUE;
++    NvU64 evictStartNs;
+ 
+     if (pPma == NULL || pPages == NULL || allocationCount == 0
+         || (pageSize != _PMA_64KB && pageSize != _PMA_128KB && pageSize != _PMA_2MB && pageSize != _PMA_512MB)
+@@ -964,7 +982,12 @@ pmaAllocatePages_retry:
+                                       (evictStart - addrBase) >> PMA_PAGE_SHIFT,
+                                       (evictEnd - addrBase) >> PMA_PAGE_SHIFT);
+ 
++                evictStartNs = _pmaTimeNs();
+                 status = _pmaEvictContiguous(pPma, pMap, evictStart, evictEnd, prot);
++                os_pma_evict_event(_pmaTimeNs() - evictStartNs,
++                                   status == NV_OK);
++                pTrace->helper_calls++;
++                pTrace->helper_status = status;
+             }
+             else
+             {
+@@ -994,9 +1017,14 @@ pmaAllocatePages_retry:
+                                       (evictPhysBegin - addrBase) >> PMA_PAGE_SHIFT,
+                                       (evictPhysEnd - addrBase) >> PMA_PAGE_SHIFT);
+ 
++                evictStartNs = _pmaTimeNs();
+                 status = _pmaEvictPages(pPma, pMap, curPages, numPagesLeftToAllocate,
+                                         pPages, numPagesAllocatedSoFar, pageSize,
+                                         evictPhysBegin, evictPhysEnd, prot);
++                os_pma_evict_event(_pmaTimeNs() - evictStartNs,
++                                   status == NV_OK);
++                pTrace->helper_calls++;
++                pTrace->helper_status = status;
+             }
+ 
+             if (status == NV_OK)
+@@ -1062,6 +1090,14 @@ pmaAllocatePages_retry:
+ 
+         NV_PRINTF(LEVEL_INFO, "Waiting for scrubber\n");
+ 
++        if (tryAlloc)
++        {
++            NvU64 freeBytes;
++
++            pmaGetFreeMemory(pPma, &freeBytes);
++            pTrace->free_frames_before_scrub = freeBytes >> PMA_PAGE_SHIFT;
++        }
++
+         status = scrubCheckAndWaitForSize(pPma->pScrubObj, numPagesLeftToAllocate,
+                                           pageSize, &pPmaScrubList, &count);
+ 
+@@ -1087,6 +1123,13 @@ pmaAllocatePages_retry:
+         //
+         if (tryAlloc)
+         {
++            NvU64 freeBytes;
++
++            pmaGetFreeMemory(pPma, &freeBytes);
++            pTrace->free_frames_after_scrub = freeBytes >> PMA_PAGE_SHIFT;
++            pTrace->scrub_waited = NV_TRUE;
++            pTrace->scrub_retired = tryEvict;
++
+             tryAlloc = NV_FALSE;
+             tryEvict = NV_FALSE;
+             NV_PRINTF(LEVEL_INFO, "Retrying after waiting for scrubber\n");
+@@ -1291,6 +1334,74 @@ scrub_fatal:
+ 
+ }
+ 
++/*
++ * Count the allocations that fail for lack of memory. For a contiguous one,
++ * record the request, the largest free run and the free memory, so that
++ * fragmentation can be told from placement. pmaGetLargestFree() and
++ * pmaGetFreeMemory() take the PMA lock, which _pmaAllocatePages() has
++ * released on every return. For a failed contiguous one, also record
++ * whether it called an eviction helper and with what result, and the free
++ * frames around its first wait for the scrubber, after which it retries
++ * with eviction turned off.
++ */
++NV_STATUS
++pmaAllocatePages
++(
++    PMA                    *pPma,
++    NvLength                allocationCount,
++    NvU64                   pageSize,
++    PMA_ALLOCATION_OPTIONS *allocationOptions,
++    NvU64                  *pPages
++)
++{
++    static volatile NvU32 contigFailLogged;
++    NV_STATUS status;
++    NvU64 bytes, largestFree, regionBase, largestOffset, freeBytes;
++    NvU32 flags;
++    NvBool bEvictCb;
++    NvU64 startNs, failNs;
++    nv_pma_alloc_trace_t trace = { 0 };
++
++    startNs = _pmaTimeNs();
++    status = _pmaAllocatePages(pPma, allocationCount, pageSize,
++                               allocationOptions, pPages, &trace);
++    if (status != NV_ERR_NO_MEMORY)
++        return status;
++
++    failNs = _pmaTimeNs() - startNs;
++    os_pma_nomem_event(failNs);
++
++    bytes = (NvU64)allocationCount * pageSize;
++    os_vram_pressure_event(NV_VRAM_PRESSURE_PMA_ALLOC_FAIL, bytes);
++
++    flags = allocationOptions->flags;
++    if (!(flags & PMA_ALLOCATE_CONTIGUOUS))
++        return status;
++
++    os_vram_pressure_event(NV_VRAM_PRESSURE_PMA_CONTIG_FAIL, bytes);
++
++    largestOffset = 0;
++    pmaGetLargestFree(pPma, &largestFree, &regionBase, &largestOffset);
++    pmaGetFreeMemory(pPma, &freeBytes);
++    bEvictCb = (pPma->evictPagesCb != NULL);
++
++    os_pma_contig_fail_event(bytes, pageSize, flags, largestFree, freeBytes,
++                             bEvictCb, failNs);
++    os_pma_contig_fail_trace(&trace);
++
++    if (portAtomicIncrementU32(&contigFailLogged) <= 5)
++    {
++        NV_PRINTF(LEVEL_ERROR,
++                  "contiguous PMA allocation failed: 0x%llx bytes, page size 0x%llx, flags 0x%x, largest free 0x%llx, free 0x%llx, evict cb %u, %llu us, helper calls %u status 0x%x, scrub wait %u free frames %llu->%llu, retried without eviction %u\n",
++                  bytes, pageSize, flags, largestFree, freeBytes, bEvictCb,
++                  failNs / 1000, trace.helper_calls, trace.helper_status,
++                  trace.scrub_waited, trace.free_frames_before_scrub,
++                  trace.free_frames_after_scrub, trace.scrub_retired);
++    }
++
++    return status;
++}
++
+ NV_STATUS
+ pmaPinPages
+ (
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_util.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_util.c
+index addf2bae..ed892d6d 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_util.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_util.c
+@@ -27,6 +27,7 @@
+ #include "gpu/mem_mgr/mem_scrub.h"
+ #include "utils/nvprintf.h"
+ #include "utils/nvassert.h"
++#include "nv-vram-pressure.h"
+ 
+ #if !defined(SRT_BUILD)
+ // These files are not found on SRT builds
+@@ -440,6 +441,8 @@ _pmaEvictContiguous
+     NvU64 frameEvictionsInProcess = pPma->pMapInfo->pmaMapGetEvictingFrames(pMap);
+     NvBool pmaNumaEnabled = pPma->bNuma;
+ 
++    os_pma_evict_helper_event(NV_PMA_EVICT_CONTIG_ENTRY);
++
+     evictSize = evictEnd - evictStart + 1;
+     numFramesToEvict = evictSize >> PMA_PAGE_SHIFT;
+     frameEvictionsInProcess += numFramesToEvict;
+@@ -455,6 +458,7 @@ _pmaEvictContiguous
+         PSCRUB_NODE pPmaScrubList = NULL;
+         portSyncMutexRelease(pPma->pAllocLock);
+ 
++        os_pma_evict_helper_event(NV_PMA_EVICT_CONTIG_CB);
+         status = pPma->evictRangeCb(pPma->evictCtxPtr, evictStart, evictEnd, prot);
+ 
+         portSyncMutexAcquire(pPma->pAllocLock);
+@@ -506,6 +510,7 @@ scrub_exit:
+     }
+     else
+     {
++        os_pma_evict_helper_event(NV_PMA_EVICT_CONTIG_CB);
+         status = pPma->evictRangeCb(pPma->evictCtxPtr, evictStart, evictEnd, prot);
+         NV_PRINTF(LEVEL_INFO, "evictRangeCb returned with status %llx\n", (NvU64)status);
+     }
+@@ -559,6 +564,8 @@ _pmaEvictPages
+     NvU64 frameEvictionsInProcess = pPma->pMapInfo->pmaMapGetEvictingFrames(pMap);
+     NvBool pmaNumaEnabled = pPma->bNuma;
+ 
++    os_pma_evict_helper_event(NV_PMA_EVICT_PAGES_ENTRY);
++
+     frameEvictionsInProcess += numFramesToEvict;
+     pPma->pMapInfo->pmaMapSetEvictingFrames(pMap, frameEvictionsInProcess);
+ 
+@@ -579,6 +586,7 @@ _pmaEvictPages
+         NvU64 count = 0;
+ 
+         portSyncMutexRelease(pPma->pAllocLock);
++        os_pma_evict_helper_event(NV_PMA_EVICT_PAGES_CB);
+         status = pPma->evictPagesCb(pPma->evictCtxPtr, pageSize, evictPages,
+                             (NvU32)evictPageCount, physBegin, physEnd, prot);
+         portSyncMutexAcquire(pPma->pAllocLock);
+@@ -637,6 +645,7 @@ scrub_exit:
+     }
+     else
+     {
++        os_pma_evict_helper_event(NV_PMA_EVICT_PAGES_CB);
+         status = pPma->evictPagesCb(pPma->evictCtxPtr, pageSize, evictPages,
+                                 (NvU32)evictPageCount, physBegin, physEnd, prot);
+         NV_PRINTF(LEVEL_INFO, "evictPagesCb returned with status %llx\n", (NvU64)status);

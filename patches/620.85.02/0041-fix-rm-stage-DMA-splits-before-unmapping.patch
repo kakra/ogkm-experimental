@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:48:58 +0000
+Subject: [PATCH] fix(rm): stage DMA splits before unmapping
+
+---
+ src/nvidia/src/kernel/mem_mgr/virtual_mem.c | 64 ++++++++++++++++++++-
+ 1 file changed, 61 insertions(+), 3 deletions(-)
+
+diff --git a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+index d8b0ccb7..954e2e67 100644
+--- a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+@@ -1549,6 +1549,8 @@ virtmemUnmapFrom_IMPL
+     CLI_DMA_MAPPING_INFO *pDmaMappingInfoRight = NULL;
+     NvBool                bDmaMappingInfoRightRegistered = NV_FALSE;
+     CLI_DMA_MAPPING_INFO *pDmaMappingInfoUnmap = NULL;
++    PNODE                 pSplitNode = NULL;
++    NvU64                 savedStart = 0, savedEnd = 0;
+ 
+     CLI_DMA_MAPPING_INFO *pDmaMappingInfo   = NULL;
+ 
+@@ -1716,6 +1718,54 @@ virtmemUnmapFrom_IMPL
+                                 pDmaMappingInfoUnmap->DmaOffset - pDmaMappingInfo->DmaOffset,
+                                 unmapSize),
+             failed);
++
++        //
++        // For ordinary explicit NV50 unmaps, stage both remainders while
++        // the original descriptor and GPU mapping are still intact.
++        // Shrinking a locked, non-overlapping interval preserves tree order.
++        // Keep the original node in the hole so DevMemoryTable stays linked
++        // and restoring its keys cannot require a new allocation.
++        //
++        if (pParams->pbRetained != NULL && !pMemory->bRpcAlloc &&
++            pVirtualMemory->bReserveVaOnAlloc && !bIsIndirectPeer &&
++            !pDmaMappingInfo->bP2P &&
++            FLD_TEST_DRF(OS46, _FLAGS, _P2P_ENABLE, _NONE, pDmaMappingInfo->Flags))
++        {
++            PNODE pOriginal = NULL;
++
++            NV_ASSERT_OK_OR_GOTO(status,
++                btreeSearch(dmaOffset, &pOriginal, pVirtualMemory->pDmaMappingList),
++                failed);
++            if (pOriginal->Data != pDmaMappingInfo || unmapSize == 0 ||
++                unmapSize - 1 > pOriginal->keyEnd - dmaOffset)
++            {
++                status = NV_ERR_INVALID_STATE;
++                goto failed;
++            }
++
++            pSplitNode = pOriginal;
++            savedStart = pOriginal->keyStart;
++            savedEnd = pOriginal->keyEnd;
++            pOriginal->keyStart = dmaOffset;
++            pOriginal->keyEnd = dmaOffset + (unmapSize - 1);
++
++            if (pDmaMappingInfoLeft != NULL)
++            {
++                NV_ASSERT_OK_OR_GOTO(status,
++                    intermapRegisterDmaMapping(pClient, pVirtualMemory, pDmaMappingInfoLeft,
++                                               pDmaMappingInfoLeft->DmaOffset),
++                    failed);
++                bDmaMappingInfoLeftRegistered = NV_TRUE;
++            }
++            if (pDmaMappingInfoRight != NULL)
++            {
++                NV_ASSERT_OK_OR_GOTO(status,
++                    intermapRegisterDmaMapping(pClient, pVirtualMemory, pDmaMappingInfoRight,
++                                               pDmaMappingInfoRight->DmaOffset),
++                    failed);
++                bDmaMappingInfoRightRegistered = NV_TRUE;
++            }
++        }
+     }
+ 
+     if (!pMemory->bRpcAlloc || gpuIsSplitVasManagementServerClientRmEnabled(pGpu))
+@@ -1755,9 +1805,11 @@ virtmemUnmapFrom_IMPL
+     pDmaMappingInfo->pMemDesc = NULL;
+ 
+     // delete client dma mapping
+-    intermapDelDmaMapping(pClient, pVirtualMemory, pDmaMappingInfo->DmaOffset);
++    intermapDelDmaMapping(pClient, pVirtualMemory,
++                          pSplitNode != NULL ? dmaOffset : pDmaMappingInfo->DmaOffset);
++    pSplitNode = NULL;
+ 
+-    if (pDmaMappingInfoLeft != NULL)
++    if (pDmaMappingInfoLeft != NULL && !bDmaMappingInfoLeftRegistered)
+     {
+         NV_ASSERT_OK_OR_GOTO(status,
+             intermapRegisterDmaMapping(pClient, pVirtualMemory, pDmaMappingInfoLeft,
+@@ -1766,7 +1818,7 @@ virtmemUnmapFrom_IMPL
+         bDmaMappingInfoLeftRegistered = NV_TRUE;
+     }
+ 
+-    if (pDmaMappingInfoRight != NULL)
++    if (pDmaMappingInfoRight != NULL && !bDmaMappingInfoRightRegistered)
+     {
+         NV_ASSERT_OK_OR_GOTO(status,
+             intermapRegisterDmaMapping(pClient, pVirtualMemory, pDmaMappingInfoRight,
+@@ -1805,6 +1857,12 @@ failed:
+                 intermapFreeDmaMapping(pDmaMappingInfoRight);
+         }
+ 
++        if (pSplitNode != NULL)
++        {
++            pSplitNode->keyStart = savedStart;
++            pSplitNode->keyEnd = savedEnd;
++            *pParams->pbRetained = NV_TRUE;
++        }
+     }
+     //
+     // vGPU:

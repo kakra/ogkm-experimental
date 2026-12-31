@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HypoxanthineOvO <heyx2025@shanghaitech.edu.cn>
+Date: Fri, 25 Dec 2026 20:26:54 +0800
+Subject: [PATCH] rm: reset pRpc->timeoutCount on successful GSP RPC reply in
+ kgspRecvPoll_IMPL
+
+In kgspRecvPoll_IMPL(), `pRpc->timeoutCount = 0;` placed after the
+`for (;;)` polling loop is unreachable dead code because every exit path
+inside the loop jumps directly to `done:` (and `break` on `NV_OK` only
+exits the inner `switch`).
+
+As a result, `pRpc->timeoutCount` is never cleared after recovery from an
+isolated RPC timeout and accumulates monotonically across the lifetime of
+the GPU until hitting `gspRpcTimeoutGpuResetThreshold` (default 3).
+
+Move `pRpc->timeoutCount = 0;` into the `NV_WARN_MORE_PROCESSING_REQUIRED`
+success path before `goto done;` and remove the dead statement after the
+loop.
+
+Signed-off-by: HypoxanthineOvO <heyx2025@shanghaitech.edu.cn>
+---
+ src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c | 3 +--
+ 1 file changed, 1 insertion(+), 2 deletions(-)
+
+diff --git a/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c b/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
+index 3868e689..b522014e 100644
+--- a/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
++++ b/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
+@@ -4030,6 +4030,7 @@ kgspRecvPoll_IMPL
+                     _kgspCheckSlowRpc(pGpu, pRpc);
+                 }
+                 rpcStatus = NV_OK;
++                pRpc->timeoutCount = 0;
+                 goto done;
+             case NV_OK:
+                 // Check timeout and continue outer loop.
+@@ -4107,8 +4108,6 @@ kgspRecvPoll_IMPL
+         }
+     }
+ 
+-    pRpc->timeoutCount = 0;
+-
+ done:
+     pKernelGsp->bPollingForRpcResponse = NV_FALSE;
+ 

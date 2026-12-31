@@ -1,0 +1,247 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 31 Dec 2026 17:44:27 +0100
+Subject: [PATCH] nvidia: skip the scrubber wait of a PMA allocation that
+ cannot gain
+
+After a failed first pass, a PMA allocation with scrub on free waits
+for the scrubber to finish enough of the pages that frees handed to it,
+then retries with eviction turned off. It holds the allocation mutex
+meanwhile, and the wait takes the scrubber mutex, which a free can hold
+while it waits for room in the scrubber's list.
+
+When the pass called no eviction helper, the wait cannot help in two
+cases, so skip it there:
+- the free memory is short of the request: the free frame count
+  already includes the pages being scrubbed, so the prediction that
+  the pass computed (and the retry would return at once) stays the
+  same after the wait;
+- the scrubber holds no work that PMA has not collected; the wait
+  would return at once with nothing.
+
+The scrubber list is read without its mutex, as a hint. A free marks
+its frames as being scrubbed under the PMA lock but hands them to the
+scrubber only after releasing it, so a scan can find them taken while
+the list does not show them yet; the wait of the original driver takes
+the scrubber mutex and collects them if the free got that far. Such a
+free counts as work for the scrubber as well (scrubSubmitsPending, from
+marking the frames up to the submission), and cheap_scrub_pending counts
+the checks it kept from calling the scrubber idle. Work submitted by a
+free that marked its frames after the scan of this allocation is
+treated as if that free had come after its failure. After a pass
+that called an eviction helper, the wait stays, since the eviction may
+have handed pages to the scrubber.
+
+The retry still runs. cheap_scrub1_skipped_short and
+cheap_scrub1_skipped_idle in /proc/driver/nvidia/pma_contig_fail count
+the skipped waits.
+
+Changes:
+- v2 (2026-12-31): Keep the wait for a discontiguous allocation with
+  PMA_ALLOCATE_ALLOW_PARTIAL when the free memory is short of the
+  request: it returns the pages it found, and the pages the wait frees
+  add to them (UVM asks for partial allocations). The skip of an idle
+  scrubber stays, that wait returns at once. Neither keep the skip for a
+  short request when pages smaller than 2 MiB need a forced 2 MiB
+  alignment: the prediction then compares whole free 2 MiB blocks with
+  the number of small pages, and can call a request short that the scan
+  would place once the scrubber is done.
+- v3 (2026-12-31): Make the prediction for the skip of a short request
+  again when the scrubber wait would start, instead of using the one
+  made before the scan: pages freed in between go to the scrubber, the
+  wait collects them for the retry, and v2 failed a request they would
+  have completed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h     | 13 ++++
+ kernel-open/nvidia/nv-procfs.c                |  3 +
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h  | 13 ++++
+ .../phys_mem_allocator_private.h              |  1 +
+ .../phys_mem_allocator/phys_mem_allocator.c   | 76 ++++++++++++++++++-
+ 5 files changed, 105 insertions(+), 1 deletion(-)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index 5728375a..b6fadf23 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -106,6 +106,19 @@ typedef enum
+ {
+     /* the wait for the scrubber after the last pass, with no pass after it */
+     NV_PMA_CHEAP_SCRUB2_SKIPPED = 0,
++    /*
++     * the first wait for the scrubber, after a pass without eviction: the
++     * free memory, pages being scrubbed included, is short of the request
++     */
++    NV_PMA_CHEAP_SCRUB1_SKIPPED_SHORT,
++    /* ... or the scrubber holds no work */
++    NV_PMA_CHEAP_SCRUB1_SKIPPED_IDLE,
++    /*
++     * A check found the scrubber's list empty while a free had frames
++     * marked as being scrubbed that it had not handed to the scrubber yet,
++     * and did not call the scrubber idle
++     */
++    NV_PMA_CHEAP_SCRUB_PENDING,
+     NV_PMA_CHEAP_EVENT_COUNT
+ } nv_pma_cheap_event_t;
+ 
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index d501cdca..e723711d 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -617,6 +617,9 @@ NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(vram_pressure);
+ static const char * const nv_pma_cheap_names[NV_PMA_CHEAP_EVENT_COUNT] =
+ {
+     [NV_PMA_CHEAP_SCRUB2_SKIPPED] = "cheap_scrub2_skipped",
++    [NV_PMA_CHEAP_SCRUB1_SKIPPED_SHORT] = "cheap_scrub1_skipped_short",
++    [NV_PMA_CHEAP_SCRUB1_SKIPPED_IDLE] = "cheap_scrub1_skipped_idle",
++    [NV_PMA_CHEAP_SCRUB_PENDING] = "cheap_scrub_pending",
+ };
+ 
+ static int
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index 5728375a..b6fadf23 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -106,6 +106,19 @@ typedef enum
+ {
+     /* the wait for the scrubber after the last pass, with no pass after it */
+     NV_PMA_CHEAP_SCRUB2_SKIPPED = 0,
++    /*
++     * the first wait for the scrubber, after a pass without eviction: the
++     * free memory, pages being scrubbed included, is short of the request
++     */
++    NV_PMA_CHEAP_SCRUB1_SKIPPED_SHORT,
++    /* ... or the scrubber holds no work */
++    NV_PMA_CHEAP_SCRUB1_SKIPPED_IDLE,
++    /*
++     * A check found the scrubber's list empty while a free had frames
++     * marked as being scrubbed that it had not handed to the scrubber yet,
++     * and did not call the scrubber idle
++     */
++    NV_PMA_CHEAP_SCRUB_PENDING,
+     NV_PMA_CHEAP_EVENT_COUNT
+ } nv_pma_cheap_event_t;
+ 
+diff --git a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
+index d665eaf3..7f71791d 100644
+--- a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
++++ b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
+@@ -135,6 +135,7 @@ struct _PMA
+     NvBool                  bScrubOnFree;                       // If "scrub on free" is enabled for this PMA object
+     PORT_ATOMIC NvSPtr      scrubberValid;                      // If scrubber object is valid, using atomic variable to prevent races
+     OBJMEMSCRUB            *pScrubObj;                          // Object to store the FreeScrub header
++    volatile NvU32          scrubSubmitsPending;                // Frees between marking frames scrubbing and handing them to the scrubber
+ 
+     // NUMA states
+     NvBool                  bNuma;                              // If we are allocating for a NUMA system
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+index 85decdc0..519dfae4 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+@@ -79,6 +79,37 @@ _pmaScanTimed
+     *pbScanTimed = NV_TRUE;
+ }
+ 
++//
++// Whether the scrubber holds no work that PMA has not collected yet. Read
++// without the scrubber mutex, as a hint. A free marks its frames as being
++// scrubbed under the PMA lock, but hands them to the scrubber only after
++// releasing it: until then the list does not show them, although a scan
++// already found the frames taken. Such a free counts as work too
++// (scrubSubmitsPending), so that a failure is not blamed on frames that the
++// wait would collect. cheap_scrub_pending counts the checks it kept from
++// calling the scrubber idle.
++//
++static NvBool
++_pmaScrubberIdle
++(
++    PMA *pPma
++)
++{
++    if (pPma->pScrubObj == NULL)
++        return NV_TRUE;
++
++    if (*(volatile NvLength *)&pPma->pScrubObj->scrubListSize != 0)
++        return NV_FALSE;
++
++    if (*(volatile NvU32 *)&pPma->scrubSubmitsPending != 0)
++    {
++        os_pma_cheap_event(NV_PMA_CHEAP_SCRUB_PENDING);
++        return NV_FALSE;
++    }
++
++    return NV_TRUE;
++}
++
+ typedef NV_STATUS (*scanFunc)(void *, NvU64, NvU64, NvU64, NvU64, NvU64*, NvU64, NvU64, NvBool, NvU32, NvU64*, NvBool, NvBool);
+ 
+ static void
+@@ -1138,9 +1169,44 @@ pmaAllocatePages_retry:
+ 
+         NvU32       scrubIdx = tryAlloc ? 0 : 1;
+         NvU64       scrubStartNs;
++        NvU32       skipEvent = NV_PMA_CHEAP_EVENT_COUNT;
++
++        //
++        // The first wait is for the pages that frees handed to the scrubber.
++        // When the pass called no eviction helper, which could have freed
++        // pages itself, the wait cannot help if the free memory, which
++        // counts the pages being scrubbed, is short of the request, or if
++        // the scrubber holds no work. The scrubber list is read without its
++        // mutex, as a hint: work submitted after the read comes from frees
++        // after this allocation's scan, as if they had come after its
++        // failure. A partial allocation still takes what the wait frees, so
++        // only the idle check applies to it. Neither does the prediction for
++        // pages smaller than 2 MiB with a forced 2 MiB alignment: it counts
++        // whole free 2 MiB blocks against the number of small pages, and can
++        // fail a request the scan would place. The prediction is made
++        // again here, without the PMA lock: pages freed since the scan go to
++        // the scrubber and count as free memory, and the wait would collect
++        // them.
++        //
++        if (tryAlloc && (pTrace->helper_calls == 0))
++        {
++            if (!partialFlag &&
++                (_pmaPredictOutOfMemory(pPma, allocationCount, pageSize,
++                                        allocationOptions) == NV_ERR_NO_MEMORY) &&
++                !(alignFlag && (alignment == _PMA_2MB) && (pageSize != _PMA_2MB)))
++                skipEvent = NV_PMA_CHEAP_SCRUB1_SKIPPED_SHORT;
++            else if (_pmaScrubberIdle(pPma))
++                skipEvent = NV_PMA_CHEAP_SCRUB1_SKIPPED_IDLE;
++        }
+ 
+         scrubStartNs = _pmaTimeNs();
+-        if (tryAlloc)
++        if (tryAlloc && (skipEvent != NV_PMA_CHEAP_EVENT_COUNT))
++        {
++            os_pma_cheap_event(skipEvent);
++            status = NV_ERR_NO_MEMORY;
++            count = 0;
++        }
++        else if (tryAlloc)
+         {
+             status = scrubCheckAndWaitForSize(pPma->pScrubObj, numPagesLeftToAllocate,
+                                               pageSize, &pPmaScrubList, &count);
+@@ -1698,6 +1764,13 @@ pmaFreePages
+ 
+     pPma->pStatsUpdateCb(pPma->pStatsUpdateCtx, pPma->pmaStats.numFreeFrames);
+ 
++    //
++    // The frames are taken until the scrubber is done with them, but it does
++    // not hold them before the submission below; see _pmaScrubberIdle().
++    //
++    if (bScrubValid && bNeedScrub)
++        portAtomicIncrementU32(&pPma->scrubSubmitsPending);
++
+     portSyncSpinlockRelease(pPma->pPmaLock);
+ 
+     // Maybe we need to scrub the page on free
+@@ -1722,6 +1795,7 @@ pmaFreePages
+         // Free the actual list, although allocated by objscrub
+         portMemFree(pPmaScrubList);
+ 
++        portAtomicDecrementU32(&pPma->scrubSubmitsPending);
+         portSyncRwLockReleaseRead(pPma->pScrubberValidLock);
+     }
+ }

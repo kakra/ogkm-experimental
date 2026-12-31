@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fazzi <faaris.ansari@proton.me>
+Date: Wed, 30 Dec 2026 19:49:25 +0000
+Subject: [PATCH] nvkms: change DP colorimetry and HDR metadata without a
+ modeset
+
+---
+ kernel-open/common/inc/nvkms-kapi.h            |  2 ++
+ kernel-open/nvidia-drm/nvidia-drm-connector.c  |  3 +++
+ src/nvidia-modeset/kapi/interface/nvkms-kapi.h |  2 ++
+ src/nvidia-modeset/kapi/src/nvkms-kapi.c       | 12 ++++++++++--
+ src/nvidia-modeset/src/nvkms-flip.c            | 14 ++++++++++++++
+ 5 files changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/kernel-open/common/inc/nvkms-kapi.h b/kernel-open/common/inc/nvkms-kapi.h
+index ef9e7f25..20cada6f 100644
+--- a/kernel-open/common/inc/nvkms-kapi.h
++++ b/kernel-open/common/inc/nvkms-kapi.h
+@@ -471,6 +471,8 @@ struct NvKmsKapiHeadModeSetConfig {
+      * preference" -- NVKMS chooses based on its own heuristics.
+      */
+     NvU32 colorBpc;
++
++    NvBool isDisplayPort;
+ };
+ 
+ struct NvKmsKapiHeadRequestedConfig {
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-connector.c b/kernel-open/nvidia-drm/nvidia-drm-connector.c
+index 7c2c1a49..b1efc67f 100644
+--- a/kernel-open/nvidia-drm/nvidia-drm-connector.c
++++ b/kernel-open/nvidia-drm/nvidia-drm-connector.c
+@@ -1207,6 +1207,9 @@ __nv_drm_connector_atomic_check(struct drm_connector *connector,
+     }
+     req_config->modeSetConfig.colorBpc = nvkms_bpc;
+ 
++    req_config->modeSetConfig.isDisplayPort =
++        (nv_connector->type == NVKMS_CONNECTOR_TYPE_DP);
++
+     /*
+      * Handle Broadcast RGB changes. The output color range is only applied by
+      * a modeset, like on the drivers using the DRM HDMI state helpers.
+diff --git a/src/nvidia-modeset/kapi/interface/nvkms-kapi.h b/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
+index ef9e7f25..20cada6f 100644
+--- a/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
++++ b/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
+@@ -471,6 +471,8 @@ struct NvKmsKapiHeadModeSetConfig {
+      * preference" -- NVKMS chooses based on its own heuristics.
+      */
+     NvU32 colorBpc;
++
++    NvBool isDisplayPort;
+ };
+ 
+ struct NvKmsKapiHeadRequestedConfig {
+diff --git a/src/nvidia-modeset/kapi/src/nvkms-kapi.c b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
+index c02e3f57..c4ea48db 100644
+--- a/src/nvidia-modeset/kapi/src/nvkms-kapi.c
++++ b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
+@@ -4293,9 +4293,17 @@ static NvBool HeadRequiresModeset(
+         headRequestedConfig->flags.colorBpcChanged;
+ 
+     if (!device->caps.supportsFlipSynchronizedInfoframes) {
++        /*
++         * A modeset retrains the DP link, which blanks the display. Flip
++         * instead, even though the SDPs may land a frame off.
++         */
++        if (!headModeSetConfig->isDisplayPort) {
++            bRequiredModeset |=
++                headRequestedConfig->flags.hdrInfoFrameChanged ||
++                headRequestedConfig->flags.colorimetryChanged;
++        }
++
+         bRequiredModeset |=
+-            headRequestedConfig->flags.hdrInfoFrameChanged ||
+-            headRequestedConfig->flags.colorimetryChanged  ||
+             headRequestedConfig->flags.hdmiVsifMetadataChanged ||
+             headRequestedConfig->flags.allmModeChanged ||
+             ((headModeSetConfig->allmMode ==
+diff --git a/src/nvidia-modeset/src/nvkms-flip.c b/src/nvidia-modeset/src/nvkms-flip.c
+index c297109a..47c86dac 100644
+--- a/src/nvidia-modeset/src/nvkms-flip.c
++++ b/src/nvidia-modeset/src/nvkms-flip.c
+@@ -402,6 +402,11 @@ static void FlipEvoOneApiHead(NVDispEvoRec *pDispEvo,
+         &pInfo->hdr_static_metadata_info;
+     NvBool flipSynchronized = pDevEvo->supportsFlipSynchronizedInfoframes;
+     NvBool updateInfoFrames = FALSE;
++    const NvBool dpColorimetryChanged =
++        pProposedApiHead->dirty.hdr &&
++        nvConnectorUsesDPLib(pDpyEvo->pConnectorEvo) &&
++        (pProposedApiHead->hdr.dpyColor.colorimetry !=
++         pApiHeadState->attributes.color.colorimetry);
+ 
+     nvAssert(nvApiHeadIsActive(pDispEvo, apiHead));
+ 
+@@ -428,6 +433,15 @@ static void FlipEvoOneApiHead(NVDispEvoRec *pDispEvo,
+                 &pProposedApiHead->hdr.dpyColor,
+                 pUpdateState);
+         }
++
++        /* The sink only reads the VSC SDP colorimetry if the MSA says so */
++        if (dpColorimetryChanged) {
++            nvEvoSetDpVscSdp(pDispEvo, head, &pApiHeadState->infoFrame,
++                             &pProposedApiHead->hdr.dpyColor, pUpdateState);
++            nvEvoHeadSetControlOR(pDispEvo, head,
++                                  &pProposedApiHead->hdr.dpyColor,
++                                  pUpdateState);
++        }
+     }
+ 
+     if (pProposedApiHead->dirty.hdr) {

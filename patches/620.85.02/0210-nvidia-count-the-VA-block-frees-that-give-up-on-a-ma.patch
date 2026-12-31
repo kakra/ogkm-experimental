@@ -1,0 +1,87 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Fri, 1 Jan 2027 02:23:03 +0100
+Subject: [PATCH] nvidia: count the VA block frees that give up on a mapping
+ node
+
+Diagnostic commit, not meant for upstream.
+
+"nvidia: don't retry a failed unmap of a leaked mapping forever" is a
+workaround: it ends the loop of a free that fails to take a mapping node
+out, and leaks the remaining nodes, but the cause of that state, upstream
+issue 1747, isn't known. After "nvidia: take every mapping node out when
+freeing a GPU VA block", it only applies to a mapping tree that is broken.
+
+Count it in /proc/driver/nvidia/fix_hits as gvas_free_loop_aborted, with
+the size of the VA block, so that it shows up without reading the kernel
+log. The error line stays: it is printed once per free that gives up, not
+once per pass, and names the range.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-fix-hits.h        | 2 ++
+ kernel-open/nvidia/nv-procfs.c              | 1 +
+ src/common/sdk/nvidia/inc/nv-fix-hits.h     | 2 ++
+ src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c | 5 ++++-
+ 4 files changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/kernel-open/common/inc/nv-fix-hits.h b/kernel-open/common/inc/nv-fix-hits.h
+index 44cdcf87..f3224bc2 100644
+--- a/kernel-open/common/inc/nv-fix-hits.h
++++ b/kernel-open/common/inc/nv-fix-hits.h
+@@ -70,6 +70,8 @@ typedef enum
+     NV_FIX_HIT_GVAS_FREE_STRAY_NODE,
+     /* RM: freeing a VA block dropped a mapping node outside the block. */
+     NV_FIX_HIT_GVAS_FREE_ORPHAN_NODE,
++    /* RM: freeing a VA block gave up on a mapping node it failed to take out. */
++    NV_FIX_HIT_GVAS_FREE_LOOP_ABORTED,
+     NV_FIX_HIT_EVENT_COUNT
+ } nv_fix_hit_event_t;
+ 
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 4ff9516d..0f363009 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -306,6 +306,7 @@ static const char * const nv_fix_hit_names[NV_FIX_HIT_EVENT_COUNT] =
+     [NV_FIX_HIT_GVAS_UNMAP_REFUSED]         = "gvas_unmap_refused",
+     [NV_FIX_HIT_GVAS_FREE_STRAY_NODE]       = "gvas_free_stray_node",
+     [NV_FIX_HIT_GVAS_FREE_ORPHAN_NODE]      = "gvas_free_orphan_node",
++    [NV_FIX_HIT_GVAS_FREE_LOOP_ABORTED]     = "gvas_free_loop_aborted",
+     [NV_FIX_HIT_DMA_UNMAP_SHIFT_NORMALIZED] = "dma_unmap_shift_normalized",
+ };
+ 
+diff --git a/src/common/sdk/nvidia/inc/nv-fix-hits.h b/src/common/sdk/nvidia/inc/nv-fix-hits.h
+index 44cdcf87..f3224bc2 100644
+--- a/src/common/sdk/nvidia/inc/nv-fix-hits.h
++++ b/src/common/sdk/nvidia/inc/nv-fix-hits.h
+@@ -70,6 +70,8 @@ typedef enum
+     NV_FIX_HIT_GVAS_FREE_STRAY_NODE,
+     /* RM: freeing a VA block dropped a mapping node outside the block. */
+     NV_FIX_HIT_GVAS_FREE_ORPHAN_NODE,
++    /* RM: freeing a VA block gave up on a mapping node it failed to take out. */
++    NV_FIX_HIT_GVAS_FREE_LOOP_ABORTED,
+     NV_FIX_HIT_EVENT_COUNT
+ } nv_fix_hit_event_t;
+ 
+diff --git a/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c b/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
+index d7dac15a..76a4d28a 100644
+--- a/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
++++ b/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
+@@ -1409,13 +1409,16 @@ _gvaspaceInternalFree
+         //
+         // If the mapping is still there, trying again fails the same way
+         // forever with the RM locks held. Leak the remaining mapping nodes
+-        // instead.
++        // instead. This is a workaround for a state whose cause isn't
++        // known, so count it instead of hiding it.
+         //
+         if ((NULL != pMapNode) && (pMapNode->keyStart == mapLo))
+         {
+             NV_PRINTF(LEVEL_ERROR,
+                       "Failed to unmap leaked mapping 0x%llx-0x%llx in VA block 0x%llx-0x%llx\n",
+                       mapLo, mapHi, pMemBlock->begin, pMemBlock->end);
++            os_fix_hit_event(NV_FIX_HIT_GVAS_FREE_LOOP_ABORTED,
++                             pMemBlock->end - pMemBlock->begin + 1);
+             break;
+         }
+     }

@@ -1,0 +1,207 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 24 Dec 2026 16:47:13 +0100
+Subject: [PATCH] nvidia: count normalized and refused unmaps in fix_hits
+
+Diagnostic commit, not meant for upstream.
+
+The integration of upstream PR 1706 moves a full VirtualMemory unmap that
+the Vulkan driver shifted by a sub-big-page offset back to the start of
+the allocation, and only logs that at the INFO level. Without it, such
+an unmap leaves the shifted-off part mapped and the following remap
+fails with "can't update VA space", the same message as the stale
+unmaps of the CP77 and GotG traces, which have another cause.
+
+The partial unmap rework of upstream PRs 1705 and 1653 and maseckt's
+follow-ups refuses an unmap, or keeps its DMA mapping record for the
+resource server's rollback, where the unpatched driver changed one of
+the three layers that track a mapping and left the others behind.
+Whether either happens on a workload, and on which path, can't be told
+from the kernel log.
+
+Count it in /proc/driver/nvidia/fix_hits, with the bytes involved:
+
+  dma_unmap_shift_normalized  a shifted full unmap was moved back to
+                              the start (bytes it would have left
+                              mapped)
+  dma_unmap_align_refused     RM would align a partial unmap differently
+                              than the resource server did (request
+                              size)
+  dma_split_refused           staging the split nodes failed, before the
+                              page tables changed (unmap size)
+  dma_unmap_free_retained     dmaFreeMap failed and the record was kept
+                              for the rollback (unmap size)
+  gvas_unmap_refused          the VA space had no mapping registered for
+                              the unmap and refused it before the page
+                              table walk (range size)
+
+With these at 0 and the unmap cleanup counters (dma_unmap_hole_remainder,
+dma_unmap_foreign_skipped, dma_leftover_freed, and dma_unmap_unregistered
+in vram_pressure) also at 0, the rework is not exercised and the cleanup
+paths are not needed on that workload. Drop this commit together with
+the patches it counts.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-fix-hits.h        | 10 ++++++++++
+ kernel-open/nvidia/nv-procfs.c              |  5 +++++
+ src/common/sdk/nvidia/inc/nv-fix-hits.h     | 10 ++++++++++
+ src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c |  2 ++
+ src/nvidia/src/kernel/mem_mgr/virtual_mem.c |  8 ++++++++
+ src/nvidia/src/kernel/rmapi/mapping.c       |  4 ++++
+ 6 files changed, 39 insertions(+)
+
+diff --git a/kernel-open/common/inc/nv-fix-hits.h b/kernel-open/common/inc/nv-fix-hits.h
+index dc3aada6..39159dfd 100644
+--- a/kernel-open/common/inc/nv-fix-hits.h
++++ b/kernel-open/common/inc/nv-fix-hits.h
+@@ -56,6 +56,16 @@ typedef enum
+     NV_FIX_HIT_AER_RECOVERY_SURVIVED,
+     /* nvidia: a hwmon read hit a GSP write of the sensor page and was retried. */
+     NV_FIX_HIT_HWMON_READ_RETRY,
++    /* RM: a full unmap shifted by a sub-big-page offset was moved back to its start. */
++    NV_FIX_HIT_DMA_UNMAP_SHIFT_NORMALIZED,
++    /* RM: a partial unmap was refused because RM would align it differently than ResServ. */
++    NV_FIX_HIT_DMA_UNMAP_ALIGN_REFUSED,
++    /* RM: a partial unmap was refused while staging its split, before the page tables changed. */
++    NV_FIX_HIT_DMA_SPLIT_REFUSED,
++    /* RM: dmaFreeMap failed and the DMA mapping record was kept for ResServ's rollback. */
++    NV_FIX_HIT_DMA_UNMAP_FREE_RETAINED,
++    /* RM: the VA space refused an unmap before its page table walk. */
++    NV_FIX_HIT_GVAS_UNMAP_REFUSED,
+     NV_FIX_HIT_EVENT_COUNT
+ } nv_fix_hit_event_t;
+ 
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 8bd29c36..daa3713c 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -300,6 +300,11 @@ static const char * const nv_fix_hit_names[NV_FIX_HIT_EVENT_COUNT] =
+     [NV_FIX_HIT_ISR_BH_INACCESSIBLE]       = "isr_bh_inaccessible",
+     [NV_FIX_HIT_AER_RECOVERY_SURVIVED]     = "aer_recovery_survived",
+     [NV_FIX_HIT_HWMON_READ_RETRY]          = "hwmon_read_retry",
++    [NV_FIX_HIT_DMA_UNMAP_ALIGN_REFUSED]    = "dma_unmap_align_refused",
++    [NV_FIX_HIT_DMA_SPLIT_REFUSED]          = "dma_split_refused",
++    [NV_FIX_HIT_DMA_UNMAP_FREE_RETAINED]    = "dma_unmap_free_retained",
++    [NV_FIX_HIT_GVAS_UNMAP_REFUSED]         = "gvas_unmap_refused",
++    [NV_FIX_HIT_DMA_UNMAP_SHIFT_NORMALIZED] = "dma_unmap_shift_normalized",
+ };
+ 
+ static int
+diff --git a/src/common/sdk/nvidia/inc/nv-fix-hits.h b/src/common/sdk/nvidia/inc/nv-fix-hits.h
+index dc3aada6..39159dfd 100644
+--- a/src/common/sdk/nvidia/inc/nv-fix-hits.h
++++ b/src/common/sdk/nvidia/inc/nv-fix-hits.h
+@@ -56,6 +56,16 @@ typedef enum
+     NV_FIX_HIT_AER_RECOVERY_SURVIVED,
+     /* nvidia: a hwmon read hit a GSP write of the sensor page and was retried. */
+     NV_FIX_HIT_HWMON_READ_RETRY,
++    /* RM: a full unmap shifted by a sub-big-page offset was moved back to its start. */
++    NV_FIX_HIT_DMA_UNMAP_SHIFT_NORMALIZED,
++    /* RM: a partial unmap was refused because RM would align it differently than ResServ. */
++    NV_FIX_HIT_DMA_UNMAP_ALIGN_REFUSED,
++    /* RM: a partial unmap was refused while staging its split, before the page tables changed. */
++    NV_FIX_HIT_DMA_SPLIT_REFUSED,
++    /* RM: dmaFreeMap failed and the DMA mapping record was kept for ResServ's rollback. */
++    NV_FIX_HIT_DMA_UNMAP_FREE_RETAINED,
++    /* RM: the VA space refused an unmap before its page table walk. */
++    NV_FIX_HIT_GVAS_UNMAP_REFUSED,
+     NV_FIX_HIT_EVENT_COUNT
+ } nv_fix_hit_event_t;
+ 
+diff --git a/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c b/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
+index 7e73db16..82d930ce 100644
+--- a/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
++++ b/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
+@@ -55,6 +55,7 @@
+ #include "deprecated/rmapi_deprecated.h"
+ #include "rmapi/rs_utils.h"
+ #include "gpu/mem_mgr/vaspace_api.h"
++#include "nv-fix-hits.h"
+ 
+ #include "nvmisc.h"
+ 
+@@ -1851,6 +1852,7 @@ gvaspaceUnmapChecked
+     status = _gvaspaceMappingRemove(pGVAS, pGpu, pVASBlock, vaLo, vaHi);
+     if (status != NV_OK)
+     {
++        os_fix_hit_event(NV_FIX_HIT_GVAS_UNMAP_REFUSED, vaHi - vaLo + 1);
+         gvaspaceWalkUserCtxRelease(pGVAS, &userCtx);
+         return status;
+     }
+diff --git a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+index af5d4685..9188f9d2 100644
+--- a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+@@ -1692,6 +1692,7 @@ virtmemUnmapFrom_IMPL
+     CLI_DMA_MAPPING_INFO *pDmaMappingInfoUnmap = NULL;
+     PNODE                 pSplitNode = NULL;
+     PNODE                 pLeftNode = NULL, pRightNode = NULL;
++    NvBool                bSplitStaging = NV_FALSE;
+ 
+     CLI_DMA_MAPPING_INFO *pDmaMappingInfo   = NULL;
+     RsResourceRef        *pSrcMemoryRef     = NULL;
+@@ -1867,6 +1868,7 @@ virtmemUnmapFrom_IMPL
+                                   &dmaOffset,
+                                   &unmapSize))
+     {
++        os_fix_hit_event(NV_FIX_HIT_DMA_UNMAP_ALIGN_REFUSED, pParams->size);
+         return NV_ERR_INVALID_STATE;
+     }
+ 
+@@ -1975,6 +1977,7 @@ virtmemUnmapFrom_IMPL
+         {
+             PNODE pOriginal = NULL;
+ 
++            bSplitStaging = NV_TRUE;
+             NV_ASSERT_OK_OR_GOTO(status,
+                 btreeSearch(dmaOffset, &pOriginal, pVirtualMemory->pDmaMappingList),
+                 failed);
+@@ -2013,6 +2016,7 @@ virtmemUnmapFrom_IMPL
+                 status = NV_ERR_INVALID_STATE;
+                 goto failed;
+             }
++            bSplitStaging = NV_FALSE;
+         }
+     }
+ 
+@@ -2036,6 +2040,7 @@ virtmemUnmapFrom_IMPL
+             {
+                 *pParams->pbRetained = NV_TRUE;
+                 status = dmaStatus;
++                os_fix_hit_event(NV_FIX_HIT_DMA_UNMAP_FREE_RETAINED, unmapSize);
+                 goto failed;
+             }
+         }
+@@ -2101,6 +2106,9 @@ virtmemUnmapFrom_IMPL
+     }
+ 
+ failed:
++    if ((status != NV_OK) && bSplitStaging)
++        os_fix_hit_event(NV_FIX_HIT_DMA_SPLIT_REFUSED, unmapSize);
++
+     if (pDmaMappingInfoUnmap != NULL && pDmaMappingInfoUnmap != pDmaMappingInfo)
+     {
+         memdescFree(pDmaMappingInfoUnmap->pMemDesc);
+diff --git a/src/nvidia/src/kernel/rmapi/mapping.c b/src/nvidia/src/kernel/rmapi/mapping.c
+index 08904040..555a1d27 100644
+--- a/src/nvidia/src/kernel/rmapi/mapping.c
++++ b/src/nvidia/src/kernel/rmapi/mapping.c
+@@ -30,6 +30,7 @@
+ 
+ #include "rmapi/rs_utils.h"
+ #include "rmapi/rmapi_specific.h"
++#include "nv-fix-hits.h"
+ 
+ #include "entry_points.h"
+ #include "gpu_mgr/gpu_mgr.h"
+@@ -289,6 +290,9 @@ serverInterUnmap_Prologue
+                                                      pParams->size) &&
+                     (normalizedOffset == pOnlyMapping->dmaOffset))
+                 {
++                    // Count it with the part the unmap would have left mapped.
++                    os_fix_hit_event(NV_FIX_HIT_DMA_UNMAP_SHIFT_NORMALIZED,
++                                     pParams->dmaOffset - normalizedOffset);
+                     pParams->dmaOffset = normalizedOffset;
+                 }
+             }

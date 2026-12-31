@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:48:58 +0000
+Subject: [PATCH] fix(vas): propagate pre-walk errors to DMA
+
+---
+ src/nvidia/generated/g_gpu_vaspace_nvoc.h     |  1 +
+ .../arch/maxwell/virt_mem_allocator_gm107.c   |  2 +-
+ src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c   | 35 +++++++++++++++----
+ 3 files changed, 30 insertions(+), 8 deletions(-)
+
+diff --git a/src/nvidia/generated/g_gpu_vaspace_nvoc.h b/src/nvidia/generated/g_gpu_vaspace_nvoc.h
+index 193a6b7f..3e3323d1 100644
+--- a/src/nvidia/generated/g_gpu_vaspace_nvoc.h
++++ b/src/nvidia/generated/g_gpu_vaspace_nvoc.h
+@@ -685,6 +685,7 @@ NV_STATUS gvaspaceIncAllocRefCnt_IMPL(struct OBJGVASPACE *pVAS, NvU64 vAddr);
+ NV_STATUS gvaspaceMap_IMPL(struct OBJGVASPACE *pVAS, struct OBJGPU *pGpu, const NvU64 vaLo, const NvU64 vaHi, const MMU_MAP_TARGET *pTarget, const VAS_MAP_FLAGS flags);
+ 
+ void gvaspaceUnmap_IMPL(struct OBJGVASPACE *pVAS, struct OBJGPU *pGpu, const NvU64 vaLo, const NvU64 vaHi);
++NV_STATUS gvaspaceUnmapChecked(struct OBJGVASPACE *pVAS, struct OBJGPU *pGpu, const NvU64 vaLo, const NvU64 vaHi);
+ 
+ OBJEHEAP * gvaspaceGetHeap_IMPL(struct OBJGVASPACE *pVAS);
+ 
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/arch/maxwell/virt_mem_allocator_gm107.c b/src/nvidia/src/kernel/gpu/mem_mgr/arch/maxwell/virt_mem_allocator_gm107.c
+index 4d5d7e59..b9e79fc3 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/arch/maxwell/virt_mem_allocator_gm107.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/arch/maxwell/virt_mem_allocator_gm107.c
+@@ -2220,7 +2220,7 @@ dmaUpdateVASpace_GF100
+ 
+     if (bUnmap)
+     {
+-         gvaspaceUnmap(pGVAS, pGpu, vaLo, vaHi);
++        status = gvaspaceUnmapChecked(pGVAS, pGpu, vaLo, vaHi);
+     }
+     else
+     {
+diff --git a/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c b/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
+index a594caf0..7e73db16 100644
+--- a/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
++++ b/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
+@@ -1822,8 +1822,10 @@ catch:
+     return status;
+ }
+ 
+-void
+-gvaspaceUnmap_IMPL
++// Return failures before the MMU walk to the DMA caller. Once the walk
++// starts, the original mapping can no longer be assumed to be intact.
++NV_STATUS
++gvaspaceUnmapChecked
+ (
+     OBJGVASPACE *pGVAS,
+     OBJGPU      *pGpu,
+@@ -1838,14 +1840,20 @@ gvaspaceUnmap_IMPL
+ 
+     // Get VA block.
+     pMemBlock = pGVAS->pHeap->eheapGetBlock(pGVAS->pHeap, vaLo, 0);
+-    NV_ASSERT_OR_RETURN_VOID(NULL != pMemBlock);
++    NV_ASSERT_OR_RETURN(NULL != pMemBlock, NV_ERR_INVALID_ARGUMENT);
+     pVASBlock = (GVAS_BLOCK*)pMemBlock->pData;
+ 
+-    // Unregister the mapping
+-    status = _gvaspaceMappingRemove(pGVAS, pGpu, pVASBlock, vaLo, vaHi);
+-    NV_ASSERT_OR_RETURN_VOID(NV_OK == status);
++    // Reserve the walk context before changing the mapping tree.
++    status = gvaspaceWalkUserCtxAcquire(pGVAS, pGpu, pVASBlock, &userCtx);
++    if (status != NV_OK)
++        return status;
+ 
+-    NV_ASSERT_OR_RETURN_VOID(gvaspaceWalkUserCtxAcquire(pGVAS, pGpu, pVASBlock, &userCtx) == NV_OK);
++    status = _gvaspaceMappingRemove(pGVAS, pGpu, pVASBlock, vaLo, vaHi);
++    if (status != NV_OK)
++    {
++        gvaspaceWalkUserCtxRelease(pGVAS, &userCtx);
++        return status;
++    }
+ 
+     if (pVASBlock->flags.bSparse || (pGVAS->flags & VASPACE_FLAGS_SPARSIFIED))
+     {
+@@ -1858,6 +1866,19 @@ gvaspaceUnmap_IMPL
+         NV_ASSERT_OK(mmuWalkUnmap(userCtx.pGpuState->pWalk, vaLo, vaHi));
+     }
+     gvaspaceWalkUserCtxRelease(pGVAS, &userCtx);
++    return NV_OK;
++}
++
++void
++gvaspaceUnmap_IMPL
++(
++    OBJGVASPACE *pGVAS,
++    OBJGPU      *pGpu,
++    const NvU64  vaLo,
++    const NvU64  vaHi
++)
++{
++    NV_ASSERT_OK(gvaspaceUnmapChecked(pGVAS, pGpu, vaLo, vaHi));
+ }
+ 
+ NV_STATUS

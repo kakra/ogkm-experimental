@@ -1,0 +1,242 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Prazwal Ratti <prazwalr07@gmail.com>
+Date: Tue, 29 Dec 2026 04:02:51 +0530
+Subject: [PATCH] nvidia-modeset: refresh the ELD when an active display's EDID
+ changes
+
+The ELD, which tells the audio driver what a sink supports, was only built
+and sent to RM during a modeset. A sink that changes its EDID while its head
+stays active, such as a TV coming out of standby, kept the ELD of the old
+EDID until something forced a modeset.
+
+When ReadAndApplyEdidEvo() applies a changed EDID, rebuild the audio state
+of the head driving the display. If it differs, invalidate the old ELD and
+publish the new one with the steps of a modeset, now split out of
+nvHdmiDpEnableDisableAudio(). The HDMI audio packets and AV mute are not
+touched, so the picture isn't affected. Nothing happens without a valid
+EDID, on an inactive display or on a head taken over from the firmware.
+
+Upstream PR 1739, adapted to our tree. Fixes upstream issue 1636.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/nvidia-modeset/include/nvkms-hdmi.h |   1 +
+ src/nvidia-modeset/src/nvkms-dpy.c      |   1 +
+ src/nvidia-modeset/src/nvkms-hdmi.c     | 157 ++++++++++++++++--------
+ 3 files changed, 111 insertions(+), 48 deletions(-)
+
+diff --git a/src/nvidia-modeset/include/nvkms-hdmi.h b/src/nvidia-modeset/include/nvkms-hdmi.h
+index 61a5f636..c91bb740 100644
+--- a/src/nvidia-modeset/include/nvkms-hdmi.h
++++ b/src/nvidia-modeset/include/nvkms-hdmi.h
+@@ -57,6 +57,7 @@ NvBool nvHdmi204k60HzRGB444Allowed(const NVDpyEvoRec *pDpyEvo,
+ 
+ void nvHdmiDpEnableDisableAudio(const NVDispEvoRec *pDispEvo,
+                                 const NvU32 head, const NvBool enable);
++void nvHdmiDpRefreshEld(const NVDpyEvoRec *pDpyEvo);
+ 
+ void nvRemoveUnusedHdmiDpAudioDevice(const NVDispEvoRec *pDispEvo);
+ 
+diff --git a/src/nvidia-modeset/src/nvkms-dpy.c b/src/nvidia-modeset/src/nvkms-dpy.c
+index f83fbb6d..4a4d6b44 100644
+--- a/src/nvidia-modeset/src/nvkms-dpy.c
++++ b/src/nvidia-modeset/src/nvkms-dpy.c
+@@ -777,6 +777,7 @@ static void ReadAndApplyEdidEvo(
+         pDpyEvo->hdmi.frlRestoredAssessments = 0;
+         ApplyNewEdid(pDpyEvo, &edid, pParsedEdid, TRUE /* bSendHdmiCapsToRm */,
+                      &infoString);
++        nvHdmiDpRefreshEld(pDpyEvo);
+     } else {
+         nvFree(edid.buffer);
+ 
+diff --git a/src/nvidia-modeset/src/nvkms-hdmi.c b/src/nvidia-modeset/src/nvkms-hdmi.c
+index c2932245..39acc959 100644
+--- a/src/nvidia-modeset/src/nvkms-hdmi.c
++++ b/src/nvidia-modeset/src/nvkms-hdmi.c
+@@ -1514,11 +1514,71 @@ static void RmSetELDAudioCaps(
+ 
+ }
+ 
++/*
++ * If audio device is enabled (pHeadState->audio.enabled == TRUE) then
++ * invalidate ELD buffer before disabling audio.
++ */
++static void InvalidateHeadEld(const NVDispEvoRec *pDispEvo,
++                              const NvU32 head, const NvU32 deviceEntry)
++{
++    const NVDispHeadStateEvoRec *pHeadState = &pDispEvo->headState[head];
++    NVConnectorEvoRec *pConnectorEvo = pHeadState->pConnectorEvo;
++
++    if (pHeadState->audio.enabled) {
++        RmSetELDAudioCaps(pDispEvo,
++                          pConnectorEvo,
++                          pHeadState->activeRmId,
++                          deviceEntry,
++                          0 /* maxFreqSupported */,
++                          NULL /* pEld */,
++                          NV_ELD_PRE_MODESET);
++
++        if (nvConnectorUsesDPLib(pConnectorEvo)) {
++            SetDpAudioEnable(pDispEvo, head, FALSE /* enable */);
++        }
++    }
++    nvHdmiReportExtconAudioState(pConnectorEvo, FALSE);
++}
++
++/*
++ * If audio device is enabled (pHeadState->audio.enabled == TRUE) then
++ * populate ELD buffer after enabling audio, otherwise make sure to remove
++ * corresponding audio device.
++ */
++static void PublishHeadEld(const NVDispEvoRec *pDispEvo,
++                           const NvU32 head, const NvU32 deviceEntry)
++{
++    const NVDispHeadStateEvoRec *pHeadState = &pDispEvo->headState[head];
++    NVConnectorEvoRec *pConnectorEvo = pHeadState->pConnectorEvo;
++
++    if (pHeadState->audio.enabled) {
++        if (nvConnectorUsesDPLib(pConnectorEvo)) {
++            SetDpAudioEnable(pDispEvo, head, TRUE /* enable */);
++        }
++
++        RmSetELDAudioCaps(pDispEvo,
++                          pConnectorEvo,
++                          pHeadState->activeRmId,
++                          deviceEntry,
++                          pHeadState->audio.maxFreqSupported,
++                          &pHeadState->audio.eld,
++                          NV_ELD_POST_MODESET);
++    } else {
++        RmSetELDAudioCaps(pDispEvo,
++                          pConnectorEvo,
++                          nvDpyIdToNvU32(pConnectorEvo->displayId),
++                          deviceEntry,
++                          0 /* maxFreqSupported */,
++                          NULL /* pEld */,
++                          NV_ELD_POWER_ON_RESET);
++    }
++    nvHdmiReportExtconAudioState(pConnectorEvo, pHeadState->audio.enabled);
++}
++
+ void nvHdmiDpEnableDisableAudio(const NVDispEvoRec *pDispEvo,
+                                 const NvU32 head, const NvBool enable)
+ {
+     const NVDispHeadStateEvoRec *pHeadState = &pDispEvo->headState[head];
+-    NVConnectorEvoRec *pConnectorEvo = pHeadState->pConnectorEvo;
+     const NvU32 deviceEntry = GetAudioDeviceEntry(pDispEvo, head);
+ 
+     /*
+@@ -1532,26 +1592,9 @@ void nvHdmiDpEnableDisableAudio(const NVDispEvoRec *pDispEvo,
+         return;
+     }
+ 
++    /* This is pre modeset code path. */
+     if (!enable) {
+-        /*
+-         * This is pre modeset code path. If audio device is enabled
+-         * (pHeadState->audio.enabled == TRUE) then invalidate ELD buffer
+-         * before disabling audio.
+-         */
+-        if (pHeadState->audio.enabled) {
+-            RmSetELDAudioCaps(pDispEvo,
+-                              pConnectorEvo,
+-                              pHeadState->activeRmId,
+-                              deviceEntry,
+-                              0 /* maxFreqSupported */,
+-                              NULL /* pEld */,
+-                              NV_ELD_PRE_MODESET);
+-
+-            if (nvConnectorUsesDPLib(pConnectorEvo)) {
+-                SetDpAudioEnable(pDispEvo, head, FALSE /* enable */);
+-            }
+-        }
+-        nvHdmiReportExtconAudioState(pConnectorEvo, FALSE);
++        InvalidateHeadEld(pDispEvo, head, deviceEntry);
+     }
+ 
+     if (pHeadState->audio.isAudioOverHdmi) {
+@@ -1560,38 +1603,56 @@ void nvHdmiDpEnableDisableAudio(const NVDispEvoRec *pDispEvo,
+         SendHdmiGcp(pDispEvo, head, !enable /* avmute */);
+     }
+ 
++    /* This is post modeset code path. */
+     if (enable) {
+-        /*
+-         * This is post modeset code path. If audio device is enabled
+-         * (pHeadState->audio.enabled == TRUE) then populate ELD buffer after
+-         * enabling audio, otherwise make sure to remove corresponding audio
+-         * device.
+-         */
+-        if (pHeadState->audio.enabled) {
+-            if (nvConnectorUsesDPLib(pConnectorEvo)) {
+-                SetDpAudioEnable(pDispEvo, head, TRUE /* enable */);
+-            }
+-
+-            RmSetELDAudioCaps(pDispEvo,
+-                              pConnectorEvo,
+-                              pHeadState->activeRmId,
+-                              deviceEntry,
+-                              pHeadState->audio.maxFreqSupported,
+-                              &pHeadState->audio.eld,
+-                              NV_ELD_POST_MODESET);
+-        } else {
+-            RmSetELDAudioCaps(pDispEvo,
+-                              pConnectorEvo,
+-                              nvDpyIdToNvU32(pConnectorEvo->displayId),
+-                              deviceEntry,
+-                              0 /* maxFreqSupported */,
+-                              NULL /* pEld */,
+-                              NV_ELD_POWER_ON_RESET);
+-        }
+-        nvHdmiReportExtconAudioState(pConnectorEvo, pHeadState->audio.enabled);
++        PublishHeadEld(pDispEvo, head, deviceEntry);
+     }
+ }
+ 
++/*
++ * Rebuild the ELD of the head driving pDpyEvo after its EDID changed. Sinks
++ * can change their audio capabilities while connected, e.g. when a TV wakes
++ * from standby, and the ELD is otherwise only rebuilt on modeset.
++ */
++void nvHdmiDpRefreshEld(const NVDpyEvoRec *pDpyEvo)
++{
++    NVDispEvoPtr pDispEvo = pDpyEvo->pDispEvo;
++    const NvU32 head = nvGetPrimaryHwHead(pDispEvo, pDpyEvo->apiHead);
++    NVDispHeadStateEvoRec *pHeadState;
++    NVDispHeadAudioStateEvoRec audio;
++    NvU32 deviceEntry;
++
++    if ((head == NV_INVALID_HEAD) || !pDpyEvo->parsedEdid.valid) {
++        return;
++    }
++
++    pHeadState = &pDispEvo->headState[head];
++
++    if (!pHeadState->audio.supported) {
++        return;
++    }
++
++    nvHdmiDpConstructHeadAudioState(pHeadState->activeRmId, pDpyEvo, &audio);
++
++    /* Changing between HDMI and DVI signaling needs a modeset. */
++    if (audio.isAudioOverHdmi != pHeadState->audio.isAudioOverHdmi) {
++        return;
++    }
++
++    if ((audio.enabled == pHeadState->audio.enabled) &&
++        (audio.maxFreqSupported == pHeadState->audio.maxFreqSupported) &&
++        (nvkms_memcmp(&audio.eld, &pHeadState->audio.eld,
++                      sizeof(audio.eld)) == 0)) {
++        return;
++    }
++
++    deviceEntry = GetAudioDeviceEntry(pDispEvo, head);
++
++    InvalidateHeadEld(pDispEvo, head, deviceEntry);
++    pHeadState->audio = audio;
++    PublishHeadEld(pDispEvo, head, deviceEntry);
++}
++
+ /*
+  * Report HDMI capabilities to RM before modeset.
+  */

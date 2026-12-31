@@ -1,0 +1,685 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Fri, 1 Jan 2027 13:51:20 +0100
+Subject: [PATCH] nvidia: optionally place small allocations in the smallest
+ free run
+
+With nv_pma_large_from_top the large contiguous allocations fill the
+region from the top and the small ones from the bottom. Once video
+memory is full the two meet, and the small allocations made then land in
+whatever the large ones left free. Some of them live long: after a game
+session (Star Wars Jedi: Survivor, RTX 3080 Ti) 80 single 64 KiB pages,
+5 MiB in all, were left spread over 2 to 9 GiB, and the largest free run
+of 7.5 GiB free was 897 MiB ten minutes after the game.
+
+Add a best-fit placement for allocations below nv_pma_large_threshold_kb:
+a contiguous one goes to the smallest free run it fits in, at its aligned
+start, the lowest of equal ones; a discontiguous one takes its pages from
+the smallest runs first. Small allocations then fill the holes the large
+ones left, and the long runs stay whole. A replay of that session's
+allocations (pma_trace) in a model of the allocator left a largest run
+of 2259 MiB with best fit against 616 MiB with the first fit, with no
+more failed large allocations (50 against 53); the model is coarse (the
+real largest run was 897 MiB), so only the comparison counts.
+
+The module parameter nv_pma_small_best_fit, writable at run time,
+turns it on (1) or off (0, the default). It is read once per allocation
+and set for the scan under the PMA lock, so turning it either way at run
+time only changes where the next allocations go. Allocations that ask for
+a direction, an address range, a region, a minimum speed, localized or
+protected memory or the blacklist off keep their placement, and so do
+the NUMA path and the large allocations placed from the top.
+
+Best fit looks at the same frames and map planes as the first fit, so a
+run, or enough free pages, exists for both or for neither. Like the first
+fit, it counts the frames of the 64 MiB blocks that are localized
+(LOCALIZATION_STATE_IS_LOCALIZED) as used, which an allocation that is
+not localized must not get. Every region large enough has such blocks
+that could be localized, so best fit cannot simply leave regions with
+localizable memory to the first fit: it would then never run. It checks
+the state of the at most two blocks a word of the map touches instead,
+in the same pass, whether any block is localized or not: the negative
+cache and the check before the scrubber wait stay valid, and the check
+keeps the first fit, which stops at the first run. Only the free pages
+are placed by best fit. A contiguous allocation that finds no free run
+goes on to the first-fit pass over evictable pages as before; a
+discontiguous one with too few free pages falls back to the first fit,
+which also collects evictable ones.
+
+The cost is one pass over the map of the region for a contiguous
+allocation, ended early by a run of exactly the size, and two passes for
+a discontiguous one (the first counts the free pages by the length of
+their runs), all under the PMA lock: about 3000 words in 7 planes for the
+12 GiB here. pma_contig_fail counts the small allocations placed by best
+fit as small_best_fit, those placed by the first fit or failed as
+small_best_fit_fallback, and those with a placement of their own as
+small_best_fit_skip; pma_latency shows the time of the scans.
+
+Built, not tested.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h     |  31 ++
+ kernel-open/nvidia/nv-procfs.c                |   3 +
+ kernel-open/nvidia/os-interface.c             |  26 ++
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h  |  31 ++
+ .../gpu/mem_mgr/phys_mem_allocator/regmap.h   |  16 +
+ .../phys_mem_allocator/phys_mem_allocator.c   |  37 +++
+ .../gpu/mem_mgr/phys_mem_allocator/regmap.c   | 294 +++++++++++++++++-
+ 7 files changed, 437 insertions(+), 1 deletion(-)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index 8f3f8cf7..d5591863 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -150,6 +150,22 @@ typedef enum
+     NV_PMA_FROM_TOP_SKIP_COUNT
+ } nv_pma_from_top_skip_t;
+ 
++/*
++ * Small allocations and nv_pma_small_best_fit: placed in the smallest free
++ * runs they fit in, placed by the first fit instead (too few free pages
++ * for best fit, or none at all: the allocation failed or took evictable
++ * pages) or left to a placement of their own (a direction, an address
++ * range, a region, a minimum speed, localized or protected memory, the
++ * blacklist off).
++ */
++typedef enum
++{
++    NV_PMA_BEST_FIT_PLACED = 0,
++    NV_PMA_BEST_FIT_FALLBACK,
++    NV_PMA_BEST_FIT_SKIP,
++    NV_PMA_BEST_FIT_EVENT_COUNT
++} nv_pma_best_fit_event_t;
++
+ /*
+  * Details of the failed contiguous PMA allocations, read by
+  * /proc/driver/nvidia/pma_contig_fail. The last_* fields of one failure are
+@@ -276,6 +292,8 @@ typedef struct
+      * bottom, by nv_pma_from_top_skip_t
+      */
+     NvU64 from_top_skip[NV_PMA_FROM_TOP_SKIP_COUNT];
++    /* small allocations and nv_pma_small_best_fit, by nv_pma_best_fit_event_t */
++    NvU64 best_fit[NV_PMA_BEST_FIT_EVENT_COUNT];
+ } nv_pma_contig_fail_t;
+ 
+ typedef enum
+@@ -320,6 +338,9 @@ typedef struct
+     NvU32 scrub_calls;
+     /* placed from the top of the region (nv_pma_large_from_top) */
+     NvBool from_top;
++    /* small, to be placed by best fit (nv_pma_small_best_fit), and whether it was */
++    NvBool best_fit;
++    NvBool best_fit_used;
+ } nv_pma_alloc_trace_t;
+ 
+ /*
+@@ -392,6 +413,16 @@ void NV_API_CALL os_pma_from_top_event(NvBool failed);
+ /* Count one large contiguous allocation left at the bottom, and why. */
+ void NV_API_CALL os_pma_from_top_skip_event(NvU32 reason);
+ 
++/*
++ * Whether an allocation of bytes, below nv_pma_large_threshold_kb, is placed
++ * in the smallest free run it fits in: the module parameter
++ * nv_pma_small_best_fit.
++ */
++NvBool NV_API_CALL os_pma_small_best_fit(NvU64 bytes);
++
++/* Count one small allocation by nv_pma_best_fit_event_t. */
++void NV_API_CALL os_pma_best_fit_event(NvU32 event);
++
+ /*
+  * Add one PMA allocation to the latency histograms: its trace, its whole
+  * time and whether it succeeded (otherwise it failed for lack of memory).
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index f65b1936..8894147e 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -732,6 +732,9 @@ nv_procfs_read_pma_contig_fail(
+     seq_printf(s, "from_top_skip_persist %llu\n", st.from_top_skip[NV_PMA_FROM_TOP_SKIP_PERSIST]);
+     seq_printf(s, "from_top_skip_partial %llu\n", st.from_top_skip[NV_PMA_FROM_TOP_SKIP_PARTIAL]);
+     seq_printf(s, "from_top_skip_placement %llu\n", st.from_top_skip[NV_PMA_FROM_TOP_SKIP_PLACEMENT]);
++    seq_printf(s, "small_best_fit %llu\n", st.best_fit[NV_PMA_BEST_FIT_PLACED]);
++    seq_printf(s, "small_best_fit_fallback %llu\n", st.best_fit[NV_PMA_BEST_FIT_FALLBACK]);
++    seq_printf(s, "small_best_fit_skip %llu\n", st.best_fit[NV_PMA_BEST_FIT_SKIP]);
+ 
+     return 0;
+ }
+diff --git a/kernel-open/nvidia/os-interface.c b/kernel-open/nvidia/os-interface.c
+index 28c06eed..162e616b 100644
+--- a/kernel-open/nvidia/os-interface.c
++++ b/kernel-open/nvidia/os-interface.c
+@@ -1604,6 +1604,30 @@ void NV_API_CALL os_pma_from_top_skip_event(NvU32 reason)
+         atomic64_inc(&nv_pma_from_top_skip[reason]);
+ }
+ 
++//
++// Placement of the small allocations, below nv_pma_large_threshold_kb, in
++// the smallest free run they fit in, to keep them out of the long runs the
++// large ones need. Off by default; it can be changed at run time.
++//
++static int nv_pma_small_best_fit = 0;
++module_param(nv_pma_small_best_fit, int, 0644);
++MODULE_PARM_DESC(nv_pma_small_best_fit,
++                 "Place video memory allocations below nv_pma_large_threshold_kb in the smallest free run they fit in (1 = on; 0 = off, default)");
++
++static atomic64_t nv_pma_best_fit[NV_PMA_BEST_FIT_EVENT_COUNT];
++
++NvBool NV_API_CALL os_pma_small_best_fit(NvU64 bytes)
++{
++    return (READ_ONCE(nv_pma_small_best_fit) != 0) &&
++           (bytes < ((NvU64)READ_ONCE(nv_pma_large_threshold_kb) << 10));
++}
++
++void NV_API_CALL os_pma_best_fit_event(NvU32 event)
++{
++    if (event < NV_PMA_BEST_FIT_EVENT_COUNT)
++        atomic64_inc(&nv_pma_best_fit[event]);
++}
++
+ static atomic64_t nv_pma_cf_t_total[NV_PMA_CF_T_COUNT];
+ static atomic64_t nv_pma_cf_t_max[NV_PMA_CF_T_COUNT];
+ static atomic64_t nv_pma_cf_t_last[NV_PMA_CF_T_COUNT];
+@@ -1745,6 +1769,8 @@ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats)
+     stats->from_top_fail     = atomic64_read(&nv_pma_from_top_fail);
+     for (i = 0; i < NV_PMA_FROM_TOP_SKIP_COUNT; i++)
+         stats->from_top_skip[i] = atomic64_read(&nv_pma_from_top_skip[i]);
++    for (i = 0; i < NV_PMA_BEST_FIT_EVENT_COUNT; i++)
++        stats->best_fit[i] = atomic64_read(&nv_pma_best_fit[i]);
+     stats->in_flight_total   = atomic64_read(&nv_pma_cf_in_flight_total);
+     stats->in_flight_max     = atomic64_read(&nv_pma_cf_in_flight_max);
+     stats->last_lock_wait_ns = atomic64_read(&nv_pma_cf_t_last[NV_PMA_CF_T_LOCK_WAIT]);
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index 8f3f8cf7..d5591863 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -150,6 +150,22 @@ typedef enum
+     NV_PMA_FROM_TOP_SKIP_COUNT
+ } nv_pma_from_top_skip_t;
+ 
++/*
++ * Small allocations and nv_pma_small_best_fit: placed in the smallest free
++ * runs they fit in, placed by the first fit instead (too few free pages
++ * for best fit, or none at all: the allocation failed or took evictable
++ * pages) or left to a placement of their own (a direction, an address
++ * range, a region, a minimum speed, localized or protected memory, the
++ * blacklist off).
++ */
++typedef enum
++{
++    NV_PMA_BEST_FIT_PLACED = 0,
++    NV_PMA_BEST_FIT_FALLBACK,
++    NV_PMA_BEST_FIT_SKIP,
++    NV_PMA_BEST_FIT_EVENT_COUNT
++} nv_pma_best_fit_event_t;
++
+ /*
+  * Details of the failed contiguous PMA allocations, read by
+  * /proc/driver/nvidia/pma_contig_fail. The last_* fields of one failure are
+@@ -276,6 +292,8 @@ typedef struct
+      * bottom, by nv_pma_from_top_skip_t
+      */
+     NvU64 from_top_skip[NV_PMA_FROM_TOP_SKIP_COUNT];
++    /* small allocations and nv_pma_small_best_fit, by nv_pma_best_fit_event_t */
++    NvU64 best_fit[NV_PMA_BEST_FIT_EVENT_COUNT];
+ } nv_pma_contig_fail_t;
+ 
+ typedef enum
+@@ -320,6 +338,9 @@ typedef struct
+     NvU32 scrub_calls;
+     /* placed from the top of the region (nv_pma_large_from_top) */
+     NvBool from_top;
++    /* small, to be placed by best fit (nv_pma_small_best_fit), and whether it was */
++    NvBool best_fit;
++    NvBool best_fit_used;
+ } nv_pma_alloc_trace_t;
+ 
+ /*
+@@ -392,6 +413,16 @@ void NV_API_CALL os_pma_from_top_event(NvBool failed);
+ /* Count one large contiguous allocation left at the bottom, and why. */
+ void NV_API_CALL os_pma_from_top_skip_event(NvU32 reason);
+ 
++/*
++ * Whether an allocation of bytes, below nv_pma_large_threshold_kb, is placed
++ * in the smallest free run it fits in: the module parameter
++ * nv_pma_small_best_fit.
++ */
++NvBool NV_API_CALL os_pma_small_best_fit(NvU64 bytes);
++
++/* Count one small allocation by nv_pma_best_fit_event_t. */
++void NV_API_CALL os_pma_best_fit_event(NvU32 event);
++
+ /*
+  * Add one PMA allocation to the latency histograms: its trace, its whole
+  * time and whether it succeeded (otherwise it failed for lack of memory).
+diff --git a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
+index ef2e1421..a23c38d3 100644
+--- a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
++++ b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
+@@ -58,6 +58,8 @@ typedef struct pma_regmap
+     NvBool bProtected;                /* The memory segment tracked by this regmap is protected (VPR/CPR) */
+     volatile NvU64 *pFreeGeneration;  /* Bumped when frames may have become available, NULL if unused */
+     NvU32 scanIgnoreMask;             /* Map planes the contiguous scan treats as clear, see below */
++    NvBool bScanBestFit;              /* Place the next scan in the smallest free run, see below */
++    NvBool bScanUsedBestFit;          /* The last scan placed its pages that way */
+ } PMA_REGMAP;
+ 
+ void pmaRegmapPrint(PMA_REGMAP *pMap);
+@@ -78,6 +80,20 @@ void pmaRegmapSetFreeGeneration(void *pMap, volatile NvU64 *pFreeGeneration);
+  */
+ void pmaRegmapSetScanIgnoreMask(void *pMap, NvU32 mask);
+ 
++/*!
++ * @brief Makes the scans of the regmap place the pages of an allocation in
++ * the smallest free runs they fit in (best fit) instead of the first ones
++ * from the bottom, for the free pages only: the pass that looks at
++ * evictable pages keeps the first fit, and so do reverse and localized
++ * scans. Like the first fit, it leaves out the blocks that are localized
++ * (LOCALIZATION_STATE_IS_LOCALIZED). Whether pages are found does not
++ * change, only which. Set and reset it under the PMA lock around the
++ * scan it is meant for, like the ignore mask. Whether the last scan placed
++ * its pages that way is read with pmaRegmapScanUsedBestFit().
++ */
++void pmaRegmapSetScanBestFit(void *pMap, NvBool bBestFit);
++NvBool pmaRegmapScanUsedBestFit(void *pMap);
++
+ void pmaRegmapCopyPlanes(PMA_REGMAP *pMap, NvU64 firstFrame, NvU64 numFrames,
+                          NvU64 *pBuf, NvU64 planeWords);
+ 
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+index 7c1a12f7..ecec8a7f 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+@@ -824,6 +824,7 @@ _pmaAllocatePages
+     NvBool bPredicted = NV_FALSE;
+     NvBool bScrubNoRun = NV_FALSE;
+     NvBool bNegCache = NV_FALSE;
++    NvBool bBestFit = NV_FALSE;
+ 
+     if (pPma == NULL || pPages == NULL || allocationCount == 0
+         || (pageSize != _PMA_64KB && pageSize != _PMA_128KB && pageSize != _PMA_2MB && pageSize != _PMA_512MB)
+@@ -911,6 +912,33 @@ _pmaAllocatePages
+         }
+     }
+ 
++    //
++    // The small allocations, below nv_pma_large_threshold_kb, can be placed
++    // in the smallest free runs they fit in (nv_pma_small_best_fit), so that
++    // they fill the holes the others left and keep the long runs whole.
++    // Allocations that ask for a direction, an address range, a region, a
++    // speed, localized or protected memory or the blacklist off keep their
++    // placement, and so does the NUMA path above. Best fit looks at the same
++    // frames as the first fit: a run, or enough pages, exists for both or
++    // for neither, so the negative cache and the check before the scrubber
++    // wait stay valid; only the free pages are placed that way, the pass
++    // that looks at evictable pages keeps the first fit.
++    //
++    if (!reverseFlag && os_pma_small_best_fit((NvU64)allocationCount * pageSize))
++    {
++        if (rangeFlag || localizedFlag || blacklistOffFlag ||
++            (flags & (PMA_ALLOCATE_SPECIFY_REGION_ID | PMA_ALLOCATE_SPECIFY_MINIMUM_SPEED |
++                      PMA_ALLOCATE_PROTECTED_REGION)))
++        {
++            os_pma_best_fit_event(NV_PMA_BEST_FIT_SKIP);
++        }
++        else
++        {
++            bBestFit = NV_TRUE;
++            pTrace->best_fit = NV_TRUE;
++        }
++    }
++
+     //
+     // Scrub on free is enabled for this allocation request if the feature is enabled and the
+     // caller does not want to skip scrubber.
+@@ -1171,8 +1199,14 @@ pmaAllocatePages_retry:
+         NV_ASSERT(numPagesLeftToAllocate > 0);
+ 
+         numPagesAllocatedThisTime = 0;
++        pmaRegmapSetScanBestFit(pMap, bBestFit);
+         status = (*useFunc)(pMap, addrBase, rangeStart, rangeEnd, numPagesLeftToAllocate,
+             curPages, pageSize, alignment, localizedFlag, localizedUgpuNum, &numPagesAllocatedThisTime, !tryEvict, reverseFlag);
++        if (bBestFit)
++        {
++            pTrace->best_fit_used = (status == NV_OK) && pmaRegmapScanUsedBestFit(pMap);
++            pmaRegmapSetScanBestFit(pMap, NV_FALSE);
++        }
+ 
+         NV_ASSERT(numPagesAllocatedThisTime <= numPagesLeftToAllocate);
+ 
+@@ -1793,6 +1827,9 @@ pmaAllocatePages
+     os_pma_alloc_latency(&trace, failNs, status == NV_OK);
+     if (trace.from_top)
+         os_pma_from_top_event(status != NV_OK);
++    if (trace.best_fit)
++        os_pma_best_fit_event(trace.best_fit_used ? NV_PMA_BEST_FIT_PLACED :
++                                                    NV_PMA_BEST_FIT_FALLBACK);
+ 
+     if (status == NV_OK)
+         return status;
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+index c9a44da2..ec76f2e1 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+@@ -219,6 +219,250 @@ static NvU64 alignDownToMod(NvU64 frame, NvU64 alignment, NvU64 mod)
+     return ((frame - mod) & ~(alignment - 1ll)) + mod;
+ }
+ 
++//
++// Best fit: the frames of word w of the map within a localized block
++// (LOCALIZATION_STATE_IS_LOCALIZED), one bit per frame. The first fit skips
++// those blocks for allocations that are not localized, and so does best fit
++// by counting their frames as used. A block covers more frames than a word,
++// so a word touches at most two of them.
++//
++static NvU64
++_bestFitLocalizedWord(PMA_REGMAP *pRegmap, NvU64 w)
++{
++    NvU64 base  = pRegmap->localizedFrameBase;
++    NvU64 end   = base + pRegmap->localizedFrameCount;
++    NvU64 first = w << FRAME_TO_U64_SHIFT;
++    NvU64 last  = first + FRAME_TO_U64_SIZE - 1;
++    NvU64 mask  = 0;
++    NvU64 f;
++
++    if ((pRegmap->localizedFrameCount == 0) || (last < base) || (first >= end))
++        return 0;
++
++    for (f = NV_MAX(first, base); f <= last && f < end;
++         f = base + (PAGE_LOCAL_MAPIDX(f, base) + 1) * PMA_LOCALIZED_MEMORY_RESERVE_FRAMES)
++    {
++        NvU64 blockEnd = NV_MIN(base + (PAGE_LOCAL_MAPIDX(f, base) + 1) *
++                                PMA_LOCALIZED_MEMORY_RESERVE_FRAMES, end);
++        NvU64 bits;
++
++        if (!(pRegmap->localizationState[PAGE_LOCAL_MAPIDX(f, base)].status &
++              LOCALIZATION_STATE_IS_LOCALIZED))
++            continue;
++
++        // frames [f, min(blockEnd, last + 1)) of the word
++        bits = NV_U64_MAX << (f - first);
++        if (blockEnd <= last)
++            bits &= NV_U64_MAX >> (FRAME_TO_U64_SIZE - (blockEnd - first));
++        mask |= bits;
++    }
++    return mask;
++}
++
++//
++// Best fit: the frames of word w of the map that are in use in any plane the
++// scan looks at (all but scanIgnoreMask), or in a localized block, one bit
++// per frame.
++//
++static NV_FORCEINLINE NvU64
++_bestFitUsedWord(PMA_REGMAP *pRegmap, NvU64 w)
++{
++    NvU64 used = _bestFitLocalizedWord(pRegmap, w);
++    NvU32 i;
++
++    for (i = 0; i < PMA_BITS_PER_PAGE; i++)
++    {
++        if (!(pRegmap->scanIgnoreMask & NVBIT(i)))
++            used |= pRegmap->map[i][w];
++    }
++    return used;
++}
++
++//
++// Best fit: the next run of free frames at or after *pPos and up to
++// localEnd: [*pStart, *pEnd), with *pPos moved to its end. NV_FALSE if there
++// is none.
++//
++static NvBool
++_bestFitNextRun
++(
++    PMA_REGMAP *pRegmap,
++    NvU64      *pPos,
++    NvU64       localEnd,
++    NvU64      *pStart,
++    NvU64      *pEnd
++)
++{
++    NvU64 frame = *pPos;
++    NvU64 w, free, used;
++
++    if (frame > localEnd)
++        return NV_FALSE;
++
++    // First free frame
++    w = PAGE_MAPIDX(frame);
++    free = ~_bestFitUsedWord(pRegmap, w) & (NV_U64_MAX << PAGE_BITIDX(frame));
++    while (free == 0)
++    {
++        w++;
++        if ((w << FRAME_TO_U64_SHIFT) > localEnd)
++            return NV_FALSE;
++        free = ~_bestFitUsedWord(pRegmap, w);
++    }
++    frame = (w << FRAME_TO_U64_SHIFT) + portUtilCountTrailingZeros64(free);
++    if (frame > localEnd)
++        return NV_FALSE;
++    *pStart = frame;
++
++    // First frame in use after it, or the end of the range
++    used = _bestFitUsedWord(pRegmap, w) & (NV_U64_MAX << PAGE_BITIDX(frame));
++    while (used == 0)
++    {
++        w++;
++        if ((w << FRAME_TO_U64_SHIFT) > localEnd)
++            break;
++        used = _bestFitUsedWord(pRegmap, w);
++    }
++    frame = (used == 0) ? (localEnd + 1) :
++            NV_MIN((w << FRAME_TO_U64_SHIFT) + portUtilCountTrailingZeros64(used), localEnd + 1);
++    *pEnd = frame;
++    *pPos = frame;
++    return NV_TRUE;
++}
++
++//
++// Best fit for a contiguous allocation: the aligned start in the smallest
++// free run that holds numFrames, the lowest of equal ones, or -1. One pass
++// over the map of the range, ended early by a run of exactly numFrames.
++//
++static NvS64
++_scanContiguousBestFit
++(
++    PMA_REGMAP *pRegmap,
++    NvU64 numFrames,
++    NvU64 localStart,
++    NvU64 localEnd,
++    NvU64 frameAlignment,
++    NvU64 frameAlignmentPadding
++)
++{
++    NvU64 pos = localStart, start, end, bestLen = NV_U64_MAX;
++    NvS64 best = -1;
++
++    while (_bestFitNextRun(pRegmap, &pos, localEnd, &start, &end))
++    {
++        NvU64 aligned = alignUpToMod(start, frameAlignment, frameAlignmentPadding);
++
++        if ((aligned < end) && (end - aligned >= numFrames) && (end - start < bestLen))
++        {
++            bestLen = end - start;
++            best = (NvS64)aligned;
++            if (bestLen == numFrames)
++                break;
++        }
++    }
++    return best;
++}
++
++//
++// Best fit for a discontiguous allocation: numPages free pages of
++// framesPerPage frames, taken from the smallest free runs first. The first
++// pass counts the pages the runs hold by the length of the run (in pages,
++// runs of PMA_BEST_FIT_BUCKETS pages and more together), the second takes
++// all pages of the runs shorter than the length that completes the count
++// and as many as still needed of those of that length, lowest first; for
++// the longest runs it takes the smallest one first. Returns the number of
++// pages found, numPages or 0 (too few free pages: the caller falls back to
++// the first fit, which also looks at evictable pages).
++//
++#define PMA_BEST_FIT_BUCKETS 64
++
++static NvU64
++_scanDiscontiguousBestFit
++(
++    PMA_REGMAP *pRegmap,
++    NvU64 numPages,
++    NvU64 framesPerPage,
++    NvU64 localStart,
++    NvU64 localEnd,
++    NvU64 frameAlignment,
++    NvU64 frameAlignmentPadding,
++    NvU64 *pPages
++)
++{
++    NvU64 hist[PMA_BEST_FIT_BUCKETS + 1];
++    NvU64 pos, start, end, aligned, pages, sum = 0, quota, found = 0;
++    NvU64 bigStart = 0, bigEnd = 0, bigLen = NV_U64_MAX;
++    NvU32 b, limit;
++
++    portMemSet(hist, 0, sizeof(hist));
++
++    pos = localStart;
++    while (_bestFitNextRun(pRegmap, &pos, localEnd, &start, &end))
++    {
++        aligned = alignUpToMod(start, frameAlignment, frameAlignmentPadding);
++        if ((aligned >= end) || (end - aligned < framesPerPage))
++            continue;
++        pages = (end - aligned) / framesPerPage;
++        b = (NvU32)NV_MIN(pages, (NvU64)PMA_BEST_FIT_BUCKETS);
++        hist[b] += pages;
++        if ((b == PMA_BEST_FIT_BUCKETS) && (end - start < bigLen))
++        {
++            bigLen = end - start;
++            bigStart = aligned;
++            bigEnd = end;
++        }
++    }
++
++    for (limit = 1; limit <= PMA_BEST_FIT_BUCKETS; limit++)
++    {
++        if (sum + hist[limit] >= numPages)
++            break;
++        sum += hist[limit];
++    }
++    if (limit > PMA_BEST_FIT_BUCKETS)
++        return 0;
++
++    // Pages still needed from the runs of length limit
++    quota = numPages - sum;
++
++    // The longest runs: the smallest of them first
++    if ((limit == PMA_BEST_FIT_BUCKETS) && (bigLen != NV_U64_MAX))
++    {
++        for (aligned = bigStart; (quota != 0) && (aligned + framesPerPage <= bigEnd); aligned += framesPerPage)
++        {
++            pPages[found++] = aligned;
++            quota--;
++        }
++    }
++
++    pos = localStart;
++    while ((found < numPages) && _bestFitNextRun(pRegmap, &pos, localEnd, &start, &end))
++    {
++        aligned = alignUpToMod(start, frameAlignment, frameAlignmentPadding);
++        if ((aligned >= end) || (end - aligned < framesPerPage))
++            continue;
++        pages = (end - aligned) / framesPerPage;
++        b = (NvU32)NV_MIN(pages, (NvU64)PMA_BEST_FIT_BUCKETS);
++        if (b > limit)
++            continue;
++        if ((b == limit) && (limit == PMA_BEST_FIT_BUCKETS) && (aligned == bigStart))
++            continue;
++        for (; (aligned + framesPerPage <= end) && (found < numPages); aligned += framesPerPage)
++        {
++            if (b == limit)
++            {
++                if (quota == 0)
++                    break;
++                quota--;
++            }
++            pPages[found++] = aligned;
++        }
++    }
++
++    return (found == numPages) ? numPages : 0;
++}
++
+ //
+ // Check whether the specified frame range is available completely for eviction
+ //
+@@ -426,6 +670,25 @@ pmaRegmapSetScanIgnoreMask
+     ((PMA_REGMAP *)pMap)->scanIgnoreMask = mask;
+ }
+ 
++void
++pmaRegmapSetScanBestFit
++(
++    void   *pMap,
++    NvBool  bBestFit
++)
++{
++    ((PMA_REGMAP *)pMap)->bScanBestFit = bBestFit;
++}
++
++NvBool
++pmaRegmapScanUsedBestFit
++(
++    void *pMap
++)
++{
++    return ((PMA_REGMAP *)pMap)->bScanUsedBestFit;
++}
++
+ void *
+ pmaRegmapInit
+ (
+@@ -2076,7 +2339,16 @@ pmaRegmapScanContiguous
+         localEnd = NV_MIN(localEnd, localizedFrameBase + localizedFrameCount - 1);
+     }
+ 
+-    if (!bReverseAlloc)
++    pRegmap->bScanUsedBestFit = NV_FALSE;
++
++    if (pRegmap->bScanBestFit && !bReverseAlloc && !bLocalizedAlloc)
++    {
++        // Same frames and planes as the first fit: a run exists for both or neither
++        frameFound = _scanContiguousBestFit(pRegmap, numFrames, localStart, localEnd,
++                                            frameAlignment, frameAlignmentPadding);
++        pRegmap->bScanUsedBestFit = (frameFound >= 0);
++    }
++    else if (!bReverseAlloc)
+     {
+         frameFound = _scanContiguousSearchLoop(pRegmap, numFrames, localStart, localEnd,
+                                                frameAlignment, frameAlignmentPadding,
+@@ -2212,6 +2484,26 @@ pmaRegmapScanDiscontiguous
+         localEnd = NV_MIN(localEnd, localizedFrameBase + localizedFrameCount - 1);
+     }
+ 
++    pRegmap->bScanUsedBestFit = NV_FALSE;
++
++    //
++    // Best fit looks at free pages only; with too few of them the first fit
++    // below also collects the evictable ones.
++    //
++    if (pRegmap->bScanBestFit && !bReverseAlloc && !bLocalizedAlloc)
++    {
++        freeFound = _scanDiscontiguousBestFit(pRegmap, numPages, framesPerPage,
++            localStart, localEnd, frameAlignment, frameAlignmentPadding, freeList);
++        if (freeFound == numPages)
++        {
++            pRegmap->bScanUsedBestFit = NV_TRUE;
++            *numPagesAlloc = numPages;
++            totalFound = numPages;
++            goto alignAndReturn;
++        }
++        freeFound = 0;
++    }
++
+     //
+     // Do the actual scanning here. The scanning functions return free pages at the beginning of
+     // the array, and evictable pages in reverse order at the end of the array

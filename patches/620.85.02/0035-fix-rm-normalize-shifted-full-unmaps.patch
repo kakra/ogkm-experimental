@@ -1,0 +1,244 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:48:57 +0000
+Subject: [PATCH] fix(rm): normalize shifted full unmaps
+
+Based on yzhelezko: NVIDIA/open-gpu-kernel-modules PR 1706
+Upstream: b2a69ad453d7a7e91e2ee01de9cbde8e4790d3c1
+
+Reuse the common helpers from NVIDIA/open-gpu-kernel-modules PR 1705.
+---
+ src/nvidia/inc/kernel/rmapi/rmapi_specific.h |  21 +++
+ src/nvidia/src/kernel/mem_mgr/virtual_mem.c  | 131 +++++++++++++++++++
+ src/nvidia/src/kernel/rmapi/mapping.c        |  39 ++++++
+ 3 files changed, 191 insertions(+)
+
+diff --git a/src/nvidia/inc/kernel/rmapi/rmapi_specific.h b/src/nvidia/inc/kernel/rmapi/rmapi_specific.h
+index b8e11df0..8e821713 100644
+--- a/src/nvidia/inc/kernel/rmapi/rmapi_specific.h
++++ b/src/nvidia/inc/kernel/rmapi/rmapi_specific.h
+@@ -80,4 +80,25 @@ NvBool virtmemAlignPartialUnmapRange(RsResource *pMapperResource,
+                                      NvU64 *pDmaOffset,
+                                      NvU64 *pUnmapSize);
+ 
++/**
++ * Normalize a full-VirtualMemory unmap whose start address was shifted forward
++ * by a sub-big-page offset (< vaspaceBigPageSize), causing
++ * [unmapDmaOffset, unmapDmaOffset + unmapSize) to overshoot the VirtualMemory
++ * allocation by the same delta.
++ *
++ * @param[in]    pMapperResource   Mapper resource (expected to be VirtualMemory)
++ * @param[in]    pMappableResource Mappable resource being unmapped (optional)
++ * @param[in]    hDevice           Broadcast device handle (or NV01_NULL_OBJECT)
++ * @param[inout] pUnmapDmaOffset   Start VA of the unmap request
++ * @param[in]    unmapSize         Size of the unmap request
++ *
++ * @return NV_TRUE if *pUnmapDmaOffset was normalized to the allocation base,
++ *         NV_FALSE otherwise.
++ */
++NvBool virtmemNormalizeShiftedFullUnmap(RsResource *pMapperResource,
++                                        RsResource *pMappableResource,
++                                        NvHandle hDevice,
++                                        NvU64 *pUnmapDmaOffset,
++                                        NvU64 unmapSize);
++
+ #endif // _RMAPI_SPECIFIC_H
+diff --git a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+index c869b60c..9c5a7509 100644
+--- a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+@@ -2026,6 +2026,137 @@ virtmemAlignPartialUnmapRange
+                                      mapLo, mapSize, pDmaOffset, pUnmapSize);
+ }
+ 
++/*!
++ * @brief Normalize a full-VirtualMemory unmap whose start address was shifted
++ *        forward by a sub-big-page offset (< vaspaceBigPageSize), causing
++ *        [unmapDmaOffset, unmapDmaOffset + unmapSize) to overshoot the end of
++ *        the VirtualMemory allocation by the exact same delta.
++ */
++NvBool
++virtmemNormalizeShiftedFullUnmap
++(
++    RsResource *pMapperResource,
++    RsResource *pMappableResource,
++    NvHandle    hDevice,
++    NvU64      *pUnmapDmaOffset,
++    NvU64       unmapSize
++)
++{
++    VirtualMemory        *pVirtualMemory;
++    Memory               *pVmMemory;
++    RsClient             *pClient;
++    OBJVASPACE           *pVas = NULL;
++    OBJGVASPACE          *pGVas;
++    CLI_DMA_MAPPING_INFO *pDmaMappingInfo;
++    NV_ADDRESS_SPACE      addrSpace;
++    NvHandle              hLookupDevice = hDevice;
++    NvU64                 vaStart = 0ULL;
++    NvU64                 vaSize  = 0ULL;
++    NvU64                 reqLo;
++    NvU64                 reqEnd  = 0ULL;
++    NvU64                 bigPageSize;
++    NvU64                 shift;
++
++    if ((pMapperResource == NULL) || (pUnmapDmaOffset == NULL))
++        return NV_FALSE;
++
++    pVirtualMemory = dynamicCast(pMapperResource, VirtualMemory);
++    if ((pVirtualMemory == NULL) || !pVirtualMemory->bReserveVaOnAlloc ||
++        (RES_GET_REF(pVirtualMemory) == NULL))
++    {
++        return NV_FALSE;
++    }
++
++    pVmMemory = staticCast(pVirtualMemory, Memory);
++    if (pVmMemory->pMemDesc == NULL)
++        return NV_FALSE;
++
++    //
++    // On legacy/heavy vGPU without split VAS management, the host owns the
++    // real VASpace and receives unmap RPCs directly.
++    //
++    if (_virtmemUsesHostManagedVas(pVirtualMemory))
++        return NV_FALSE;
++
++    virtmemGetAddressAndSize(pVirtualMemory, &vaStart, &vaSize);
++    reqLo = *pUnmapDmaOffset;
++    if ((vaSize == 0ULL) || (unmapSize != vaSize) || (reqLo <= vaStart) ||
++        !portSafeAddU64(reqLo, unmapSize, &reqEnd))
++    {
++        return NV_FALSE;
++    }
++
++    pDmaMappingInfo = intermapGetDmaMapping(pVirtualMemory, vaStart);
++    if ((pDmaMappingInfo == NULL) || (pDmaMappingInfo->pMemDesc == NULL) ||
++        (pDmaMappingInfo->DmaOffset != vaStart) ||
++        (pDmaMappingInfo->pMemDesc->Size != vaSize))
++    {
++        return NV_FALSE;
++    }
++
++    if (_virtmemMappingForbidsPartialUnmap(pVirtualMemory, pMappableResource, pDmaMappingInfo))
++        return NV_FALSE;
++
++    addrSpace = memdescGetAddressSpace(pDmaMappingInfo->pMemDesc);
++    if (!FLD_TEST_DRF(OS46, _FLAGS, _P2P_ENABLE, _NONE, pDmaMappingInfo->Flags) ||
++        ((addrSpace != ADDR_SYSMEM) && (addrSpace != ADDR_FBMEM)))
++    {
++        return NV_FALSE;
++    }
++
++    pClient = RES_GET_CLIENT(pVirtualMemory);
++    if (pClient == NULL)
++        return NV_FALSE;
++
++    if (hLookupDevice == NV01_NULL_OBJECT)
++    {
++        if ((pVmMemory->pDevice == NULL) || (RES_GET_REF(pVmMemory->pDevice) == NULL))
++            return NV_FALSE;
++        hLookupDevice = RES_GET_HANDLE(pVmMemory->pDevice);
++    }
++
++    if ((vaspaceGetByHandleOrDeviceDefault(pClient,
++                                           hLookupDevice,
++                                           pVirtualMemory->hVASpace,
++                                           &pVas) != NV_OK) ||
++        (pVas == NULL))
++    {
++        return NV_FALSE;
++    }
++
++    pGVas = dynamicCast(pVas, OBJGVASPACE);
++    if ((pGVas == NULL) ||
++        ((vaspaceGetFlags(pVas) & (VASPACE_FLAGS_BAR | VASPACE_FLAGS_BAR_BAR1 |
++                                   VASPACE_FLAGS_BAR_BAR2 | VASPACE_FLAGS_BAR_IFB |
++                                   VASPACE_FLAGS_PERFMON | VASPACE_FLAGS_PMU |
++                                   VASPACE_FLAGS_SPARSIFIED | VASPACE_FLAGS_HDA |
++                                   VASPACE_FLAGS_FLA | VASPACE_FLAGS_HWPM |
++                                   VASPACE_FLAGS_ENABLE_FAULTING |
++                                   VASPACE_FLAGS_IS_EXTERNALLY_OWNED)) != 0U))
++    {
++        return NV_FALSE;
++    }
++
++    bigPageSize = gvaspaceGetBigPageSize(pGVas);
++    if ((bigPageSize <= RM_PAGE_SIZE) || !ONEBITSET(bigPageSize))
++        return NV_FALSE;
++
++    shift = reqLo - vaStart;
++    if ((shift >= bigPageSize) ||
++        !NV_IS_ALIGNED64(vaStart, bigPageSize) ||
++        !NV_IS_ALIGNED64(vaSize, bigPageSize))
++    {
++        return NV_FALSE;
++    }
++
++    NV_PRINTF(LEVEL_INFO,
++              "Normalized shifted full VirtualMemory unmap 0x%llx -> 0x%llx (size=0x%llx, shift=0x%llx, bigPageSize=0x%llx)\n",
++              reqLo, vaStart, vaSize, shift, bigPageSize);
++
++    *pUnmapDmaOffset = vaStart;
++    return NV_TRUE;
++}
++
+ /*!
+  * @brief return address and size of a VirtualMemory object
+  */
+diff --git a/src/nvidia/src/kernel/rmapi/mapping.c b/src/nvidia/src/kernel/rmapi/mapping.c
+index 47d059ca..bbdef929 100644
+--- a/src/nvidia/src/kernel/rmapi/mapping.c
++++ b/src/nvidia/src/kernel/rmapi/mapping.c
+@@ -29,6 +29,7 @@
+ #include "class/cl0000.h" // NV01_NULL_OBJECT
+ 
+ #include "rmapi/rs_utils.h"
++#include "rmapi/rmapi_specific.h"
+ 
+ #include "entry_points.h"
+ #include "gpu_mgr/gpu_mgr.h"
+@@ -256,6 +257,44 @@ serverInterUnmap_Prologue
+ 
+     API_GPU_FULL_POWER_SANITY_CHECK(pGpu, NV_FALSE, NV_FALSE);
+ 
++    //
++    // Normalize full-VirtualMemory unmaps whose start address was shifted
++    // forward by a sub-big-page offset (< bigPageSize), overshooting the sole
++    // full-range mapping.  Quickly rejected for size == 0, multi-context or
++    // multi-mapping sparse allocations, full unmaps, and valid in-bounds
++    // partial unmaps.
++    //
++    if ((pParams->size != 0ULL) &&
++        !pPrivate->bSubdeviceHandleProvided &&
++        (pCallContext->pResourceRef != NULL) &&
++        (pCallContext->pResourceRef->pResource != NULL) &&
++        (mapCount(&pCallContext->pResourceRef->interMappingContextMap) == 1))
++    {
++        RsInterMappingMap *pInterMappings =
++            mapFind(&pCallContext->pResourceRef->interMappingContextMap,
++                    pDeviceRef->hResource);
++        if ((pInterMappings != NULL) && (mapCount(pInterMappings) == 1))
++        {
++            RsInterMapping *pOnlyMapping = mapFindGEQ(pInterMappings, 0ULL);
++            if ((pOnlyMapping != NULL) &&
++                (pOnlyMapping->pMemDesc == NULL) &&
++                (pParams->size == pOnlyMapping->size) &&
++                (pParams->dmaOffset > pOnlyMapping->dmaOffset))
++            {
++                NvU64 normalizedOffset = pParams->dmaOffset;
++                if (virtmemNormalizeShiftedFullUnmap(pCallContext->pResourceRef->pResource,
++                                                     (pOnlyMapping->pMappableRef != NULL) ? pOnlyMapping->pMappableRef->pResource : NULL,
++                                                     pPrivate->hBroadcastDevice,
++                                                     &normalizedOffset,
++                                                     pParams->size) &&
++                    (normalizedOffset == pOnlyMapping->dmaOffset))
++                {
++                    pParams->dmaOffset = normalizedOffset;
++                }
++            }
++        }
++    }
++
+     return NV_OK;
+ }
+ 

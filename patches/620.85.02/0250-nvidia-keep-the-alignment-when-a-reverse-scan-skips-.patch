@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Fri, 1 Jan 2027 17:41:09 +0100
+Subject: [PATCH] nvidia: keep the alignment when a reverse scan skips
+ localized memory
+
+The contiguous scan from the top (_scanContiguousSearchLoopReverse())
+keeps the exclusive end of the run it looks at aligned to realAlign, so
+that the start of a run of numFrames is aligned to the requested
+alignment. When the run reaches into a localized region, the scan moves
+the end down to the region's boundary and starts over, without aligning
+it again: the boundary is aligned to the localized stride, but the end
+needs realAlign, which depends on the length. With a length that is not
+a multiple of the alignment, such as 4 MiB + 64 KiB at 128 KiB, the run
+found after the skip starts misaligned. The skip past a used frame
+aligns the end down again and checks the lower bound; do the same after
+the skip past a localized region.
+
+Only regions with localized memory reach this path; the forward scan
+and the discontiguous reverse scan are not affected (the start of a
+localized region is aligned for the forward scan, the pages of a
+discontiguous one are aligned by their size). The placement of large
+allocations from the top makes the reverse scan a common path.
+
+A host test places a run of 65 frames at an alignment of 2 frames from
+the top of a map whose upper localized region is localized, and checks
+that the start it returns is aligned. Built and host tested, not tested
+on a GPU with localized memory.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c    | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+index 424c8398..c9a44da2 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+@@ -1438,6 +1438,17 @@ loop_begin:
+                 return -1;
+ 
+ localized_free_found:
++                //
++                // The boundary of a localized region is aligned to the
++                // region's stride, but the end of a run has to be aligned
++                // to realAlign, which depends on its length: align it
++                // down again, as after a used frame below.
++                //
++                if (frameBaseIdx < realAlign)
++                {
++                    return -1;
++                }
++                frameBaseIdx = alignDownToMod(frameBaseIdx, frameAlignment, realAlign);
+                 goto loop_begin;
+             }
+ 

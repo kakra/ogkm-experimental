@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:48:58 +0000
+Subject: [PATCH] fix(rm): validate local partial unmap bounds
+
+Based on xander1421: NVIDIA/open-gpu-kernel-modules PR 1653
+Upstream: 7aacc06c1b46c1a1b644be43c069db7710aab853
+
+Keep outward alignment for eligible sub-page requests.
+---
+ src/nvidia/src/kernel/mem_mgr/virtual_mem.c | 18 ++++++++++++++++++
+ 1 file changed, 18 insertions(+)
+
+diff --git a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+index 67023dcf..d8b0ccb7 100644
+--- a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+@@ -1592,6 +1592,24 @@ virtmemUnmapFrom_IMPL
+     NvU64 unmapSize = pParams->size;
+     NvBool bPartialUnmap = dmaOffset != pDmaMappingInfo->DmaOffset || unmapSize != pDmaMappingInfo->pMemDesc->Size;
+ 
++    // ResServ has already clipped and aligned explicit requests, including
++    // resolving size zero to the full record. Check against the DMA record
++    // itself before computing any split lengths. Local NV01 frees the whole
++    // VA allocation and cannot represent a partial unmap.
++    if (bPartialUnmap && pParams->pbRetained != NULL &&
++        (!pMemory->bRpcAlloc || gpuIsSplitVasManagementServerClientRmEnabled(pGpu)))
++    {
++        NvU64 mappingEnd;
++        NvU64 unmapEnd;
++
++        NV_CHECK_OR_RETURN(LEVEL_ERROR,
++            pVirtualMemory->bReserveVaOnAlloc && unmapSize != 0 &&
++            dmaOffset >= pDmaMappingInfo->DmaOffset &&
++            portSafeAddU64(pDmaMappingInfo->DmaOffset, pDmaMappingInfo->pMemDesc->Size, &mappingEnd) &&
++            portSafeAddU64(dmaOffset, unmapSize, &unmapEnd) && unmapEnd <= mappingEnd,
++            NV_ERR_INVALID_ARGUMENT);
++    }
++
+     //
+     // ResServ has already split its records. If RM would choose a different
+     // range, abort before touching the page tables and let ResServ roll back.

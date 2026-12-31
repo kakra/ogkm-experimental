@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 31 Dec 2026 16:23:42 +0100
+Subject: [PATCH] nvidia: drain deferred mm accounting on exit
+
+nv_account_mm_free() queues the mmdrop() of a freed allocation's mm on a
+system workqueue, and the deferred page frees can queue more of it while
+the module unloads. Nothing waits for that work, so it can run after the
+module is gone.
+
+Give it a queue of its own, with WQ_MEM_RECLAIM because page frees under
+reclaim queue it, and destroy that queue after flushing the deferred
+frees on module exit. The queue is unbound: the work only drops a
+reference, and kernel 7.3 warns about queues that set neither WQ_PERCPU
+nor WQ_UNBOUND.
+
+Port of maseckt's 7b9105e8 ("fix(nvidia): drain deferred mm accounting
+on exit"), adapted to nv_percpu_wq, which this series uses in place of
+schedule_work() there.
+
+Co-authored-by: maseckt <138674313+maseckt@users.noreply.github.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-proto.h |  1 +
+ kernel-open/nvidia/nv-vm.c        |  2 +-
+ kernel-open/nvidia/nv.c           | 12 ++++++++++++
+ 3 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/kernel-open/common/inc/nv-proto.h b/kernel-open/common/inc/nv-proto.h
+index 24eeced0..f682e66a 100644
+--- a/kernel-open/common/inc/nv-proto.h
++++ b/kernel-open/common/inc/nv-proto.h
+@@ -61,6 +61,7 @@ NV_STATUS   nv_alloc_system_pages       (nv_state_t *, nv_alloc_t *);
+ void        nv_free_system_pages        (nv_alloc_t *);
+ int         nv_init_page_pools          (void);
+ void        nv_destroy_page_pools       (void);
++extern struct workqueue_struct *nv_account_mm_wq;
+ struct seq_file;
+ void        nv_show_sysmem              (struct seq_file *);
+ 
+diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
+index d6c5e892..cb421892 100644
+--- a/kernel-open/nvidia/nv-vm.c
++++ b/kernel-open/nvidia/nv-vm.c
+@@ -1376,7 +1376,7 @@ static void nv_account_mm_free(nv_linux_mm_free_work_t *mm_work)
+     atomic_long_add_return(-mm_work->num_pages, &mm_work->mm->rss_stat.count[MM_SHMEMPAGES]);
+ #endif
+ 
+-    queue_work(nv_percpu_wq, &mm_work->task);
++    queue_work(nv_account_mm_wq, &mm_work->task);
+ }
+ 
+ void
+diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
+index f6d4b45c..f720c030 100644
+--- a/kernel-open/nvidia/nv.c
++++ b/kernel-open/nvidia/nv.c
+@@ -553,9 +553,17 @@ static NvBool nv_defer_free_pages(nv_alloc_t *at)
+     return NV_TRUE;
+ }
+ 
++struct workqueue_struct *nv_account_mm_wq;
++
+ static void
+ nv_module_resources_exit(nv_stack_t *sp)
+ {
++    // RM shutdown can also release allocations. Drain producers before the
++    // accounting work they enqueue, including on module init failure.
++    flush_work(&nv_deferred_free_work);
++    destroy_workqueue(nv_account_mm_wq);
++    nv_account_mm_wq = NULL;
++
+     nv_kmem_cache_free_stack(sp);
+ 
+     NV_KMEM_CACHE_DESTROY(nvidia_p2p_page_t_cache);
+@@ -591,6 +599,10 @@ nv_module_resources_init(nv_stack_t **sp)
+         goto exit;
+     }
+ 
++    nv_account_mm_wq = alloc_workqueue("nv_account_mm", WQ_MEM_RECLAIM | WQ_UNBOUND, 0);
++    if (nv_account_mm_wq == NULL)
++        rc = -ENOMEM;
++
+ exit:
+     if (rc < 0)
+     {

@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: fazzi <faaris.ansari@proton.me>
+Date: Wed, 30 Dec 2026 20:15:36 +0000
+Subject: [PATCH] nvkms: reject BT.2020 flips in YUV420 or below 8 bpc
+
+---
+ kernel-open/common/inc/nvkms-kapi.h            | 4 ++++
+ src/nvidia-modeset/kapi/interface/nvkms-kapi.h | 4 ++++
+ src/nvidia-modeset/src/nvkms-flip.c            | 9 +++++++++
+ 3 files changed, 17 insertions(+)
+
+diff --git a/kernel-open/common/inc/nvkms-kapi.h b/kernel-open/common/inc/nvkms-kapi.h
+index 20cada6f..69ee3484 100644
+--- a/kernel-open/common/inc/nvkms-kapi.h
++++ b/kernel-open/common/inc/nvkms-kapi.h
+@@ -472,6 +472,10 @@ struct NvKmsKapiHeadModeSetConfig {
+      */
+     NvU32 colorBpc;
+ 
++    /*!
++     * Whether the head drives a DisplayPort connector. HDR metadata and
++     * colorimetry changes are flipped rather than modeset there.
++     */
+     NvBool isDisplayPort;
+ };
+ 
+diff --git a/src/nvidia-modeset/kapi/interface/nvkms-kapi.h b/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
+index 20cada6f..69ee3484 100644
+--- a/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
++++ b/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
+@@ -472,6 +472,10 @@ struct NvKmsKapiHeadModeSetConfig {
+      */
+     NvU32 colorBpc;
+ 
++    /*!
++     * Whether the head drives a DisplayPort connector. HDR metadata and
++     * colorimetry changes are flipped rather than modeset there.
++     */
+     NvBool isDisplayPort;
+ };
+ 
+diff --git a/src/nvidia-modeset/src/nvkms-flip.c b/src/nvidia-modeset/src/nvkms-flip.c
+index 47c86dac..598abf1f 100644
+--- a/src/nvidia-modeset/src/nvkms-flip.c
++++ b/src/nvidia-modeset/src/nvkms-flip.c
+@@ -245,6 +245,15 @@ static NvBool UpdateProposedFlipStateOneApiHead(
+             }
+         }
+ 
++        /* A later modeset would refuse these, leaving the display off */
++        if ((pProposedApiHead->hdr.dpyColor.colorimetry ==
++                NVKMS_OUTPUT_COLORIMETRY_BT2100) &&
++            ((pApiHeadState->timings.yuv420Mode != NV_YUV420_MODE_NONE) ||
++             (pProposedApiHead->hdr.dpyColor.bpc <
++                NV_KMS_DPY_ATTRIBUTE_CURRENT_COLOR_BPC_8))) {
++            return FALSE;
++        }
++
+         nvChooseColorRangeEvo(pDpyEvo->requestedColorRange,
+                               pProposedApiHead->hdr.dpyColor.format,
+                               pProposedApiHead->hdr.dpyColor.bpc,

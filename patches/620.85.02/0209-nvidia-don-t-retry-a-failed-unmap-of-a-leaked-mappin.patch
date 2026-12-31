@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Thu, 31 Dec 2026 23:47:34 +0100
+Subject: [PATCH] nvidia: don't retry a failed unmap of a leaked mapping
+ forever
+
+Freeing a VA block first unmaps the mappings that are still left in it, by
+taking the first mapping node until there is none. gvaspaceUnmap() returns
+void and gives up before it removes the node when it finds no VA block for
+the address or fails to look up the mapping. The loop then gets the same
+node again and never ends, with the RM locks held: the kernel log floods
+with the assertion and every other RM client hangs until a reboot.
+
+Stop when the mapping is still there after the unmap and log its range. The
+remaining mapping nodes leak. The page table entries of the block are still
+cleared when its page tables are released, right after the loop. How the
+mapping gets into that state isn't known; this only fixes the hang.
+
+Reported as upstream issue 1747 ("NULL != pMemBlock" at 70000 per second).
+Not reproduced here.
+
+[Kai: adapted to the free loop of "nvidia: take every mapping node out
+when freeing a GPU VA block", which already drops a node outside the
+block or with a failed unmap. The check stays as a last resort for a node
+that the loop fails to take out, a mapping tree that is broken. The page
+tables are released only for the page sizes in pageSizeLockMask, outside
+reserved ranges, and only if the walk context can be acquired, so
+entries of a leaked mapping may stay valid.]
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c b/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
+index d08b346c..d7dac15a 100644
+--- a/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
++++ b/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
+@@ -1405,6 +1405,19 @@ _gvaspaceInternalFree
+         }
+ 
+         btreeEnumStart(0, &pMapNode, pVASBlock->pMapTree);
++
++        //
++        // If the mapping is still there, trying again fails the same way
++        // forever with the RM locks held. Leak the remaining mapping nodes
++        // instead.
++        //
++        if ((NULL != pMapNode) && (pMapNode->keyStart == mapLo))
++        {
++            NV_PRINTF(LEVEL_ERROR,
++                      "Failed to unmap leaked mapping 0x%llx-0x%llx in VA block 0x%llx-0x%llx\n",
++                      mapLo, mapHi, pMemBlock->begin, pMemBlock->end);
++            break;
++        }
+     }
+ 
+     // Unpin page tables.

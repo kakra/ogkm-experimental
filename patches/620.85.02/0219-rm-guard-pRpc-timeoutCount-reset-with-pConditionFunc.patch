@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: HypoxanthineOvO <heyx2025@shanghaitech.edu.cn>
+Date: Thu, 31 Dec 2026 22:33:26 +0800
+Subject: [PATCH] rm: guard pRpc->timeoutCount reset with pConditionFunc ==
+ NULL
+
+`kgspRecvPoll_IMPL()` is shared by synchronous RPC polling
+(`_kgspRpcRecvPoll`, with `pConditionFunc == NULL`) and condition waits
+(`gpuRpcConditionWait_KERNEL`, with `pConditionFunc != NULL`). Condition
+waits such as `_kgspIsProcessorSuspended` and
+`_vgpuPluginTaskIsShutdownComplete` can return
+`NV_WARN_MORE_PROCESSING_REQUIRED` without receiving a GSP RPC reply.
+
+Only reset `pRpc->timeoutCount` when `pConditionFunc == NULL` so a
+condition callback cannot clear prior RPC timeouts without an actual
+synchronous RPC response.
+
+Signed-off-by: HypoxanthineOvO <heyx2025@shanghaitech.edu.cn>
+---
+ src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c b/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
+index b522014e..161e4555 100644
+--- a/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
++++ b/src/nvidia/src/kernel/gpu/gsp/kernel_gsp.c
+@@ -4030,7 +4030,10 @@ kgspRecvPoll_IMPL
+                     _kgspCheckSlowRpc(pGpu, pRpc);
+                 }
+                 rpcStatus = NV_OK;
+-                pRpc->timeoutCount = 0;
++                if (pConditionFunc == NULL)
++                {
++                    pRpc->timeoutCount = 0;
++                }
+                 goto done;
+             case NV_OK:
+                 // Check timeout and continue outer loop.

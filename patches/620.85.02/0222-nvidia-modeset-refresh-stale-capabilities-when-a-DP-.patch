@@ -1,0 +1,159 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: yhorian <16189630+yhorian@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 20:45:54 +0000
+Subject: [PATCH] nvidia-modeset: refresh stale capabilities when a DP sink is
+ re-detected
+
+The DP library stores a sink's DPCD revision when it creates the device
+object, and reuses the object when the same sink (same EDID and type) is
+detected again. A sink that is asleep when the driver loads can be read as
+DPCD 1.1, and that revision then stuck after it woke up and reported 1.4.
+nvDpyIsHDRCapable() needs 1.3, so every modeset with HDR was rejected until
+the monitor was power cycled.
+
+Take over the revision of the new detection if it is higher. The upstream
+patch also lowers it, but then a sink that is detected again while asleep
+would lose HDR in the same way. Revision 0.0, a dongle without DPCD access,
+is left alone.
+
+Other capabilities are kept for the lifetime of the device object too, and
+may have been read wrong at the same time. When the revision of an SST sink
+is raised, also read these again if they were found missing:
+
+- DSC, with FEC and the maximum uncompressed pixel rate that go with it.
+  Without it, modes that need DSC are not available.
+- MSA_TIMING_PAR_IGNORED, which decides whether the sink supports
+  Adaptive-Sync.
+- The Adaptive-Sync SDP and the VSC SDP colorimetry extension. The latter
+  is needed for YUV 4:2:0 modes.
+
+Capabilities that are present are not touched, as the active stream may use
+them. MST is left out: DSC also depends on the branch there, and discovery
+removes a device whose revision changed.
+
+The DPCD revision part is from upstream PR 1737, changed to only raise it.
+The rest is ours and a precaution, not seen going wrong on hardware.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/common/displayport/inc/dp_connectorimpl.h |  3 +
+ .../displayport/src/dp_connectorimpl.cpp      | 85 +++++++++++++++++++
+ 2 files changed, 88 insertions(+)
+
+diff --git a/src/common/displayport/inc/dp_connectorimpl.h b/src/common/displayport/inc/dp_connectorimpl.h
+index d0fa32a0..0156ce78 100644
+--- a/src/common/displayport/inc/dp_connectorimpl.h
++++ b/src/common/displayport/inc/dp_connectorimpl.h
+@@ -756,6 +756,9 @@ namespace DisplayPort
+         // Set Device DSC state based on current DSC state of all active devices on this connector
+         bool setDeviceDscState(Device * dev, bool bEnableDsc);
+ 
++        // Read capabilities again that the first detection of a device didn't find
++        void rereadMissingCaps(DeviceImpl * dev);
++
+         // Re-enable DSC on a device that rejoins an active stream after a sink reset
+         void restoreDscOnReappearedDevice(DeviceImpl * dev);
+ 
+diff --git a/src/common/displayport/src/dp_connectorimpl.cpp b/src/common/displayport/src/dp_connectorimpl.cpp
+index 637f6045..d23a62de 100644
+--- a/src/common/displayport/src/dp_connectorimpl.cpp
++++ b/src/common/displayport/src/dp_connectorimpl.cpp
+@@ -635,6 +635,31 @@ void ConnectorImpl::processNewDevice(const ProcessNewDeviceParams &params)
+ 
+     // Complete match, make sure its marked as plugged
+     existingDev->plugged = true;
++
++    //
++    // A sink that was asleep when it was first detected can report a lower
++    // DPCD revision than it supports (see the SINK_COUNT_ESI check in
++    // dp_configcaps.cpp). The device object is reused when the sink comes back,
++    // so take over the higher revision; otherwise checks such as
++    // nvDpyIsHDRCapable() see the low one until the sink is unplugged.
++    //
++    // Never lower it: the same sink can be detected again while it is asleep.
++    // Revision 0.0 marks a dongle without DPCD access, leave that alone too.
++    //
++    if ((existingDev->dpcdRevisionMajor != 0) &&
++        ((device.dpcdRevisionMajor > existingDev->dpcdRevisionMajor) ||
++         ((device.dpcdRevisionMajor == existingDev->dpcdRevisionMajor) &&
++          (device.dpcdRevisionMinor > existingDev->dpcdRevisionMinor))))
++    {
++        DP_PRINTF(DP_NOTICE, "DPCONN> DPCD revision of existing device updated: %u.%u -> %u.%u",
++                  existingDev->dpcdRevisionMajor, existingDev->dpcdRevisionMinor,
++                  device.dpcdRevisionMajor, device.dpcdRevisionMinor);
++        existingDev->dpcdRevisionMajor = device.dpcdRevisionMajor;
++        existingDev->dpcdRevisionMinor = device.dpcdRevisionMinor;
++
++        rereadMissingCaps(existingDev);
++    }
++
+     if (existingDev->isActive())
+     {
+         restoreDscOnReappearedDevice(existingDev);
+@@ -4179,6 +4204,66 @@ bool ConnectorImpl::setDeviceDscState(Device * dev, bool bEnableDsc)
+     return true;
+ }
+ 
++//
++// The first detection of this SST sink reported a lower DPCD revision than it
++// does now, so other capabilities read at the time may be wrong as well. Read
++// those again that are kept for the lifetime of the device object. Only what
++// was found missing is looked at: a capability that is present may be in use by
++// the active stream.
++//
++// Not for MST, where DSC also depends on the branch and discovery removes a
++// device whose revision changed.
++//
++void ConnectorImpl::rereadMissingCaps(DeviceImpl * dev)
++{
++    bool bGpuDscSupported = false;
++
++    if (dev->multistream || linkUseMultistream() || linkAwaitingTransition)
++    {
++        return;
++    }
++
++    // These are read again when they are needed next.
++    if (dev->bSdpExtCapable == False)
++    {
++        dev->bSdpExtCapable = Indeterminate;
++    }
++    if (dev->bAsyncSDPCapable == False)
++    {
++        dev->bAsyncSDPCapable = Indeterminate;
++    }
++    if (!dev->bIgnoreMsaCap)
++    {
++        dev->bIgnoreMsaCapCached = false;
++    }
++
++    // DSC and FEC are deliberately off in this case, see processNewDevice().
++    if (isInternalDpTunnelTbt3Downstream())
++    {
++        return;
++    }
++
++    // DSC needs FEC, and the DSC mode check uses the cached FEC support.
++    if (!dev->isFECSupported() && this->isFECSupported())
++    {
++        dev->getFECSupport();
++    }
++
++    main->getDscCaps(&bGpuDscSupported);
++    if (bGpuDscSupported && !dev->isDSCPossible() &&
++        !dev->processedEdid.WARFlags.bIgnoreDscCap &&
++        dev->getDSCSupport() && dev->readAndParseDSCCaps())
++    {
++        dev->setDscDecompressionDevice(this->bDscCapBasedOnParent);
++
++        // The limit above which the sink requires DSC.
++        if (!dev->getMaxUncompressedPixelRateValid())
++        {
++            dev->setMaxUncompressedPixelRateValid();
++        }
++    }
++}
++
+ //
+ // A device that reappears while its head is still driven gets the active
+ // stream back without a modeset, so notifyAttachBegin() does not run again.

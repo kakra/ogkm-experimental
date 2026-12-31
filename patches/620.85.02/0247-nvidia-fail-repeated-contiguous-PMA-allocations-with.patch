@@ -1,0 +1,570 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Fri, 1 Jan 2027 17:40:37 +0100
+Subject: [PATCH] nvidia: fail repeated contiguous PMA allocations without a
+ scan
+
+With VRAM full, a game asked for contiguous video memory about 745
+times a minute, and 97 % of these requests failed although there was
+enough free memory in total, for lack of a free run large enough. Each
+failure took the allocation mutex, scanned the frame map, waited for
+the scrubber and scanned again, while every other allocation of the GPU
+queued behind it. Between two failures, often nothing had been freed,
+so the result was known.
+
+Count a generation in PMA that the region map bumps whenever frames may
+become available: a state written to free or unpinned, or an attribute
+cleared (scrubbing done, eviction over, blacklist lifted). Allocating
+pinned frames and setting attributes leave it alone. Registering a
+region or the eviction callbacks bumps it too.
+
+Use it twice:
+- After the first wait for the scrubber, the retry scans for free
+  frames only, a subset of what the first pass looked for. If the
+  first pass called no eviction helper and the generation is the same
+  as at its scan, the retry fails the same way and is skipped, unless
+  a free has frames marked as being scrubbed that it has not handed to
+  the scrubber yet: they may come free before the retry scans, as they
+  may in the original driver.
+- A contiguous allocation that failed without calling an eviction
+  helper is remembered with the generation of its last scan: its
+  frames, alignment, page size and the flags that select where PMA
+  looks (protected region, no eviction, no zeroing). Up to four entries
+  per GPU, under the PMA lock. A request with the same flags and page
+  size, the same or a larger size and the same or a larger alignment
+  fails at once while the generation stands and the scrubber holds no
+  work, before it takes the allocation mutex. A larger power-of-two
+  alignment allows a subset of the start frames, and a larger run
+  contains a smaller one, so these fail too. An entry that allowed
+  eviction also stands for a request that does not. Requests that name
+  an address range, a region, a speed or localized memory, or that turn
+  the blacklist off, are not cached.
+
+The failures from the cache are counted in vram_pressure as before, but
+skip the largest free run read for /proc/driver/nvidia/pma_contig_fail,
+which takes the PMA lock; cheap_neg_cache_hit, cheap_neg_cache_store and
+cheap_scan2_skipped there count them.
+
+The cache only answers what the allocator would have answered. A frame
+freed after the read of the generation is treated like a free after the
+failure, as with any failure that raced a free before.
+
+Changes:
+- v2 (2026-12-31): Enter a failure into the cache as one without
+  eviction when its last scan did not look at evictable frames. The
+  retry after the scrubber wait scans for free frames only; when it ran
+  because the generation had changed, v1 entered its failure with the
+  flags of the request, so a later request that allows eviction could
+  fail from the cache although free and evictable frames together
+  might have formed a run. A failure whose retry was skipped keeps the
+  flags, since its last scan was the first pass, with eviction.
+  Skip the retry for contiguous allocations only: a discontiguous one
+  with PMA_ALLOCATE_ALLOW_PARTIAL and scrub on free returns the pages
+  it found from the retry, so v1 failed it instead (UVM asks for
+  partial allocations). Do not enter a failure of the prediction into the
+  cache: for pages smaller than 2 MiB with a forced 2 MiB alignment it
+  compares whole free 2 MiB blocks with the number of small pages, and
+  its entry then failed a request with a larger alignment that a scan
+  would have placed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h     |   8 +
+ kernel-open/nvidia/nv-procfs.c                |   6 +
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h  |   8 +
+ .../phys_mem_allocator_private.h              |  21 ++
+ .../gpu/mem_mgr/phys_mem_allocator/regmap.h   |   8 +
+ .../phys_mem_allocator/phys_mem_allocator.c   | 213 +++++++++++++++++-
+ .../gpu/mem_mgr/phys_mem_allocator/regmap.c   |  25 ++
+ 7 files changed, 283 insertions(+), 6 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index b6fadf23..eccf8dea 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -119,6 +119,12 @@ typedef enum
+      * and did not call the scrubber idle
+      */
+     NV_PMA_CHEAP_SCRUB_PENDING,
++    /* the retry after the first wait, with no frame freed since the first pass */
++    NV_PMA_CHEAP_SCAN2_SKIPPED,
++    /* a contiguous allocation failed from the negative cache, without a scan */
++    NV_PMA_CHEAP_NEG_CACHE_HIT,
++    /* a failed contiguous allocation entered into the negative cache */
++    NV_PMA_CHEAP_NEG_CACHE_STORE,
+     NV_PMA_CHEAP_EVENT_COUNT
+ } nv_pma_cheap_event_t;
+ 
+@@ -264,6 +270,8 @@ typedef struct
+     NvU64 diag_ns;
+     /* other allocations inside pmaAllocatePages() at entry */
+     NvU32 in_flight;
++    /* failed from the negative cache, without a scan */
++    NvBool neg_cache_hit;
+ } nv_pma_alloc_trace_t;
+ 
+ /* Count one failed contiguous PMA allocation that took fail_ns. */
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index e723711d..7015a300 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -612,6 +612,9 @@ NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(vram_pressure);
+  * counts the failed contiguous video memory allocations by the physicality,
+  * format, ISO flag and type the client asked for. cheap_* counts the steps
+  * of failed allocations skipped because they could not change the result.
++ * The failures from the negative cache (cheap_neg_cache_hit) are not in
++ * count and the fields that follow it, which describe failures that
++ * scanned; vram_pressure counts them in pma_contig_fail.
+  */
+ /* Names of the nv_pma_cheap_event_t counters, in order. */
+ static const char * const nv_pma_cheap_names[NV_PMA_CHEAP_EVENT_COUNT] =
+@@ -620,6 +623,9 @@ static const char * const nv_pma_cheap_names[NV_PMA_CHEAP_EVENT_COUNT] =
+     [NV_PMA_CHEAP_SCRUB1_SKIPPED_SHORT] = "cheap_scrub1_skipped_short",
+     [NV_PMA_CHEAP_SCRUB1_SKIPPED_IDLE] = "cheap_scrub1_skipped_idle",
+     [NV_PMA_CHEAP_SCRUB_PENDING] = "cheap_scrub_pending",
++    [NV_PMA_CHEAP_SCAN2_SKIPPED] = "cheap_scan2_skipped",
++    [NV_PMA_CHEAP_NEG_CACHE_HIT] = "cheap_neg_cache_hit",
++    [NV_PMA_CHEAP_NEG_CACHE_STORE] = "cheap_neg_cache_store",
+ };
+ 
+ static int
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index b6fadf23..eccf8dea 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -119,6 +119,12 @@ typedef enum
+      * and did not call the scrubber idle
+      */
+     NV_PMA_CHEAP_SCRUB_PENDING,
++    /* the retry after the first wait, with no frame freed since the first pass */
++    NV_PMA_CHEAP_SCAN2_SKIPPED,
++    /* a contiguous allocation failed from the negative cache, without a scan */
++    NV_PMA_CHEAP_NEG_CACHE_HIT,
++    /* a failed contiguous allocation entered into the negative cache */
++    NV_PMA_CHEAP_NEG_CACHE_STORE,
+     NV_PMA_CHEAP_EVENT_COUNT
+ } nv_pma_cheap_event_t;
+ 
+@@ -264,6 +270,8 @@ typedef struct
+     NvU64 diag_ns;
+     /* other allocations inside pmaAllocatePages() at entry */
+     NvU32 in_flight;
++    /* failed from the negative cache, without a scan */
++    NvBool neg_cache_hit;
+ } nv_pma_alloc_trace_t;
+ 
+ /* Count one failed contiguous PMA allocation that took fail_ns. */
+diff --git a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
+index 7f71791d..39373f29 100644
+--- a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
++++ b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
+@@ -106,6 +106,21 @@ struct _PMA_MAP_INFO
+     pmaMapSetEvictingFrames_t  pmaMapSetEvictingFrames;
+ };
+ 
++//
++// A contiguous allocation that failed, remembered until frames may become
++// available again (PMA::freeGeneration changes).
++//
++#define PMA_NEG_CACHE_SIZE 4
++
++typedef struct
++{
++    NvU64   frames;                                             // Frames requested
++    NvU64   alignment;                                          // Alignment of the start, a power of two
++    NvU64   pageSize;
++    NvU32   key;                                                // PMA_ALLOCATE_* flags that select where to look
++    NvBool  bValid;
++} PMA_NEG_CACHE_ENTRY;
++
+ struct _PMA
+ {
+     PORT_SPINLOCK           *pPmaLock;                          // PMA-wide lock
+@@ -157,6 +172,12 @@ struct _PMA
+ 
+     // Diagnostics
+     volatile NvU32          allocInFlight;                      // Callers inside pmaAllocatePages()
++
++    // Negative cache of failed contiguous allocations, under pPmaLock
++    volatile NvU64          freeGeneration;                     // Bumped when frames may become available
++    NvU64                   negCacheGen;                        // freeGeneration the entries are valid for
++    NvU32                   negCacheNext;                       // Next entry to replace
++    PMA_NEG_CACHE_ENTRY     negCache[PMA_NEG_CACHE_SIZE];
+ };
+ 
+ #ifdef __cplusplus
+diff --git a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
+index 39e297a4..45e78fb4 100644
+--- a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
++++ b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
+@@ -56,10 +56,18 @@ typedef struct pma_regmap
+     NvU64 frameEvictionsInProcess;    /* Count of frame evictions in-process */
+     PMA_STATS *pPmaStats;             /* Point back to the public struct in PMA structure */
+     NvBool bProtected;                /* The memory segment tracked by this regmap is protected (VPR/CPR) */
++    volatile NvU64 *pFreeGeneration;  /* Bumped when frames may have become available, NULL if unused */
+ } PMA_REGMAP;
+ 
+ void pmaRegmapPrint(PMA_REGMAP *pMap);
+ 
++/*!
++ * @brief Points the regmap at a counter it bumps whenever frames may have
++ * become available: freed, unpinned, or an attribute such as scrubbing
++ * cleared. Allocations and attributes being set leave it alone.
++ */
++void pmaRegmapSetFreeGeneration(void *pMap, volatile NvU64 *pFreeGeneration);
++
+ void pmaRegmapCopyPlanes(PMA_REGMAP *pMap, NvU64 firstFrame, NvU64 numFrames,
+                          NvU64 *pBuf, NvU64 planeWords);
+ 
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+index 519dfae4..8837a6c9 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+@@ -89,6 +89,21 @@ _pmaScanTimed
+ // wait would collect. cheap_scrub_pending counts the checks it kept from
+ // calling the scrubber idle.
+ //
++static NvBool
++_pmaScrubSubmitsNone
++(
++    PMA *pPma
++)
++{
++    if (*(volatile NvU32 *)&pPma->scrubSubmitsPending != 0)
++    {
++        os_pma_cheap_event(NV_PMA_CHEAP_SCRUB_PENDING);
++        return NV_FALSE;
++    }
++
++    return NV_TRUE;
++}
++
+ static NvBool
+ _pmaScrubberIdle
+ (
+@@ -101,13 +116,109 @@ _pmaScrubberIdle
+     if (*(volatile NvLength *)&pPma->pScrubObj->scrubListSize != 0)
+         return NV_FALSE;
+ 
+-    if (*(volatile NvU32 *)&pPma->scrubSubmitsPending != 0)
+-    {
+-        os_pma_cheap_event(NV_PMA_CHEAP_SCRUB_PENDING);
++    return _pmaScrubSubmitsNone(pPma);
++}
++
++//
++// The negative cache: a contiguous allocation that failed without calling an
++// eviction helper fails again, as long as no frame may have become available
++// since its last scan (the free generation is the same) and the scrubber
++// holds no work, for the same or a larger size at the same or a larger
++// alignment, looking in the same place. A larger power-of-two alignment
++// allows a subset of the start frames, a larger size needs a run that
++// contains the smaller one. An entry that allowed eviction also stands for a
++// request that does not; a failure whose last scan did not look at evictable
++// frames (the retry after the scrubber wait) is entered as one that did not
++// allow eviction. Requests that name an address range, a region, a
++// speed or localized memory, or that turn the blacklist off, are not cached.
++//
++#define PMA_NEG_CACHE_KEY_MASK (PMA_ALLOCATE_DONT_EVICT | PMA_ALLOCATE_PROTECTED_REGION | \
++                                PMA_ALLOCATE_NO_ZERO)
++#define PMA_NEG_CACHE_SKIP     (PMA_ALLOCATE_SPECIFY_ADDRESS_RANGE | PMA_ALLOCATE_SPECIFY_REGION_ID | \
++                                PMA_ALLOCATE_SPECIFY_MINIMUM_SPEED | PMA_ALLOCATE_TURN_BLACKLIST_OFF | \
++                                PMA_ALLOCATE_LOCALIZED_UGPU0 | PMA_ALLOCATE_LOCALIZED_UGPU1)
++
++static NvBool
++_pmaNegCacheEligible
++(
++    NvU32 flags
++)
++{
++    return (flags & PMA_ALLOCATE_CONTIGUOUS) && !(flags & PMA_NEG_CACHE_SKIP);
++}
++
++// Call with pPmaLock held.
++static NvBool
++_pmaNegCacheLookup
++(
++    PMA   *pPma,
++    NvU64  frames,
++    NvU64  alignment,
++    NvU64  pageSize,
++    NvU32  flags
++)
++{
++    NvU32 key = flags & PMA_NEG_CACHE_KEY_MASK;
++    NvU32 i;
++
++    if (pPma->negCacheGen != pPma->freeGeneration)
+         return NV_FALSE;
++
++    for (i = 0; i < PMA_NEG_CACHE_SIZE; i++)
++    {
++        PMA_NEG_CACHE_ENTRY *pEntry = &pPma->negCache[i];
++
++        if (!pEntry->bValid || (pEntry->pageSize != pageSize))
++            continue;
++        if ((pEntry->key & ~PMA_ALLOCATE_DONT_EVICT) != (key & ~PMA_ALLOCATE_DONT_EVICT))
++            continue;
++        if ((pEntry->key & PMA_ALLOCATE_DONT_EVICT) && !(key & PMA_ALLOCATE_DONT_EVICT))
++            continue;
++        if ((frames >= pEntry->frames) && (alignment >= pEntry->alignment))
++            return NV_TRUE;
+     }
+ 
+-    return NV_TRUE;
++    return NV_FALSE;
++}
++
++// Call with pPmaLock held. gen is the free generation of the failed scan.
++static void
++_pmaNegCacheStore
++(
++    PMA   *pPma,
++    NvU64  gen,
++    NvU64  frames,
++    NvU64  alignment,
++    NvU64  pageSize,
++    NvU32  flags
++)
++{
++    PMA_NEG_CACHE_ENTRY *pEntry;
++
++    // Frames may have become available since the scan.
++    if (gen != pPma->freeGeneration)
++        return;
++
++    if (pPma->negCacheGen != gen)
++    {
++        portMemSet(pPma->negCache, 0, sizeof(pPma->negCache));
++        pPma->negCacheGen  = gen;
++        pPma->negCacheNext = 0;
++    }
++    else if (_pmaNegCacheLookup(pPma, frames, alignment, pageSize, flags))
++    {
++        return;
++    }
++
++    pEntry = &pPma->negCache[pPma->negCacheNext];
++    pPma->negCacheNext = (pPma->negCacheNext + 1) % PMA_NEG_CACHE_SIZE;
++
++    pEntry->frames    = frames;
++    pEntry->alignment = alignment;
++    pEntry->pageSize  = pageSize;
++    pEntry->key       = flags & PMA_NEG_CACHE_KEY_MASK;
++    pEntry->bValid    = NV_TRUE;
++    os_pma_cheap_event(NV_PMA_CHEAP_NEG_CACHE_STORE);
+ }
+ 
+ typedef NV_STATUS (*scanFunc)(void *, NvU64, NvU64, NvU64, NvU64, NvU64*, NvU64, NvU64, NvBool, NvU32, NvU64*, NvBool, NvBool);
+@@ -612,6 +723,8 @@ pmaRegisterRegion
+     }
+ 
+     pPma->pRegions[id] = pMap;
++    pmaRegmapSetFreeGeneration(pMap, &pPma->freeGeneration);
++    pPma->freeGeneration++;
+ 
+     // Deep copy of descriptor
+     pPma->pRegDescriptors[id] =
+@@ -705,6 +818,10 @@ _pmaAllocatePages
+     NvU64 scanStartNs = 0;
+     NvU32 scanIdx = 0;
+     NvBool bScanTimed = NV_TRUE;
++    NvU64 scanGen = 0;
++    NvBool bScanEvict = NV_FALSE;
++    NvBool bPredicted = NV_FALSE;
++    NvBool bNegCache = NV_FALSE;
+ 
+     if (pPma == NULL || pPages == NULL || allocationCount == 0
+         || (pageSize != _PMA_64KB && pageSize != _PMA_128KB && pageSize != _PMA_2MB && pageSize != _PMA_512MB)
+@@ -846,6 +963,29 @@ _pmaAllocatePages
+         return status;
+     }
+ 
++    //
++    // A contiguous request that failed before, with nothing freed since,
++    // fails without waiting for the allocation mutex, scanning and waiting
++    // for the scrubber again.
++    //
++    bNegCache = _pmaNegCacheEligible(flags);
++    if (bNegCache && _pmaScrubberIdle(pPma))
++    {
++        NvBool bHit;
++
++        portSyncSpinlockAcquire(pPma->pPmaLock);
++        bHit = _pmaNegCacheLookup(pPma, numFramesToAllocateTotal, alignment,
++                                  pageSize, flags);
++        portSyncSpinlockRelease(pPma->pPmaLock);
++
++        if (bHit)
++        {
++            pTrace->neg_cache_hit = NV_TRUE;
++            os_pma_cheap_event(NV_PMA_CHEAP_NEG_CACHE_HIT);
++            return NV_ERR_NO_MEMORY;
++        }
++    }
++
+     if (bScrubOnFree)
+     {
+         NvU64 lockStartNs = _pmaTimeNs();
+@@ -887,6 +1027,12 @@ pmaAllocatePages_retry:
+     scanStartNs = _pmaTimeNs();
+     bScanTimed = NV_FALSE;
+ 
++    //
++    // Whether this pass may evict: a failure stands for requests that allow
++    // eviction only if its last scan looked at evictable frames too.
++    //
++    bScanEvict = tryEvict;
++
+     // Check if scrubbing is done before allocating each time before we retry
+     if (bScrubOnFree)
+     {
+@@ -903,11 +1049,14 @@ pmaAllocatePages_retry:
+ 
+     NV_ASSERT(pmaStateCheck(pPma));
+ 
++    scanGen = pPma->freeGeneration;
++
+     prediction = _pmaPredictOutOfMemory(pPma, allocationCount, pageSize, allocationOptions);
+     if (!tryEvict && (prediction == NV_ERR_NO_MEMORY))
+     {
+         NV_PRINTF(LEVEL_INFO, "Returning OOM from prediction path.\n");
+         status = NV_ERR_NO_MEMORY;
++        bPredicted = NV_TRUE;
+         goto normal_exit;
+     }
+ 
+@@ -1258,8 +1407,29 @@ pmaAllocatePages_retry:
+ 
+             tryAlloc = NV_FALSE;
+             tryEvict = NV_FALSE;
+-            NV_PRINTF(LEVEL_INFO, "Retrying after waiting for scrubber\n");
+-            goto pmaAllocatePages_retry;
++
++            //
++            // The retry scans for free frames only, a subset of what the
++            // first pass looked for. Without a frame that may have become
++            // available since, a contiguous one fails the same way. Not a
++            // discontiguous one: with ALLOW_PARTIAL, the retry is the pass
++            // that returns the pages found. Nor while a free has frames
++            // marked as being scrubbed that the scrubber does not hold yet
++            // (see _pmaScrubberIdle()): they may come free before the retry
++            // scans, as they may in the original driver.
++            //
++            if (contigFlag && (pTrace->helper_calls == 0) &&
++                (*(volatile NvU64 *)&pPma->freeGeneration == scanGen) &&
++                _pmaScrubSubmitsNone(pPma))
++            {
++                os_pma_cheap_event(NV_PMA_CHEAP_SCAN2_SKIPPED);
++                pTrace->scrub_retired = NV_FALSE;
++            }
++            else
++            {
++                NV_PRINTF(LEVEL_INFO, "Retrying after waiting for scrubber\n");
++                goto pmaAllocatePages_retry;
++            }
+         }
+ 
+         if (blacklistOffFlag)
+@@ -1271,6 +1441,14 @@ pmaAllocatePages_retry:
+                 _pmaReallocBlacklistPages(pPma, regionIdx, blacklistOffAddrStart[regionIdx], blacklistOffRangeSize[regionIdx]);
+             }
+         }
++        if (bNegCache && (pTrace->helper_calls == 0))
++        {
++            portSyncSpinlockAcquire(pPma->pPmaLock);
++            _pmaNegCacheStore(pPma, scanGen, numFramesToAllocateTotal, alignment,
++                              pageSize, bScanEvict ? flags :
++                              (flags | PMA_ALLOCATE_DONT_EVICT));
++            portSyncSpinlockRelease(pPma->pPmaLock);
++        }
+         if (bScrubOnFree)
+         {
+             portSyncRwLockReleaseRead(pPma->pScrubberValidLock);
+@@ -1426,6 +1604,19 @@ pmaAllocatePages_retry:
+ normal_exit:
+     _pmaScanTimed(pTrace, scanIdx, scanStartNs, &bScanTimed);
+ 
++    //
++    // A failure of the prediction is not entered: it is not exact for every
++    // alignment (pages smaller than 2 MiB with a forced 2 MiB alignment), so
++    // it does not stand for other alignments as a scan does.
++    //
++    if ((status == NV_ERR_NO_MEMORY) && bNegCache && !bPredicted &&
++        (pTrace->helper_calls == 0))
++    {
++        _pmaNegCacheStore(pPma, scanGen, numFramesToAllocateTotal, alignment,
++                          pageSize, bScanEvict ? flags :
++                          (flags | PMA_ALLOCATE_DONT_EVICT));
++    }
++
+     if (blacklistOffFlag)
+     {
+         for (regionIdx = 0; regionIdx < pPma->regSize; regionIdx++)
+@@ -1515,6 +1706,14 @@ pmaAllocatePages
+ 
+     os_vram_pressure_event(NV_VRAM_PRESSURE_PMA_CONTIG_FAIL, bytes);
+ 
++    //
++    // A hit of the negative cache repeats a failure already recorded, with
++    // the same free memory; it is counted as cheap_neg_cache_hit only, and
++    // spares the PMA lock for the largest free run.
++    //
++    if (trace.neg_cache_hit)
++        return status;
++
+     largestOffset = 0;
+     diagStartNs = _pmaTimeNs();
+     pmaGetLargestFree(pPma, &largestFree, &regionBase, &largestOffset);
+@@ -1923,6 +2122,8 @@ pmaRegisterEvictionCb
+         pPma->evictPagesCb = pEvictPagesCb;
+         pPma->evictRangeCb = pEvictRangeCb;
+         pPma->evictCtxPtr  = ctxPtr;
++        // Frames may be evictable now: failures cached without it are stale.
++        pPma->freeGeneration++;
+     }
+     else
+     {
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+index eeb610fa..d4342567 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+@@ -406,6 +406,16 @@ pmaRegMapScanContiguousNumaEviction
+     return status;
+ }
+ 
++void
++pmaRegmapSetFreeGeneration
++(
++    void           *pMap,
++    volatile NvU64 *pFreeGeneration
++)
++{
++    ((PMA_REGMAP *)pMap)->pFreeGeneration = pFreeGeneration;
++}
++
+ void *
+ pmaRegmapInit
+ (
+@@ -773,6 +783,21 @@ _pmaRegmapChangeLocalizedRegionStateAttrib
+     NV_ASSERT(pRegmap != NULL);
+     NV_ASSERT(frame + len <= pRegmap->totalFrames);
+ 
++    //
++    // Frames may become available unless this pins them or only sets
++    // attributes. Writing the state to free or unpinned, or clearing an
++    // attribute (scrubbing done, eviction over, blacklist lifted), bumps
++    // the generation. Allocating pinned frames rewrites their attributes
++    // too, which counts as an allocation.
++    //
++    if ((pRegmap->pFreeGeneration != NULL) &&
++        ((writeMask & STATE_MASK) ?
++            ((newState & STATE_MASK) != STATE_PIN) :
++            ((writeMask & ~newState & ATTRIB_MASK) != 0)))
++    {
++        (*pRegmap->pFreeGeneration)++;
++    }
++
+     // Update non-state attributes first in a tight loop.
+     for (i = PMA_STATE_BITS_PER_PAGE; i < PMA_BITS_PER_PAGE; i++)
+     {

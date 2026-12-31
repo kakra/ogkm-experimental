@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tom Englund <tomenglund26@gmail.com>
+Date: Thu, 31 Dec 2026 14:27:25 +0100
+Subject: [PATCH] nvkms: change HDMI colorimetry and HDR metadata without a
+ modeset
+
+Do the same as for DP: on GPUs without flip-synchronized infoframes, send
+HDR metadata and colorimetry changes with a flip instead of a modeset, which
+blanks the display. The flip path already updates the AVI and HDR infoframes.
+
+DP and HDMI connectors are the only ones with these properties, so drop the
+isDisplayPort flag.
+
+The infoframes aren't synchronized to the flip, so they may land a frame off.
+HDMI VSIF metadata and ALLM changes still use a modeset.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nvkms-kapi.h            |  6 ------
+ kernel-open/nvidia-drm/nvidia-drm-connector.c  |  3 ---
+ src/nvidia-modeset/kapi/interface/nvkms-kapi.h |  6 ------
+ src/nvidia-modeset/kapi/src/nvkms-kapi.c       | 11 +++--------
+ 4 files changed, 3 insertions(+), 23 deletions(-)
+
+diff --git a/kernel-open/common/inc/nvkms-kapi.h b/kernel-open/common/inc/nvkms-kapi.h
+index 69ee3484..ef9e7f25 100644
+--- a/kernel-open/common/inc/nvkms-kapi.h
++++ b/kernel-open/common/inc/nvkms-kapi.h
+@@ -471,12 +471,6 @@ struct NvKmsKapiHeadModeSetConfig {
+      * preference" -- NVKMS chooses based on its own heuristics.
+      */
+     NvU32 colorBpc;
+-
+-    /*!
+-     * Whether the head drives a DisplayPort connector. HDR metadata and
+-     * colorimetry changes are flipped rather than modeset there.
+-     */
+-    NvBool isDisplayPort;
+ };
+ 
+ struct NvKmsKapiHeadRequestedConfig {
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-connector.c b/kernel-open/nvidia-drm/nvidia-drm-connector.c
+index b1efc67f..7c2c1a49 100644
+--- a/kernel-open/nvidia-drm/nvidia-drm-connector.c
++++ b/kernel-open/nvidia-drm/nvidia-drm-connector.c
+@@ -1207,9 +1207,6 @@ __nv_drm_connector_atomic_check(struct drm_connector *connector,
+     }
+     req_config->modeSetConfig.colorBpc = nvkms_bpc;
+ 
+-    req_config->modeSetConfig.isDisplayPort =
+-        (nv_connector->type == NVKMS_CONNECTOR_TYPE_DP);
+-
+     /*
+      * Handle Broadcast RGB changes. The output color range is only applied by
+      * a modeset, like on the drivers using the DRM HDMI state helpers.
+diff --git a/src/nvidia-modeset/kapi/interface/nvkms-kapi.h b/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
+index 69ee3484..ef9e7f25 100644
+--- a/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
++++ b/src/nvidia-modeset/kapi/interface/nvkms-kapi.h
+@@ -471,12 +471,6 @@ struct NvKmsKapiHeadModeSetConfig {
+      * preference" -- NVKMS chooses based on its own heuristics.
+      */
+     NvU32 colorBpc;
+-
+-    /*!
+-     * Whether the head drives a DisplayPort connector. HDR metadata and
+-     * colorimetry changes are flipped rather than modeset there.
+-     */
+-    NvBool isDisplayPort;
+ };
+ 
+ struct NvKmsKapiHeadRequestedConfig {
+diff --git a/src/nvidia-modeset/kapi/src/nvkms-kapi.c b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
+index c4ea48db..afb3f828 100644
+--- a/src/nvidia-modeset/kapi/src/nvkms-kapi.c
++++ b/src/nvidia-modeset/kapi/src/nvkms-kapi.c
+@@ -4294,15 +4294,10 @@ static NvBool HeadRequiresModeset(
+ 
+     if (!device->caps.supportsFlipSynchronizedInfoframes) {
+         /*
+-         * A modeset retrains the DP link, which blanks the display. Flip
+-         * instead, even though the SDPs may land a frame off.
++         * HDR metadata and colorimetry changes are flipped regardless: a
++         * modeset blanks the display, while the InfoFrames or SDPs only may
++         * land a frame off.
+          */
+-        if (!headModeSetConfig->isDisplayPort) {
+-            bRequiredModeset |=
+-                headRequestedConfig->flags.hdrInfoFrameChanged ||
+-                headRequestedConfig->flags.colorimetryChanged;
+-        }
+-
+         bRequiredModeset |=
+             headRequestedConfig->flags.hdmiVsifMetadataChanged ||
+             headRequestedConfig->flags.allmModeChanged ||

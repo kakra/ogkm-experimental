@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 14:09:11 +0000
+Subject: [PATCH] fix(nvidia): stop pool scans before teardown
+
+Stop the shrinker before snapshotting owned pages to avoid charging
+a concurrent reclaim twice. Keep failed pool initialization from
+using an uninitialized mutex or leaving queued frees behind.
+---
+ kernel-open/nvidia/nv-vm.c | 9 ++++++---
+ kernel-open/nvidia/nv.c    | 2 ++
+ 2 files changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/kernel-open/nvidia/nv-vm.c b/kernel-open/nvidia/nv-vm.c
+index cebab37b..879f026d 100644
+--- a/kernel-open/nvidia/nv-vm.c
++++ b/kernel-open/nvidia/nv-vm.c
+@@ -781,6 +781,10 @@ nv_mem_pool_destroy(nv_page_pool_t *mem_pool)
+     NV_STATUS status;
+     unsigned long saved_pages_owned;
+ 
++    // Drain scans before taking the snapshot. Otherwise a scan can debit
++    // clean pages again while we wait for the scrubber without the lock.
++    nv_mem_pool_shrinker_free(mem_pool);
++
+     status = os_acquire_mutex(mem_pool->lock);
+     WARN_ON(status != NV_OK);
+     // Snapshot before freeing: counts dirty + in-flight + clean pages.
+@@ -799,8 +803,6 @@ nv_mem_pool_destroy(nv_page_pool_t *mem_pool)
+ 
+     nv_mem_pool_mod_misc_reclaimable(mem_pool, -(long)saved_pages_owned);
+ 
+-    nv_mem_pool_shrinker_free(mem_pool);
+-
+     os_free_mutex(mem_pool->lock);
+ 
+     NV_KFREE(mem_pool, sizeof(*mem_pool));
+@@ -828,7 +830,8 @@ static nv_page_pool_t* nv_mem_pool_init(int node_id, unsigned int order, NvBool
+     if (os_alloc_mutex(&mem_pool->lock))
+     {
+         nv_printf(NV_DBG_SETUP, "NVRM: %s: failed allocating mutex for worker thread\n", __FUNCTION__);
+-        goto failed;
++        NV_KFREE(mem_pool, sizeof(*mem_pool));
++        return NULL;
+     }
+ 
+     if (nv_kthread_q_init_on_node(&mem_pool->scrubber_queue, "nv_mem_pool_scrubber_queue", node_id))
+diff --git a/kernel-open/nvidia/nv.c b/kernel-open/nvidia/nv.c
+index 2dca9d41..a82243d4 100644
+--- a/kernel-open/nvidia/nv.c
++++ b/kernel-open/nvidia/nv.c
+@@ -666,6 +666,7 @@ nv_module_state_init(nv_stack_t *sp)
+     rc = nv_init_page_pools();
+     if (rc != 0)
+     {
++        nv_kthread_q_stop(&nv_kthread_q);
+         goto exit;
+     }
+ 
+@@ -694,6 +695,7 @@ nv_module_state_init(nv_stack_t *sp)
+ exit:
+     if (rc < 0)
+     {
++        flush_work(&nv_deferred_free_work);
+         nv_destroy_page_pools();
+         nv_lock_destroy_locks(sp, nv);
+     }

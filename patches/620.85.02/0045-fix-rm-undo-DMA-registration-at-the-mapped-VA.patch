@@ -1,0 +1,28 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 22:36:39 +0000
+Subject: [PATCH] fix(rm): undo DMA registration at the mapped VA
+
+A kernel mapping can fail before the caller's relative offset is
+updated. Use the same address for rollback that was registered in
+the DMA tree. Preserve the original mapping error.
+---
+ src/nvidia/src/kernel/mem_mgr/virtual_mem.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+index edb9a5b4..0c765a9c 100644
+--- a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+@@ -1509,7 +1509,10 @@ done:
+ 
+             if (bDmaMappingRegistered)
+             {
+-                NV_ASSERT_OK(intermapDelDmaMapping(pClient, pVirtualMemory, *pDmaOffset));
++                // Kernel mapping can fail before the caller's relative offset
++                // is updated. Undo registration with the VA used to insert it.
++                NV_ASSERT_OK(intermapDelDmaMapping(pClient, pVirtualMemory,
++                                                  pDmaMappingInfo->DmaOffset));
+             }
+             else
+             {

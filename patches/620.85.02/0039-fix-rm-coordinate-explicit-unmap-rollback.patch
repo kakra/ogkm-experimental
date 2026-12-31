@@ -1,0 +1,166 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Sun, 27 Dec 2026 23:48:58 +0000
+Subject: [PATCH] fix(rm): coordinate explicit unmap rollback
+
+---
+ src/nvidia/generated/g_resource_nvoc.h        |  1 +
+ src/nvidia/generated/g_rs_resource_nvoc.h     |  1 +
+ src/nvidia/src/kernel/mem_mgr/virtual_mem.c   | 32 ++++++++++++++-----
+ src/nvidia/src/kernel/rmapi/client.c          |  1 +
+ src/nvidia/src/kernel/rmapi/mapping.c         |  4 ++-
+ .../src/libraries/resserv/src/rs_server.c     |  5 ++-
+ 6 files changed, 34 insertions(+), 10 deletions(-)
+
+diff --git a/src/nvidia/generated/g_resource_nvoc.h b/src/nvidia/generated/g_resource_nvoc.h
+index dc1e2714..f5e8b27f 100644
+--- a/src/nvidia/generated/g_resource_nvoc.h
++++ b/src/nvidia/generated/g_resource_nvoc.h
+@@ -90,6 +90,7 @@ struct RS_RES_MAP_TO_PARAMS
+ 
+ struct RS_RES_UNMAP_FROM_PARAMS
+ {
++    NvBool    *pbRetained;                ///< Explicit unmap only; synchronous output
+     OBJGPU    *pGpu;                      ///< [in]
+     NvHandle   hMemory;                   ///< [in]
+     NvHandle   hBroadcastDevice;          ///< [in]
+diff --git a/src/nvidia/generated/g_rs_resource_nvoc.h b/src/nvidia/generated/g_rs_resource_nvoc.h
+index 76767279..0972b5f4 100644
+--- a/src/nvidia/generated/g_rs_resource_nvoc.h
++++ b/src/nvidia/generated/g_rs_resource_nvoc.h
+@@ -651,6 +651,7 @@ struct RS_INTER_UNMAP_PARAMS
+     API_SECURITY_INFO *pSecInfo;            ///< [in] Security Info
+ 
+     RS_INTER_UNMAP_PRIVATE *pPrivate;       ///< Opaque struct controlled by caller
++    NvBool *pbRetained;                     ///< NULL for teardown and failed map cleanup
+ };
+ 
+ /**
+diff --git a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+index 9c5a7509..67023dcf 100644
+--- a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+@@ -1593,10 +1593,8 @@ virtmemUnmapFrom_IMPL
+     NvBool bPartialUnmap = dmaOffset != pDmaMappingInfo->DmaOffset || unmapSize != pDmaMappingInfo->pMemDesc->Size;
+ 
+     //
+-    // Snap partial unmaps outward to the effective mapping page size (clamped
+-    // to the existing mapping bounds) using the same logic as ResServ so
+-    // RsInterMapping, pDmaMappingList, and gpu_vaspace remain in sync even for
+-    // callers that invoke virtmemUnmapFrom_IMPL() directly.
++    // ResServ has already split its records. If RM would choose a different
++    // range, abort before touching the page tables and let ResServ roll back.
+     //
+     if (bPartialUnmap && !bIsIndirectPeer &&
+         _virtmemAlignPartialUnmap(pVirtualMemory,
+@@ -1607,8 +1605,7 @@ virtmemUnmapFrom_IMPL
+                                   &dmaOffset,
+                                   &unmapSize))
+     {
+-        bPartialUnmap = (dmaOffset != pDmaMappingInfo->DmaOffset) ||
+-                        (unmapSize != pDmaMappingInfo->pMemDesc->Size);
++        return NV_ERR_INVALID_STATE;
+     }
+ 
+     NV_ASSERT_OR_RETURN(!bPartialUnmap || !bIsIndirectPeer, NV_ERR_INVALID_ARGUMENT);
+@@ -1712,6 +1709,19 @@ virtmemUnmapFrom_IMPL
+             NV_PRINTF(LEVEL_ERROR,
+                       "VirtualMemory dmaFreeMap failed: 0x%x\n",
+                       dmaStatus);
++            // Only ordinary explicit NV50 unmaps can retain their records.
++            // Kernel/peer mappings may already have released other resources.
++            // Teardown and failed-map cleanup have no caller to retry the unmap.
++            if ((pParams->pbRetained != NULL) && !pMemory->bRpcAlloc &&
++                pVirtualMemory->bReserveVaOnAlloc && !bIsIndirectPeer &&
++                !pDmaMappingInfo->bP2P &&
++                FLD_TEST_DRF(OS46, _FLAGS, _P2P_ENABLE, _NONE, pDmaMappingInfo->Flags) &&
++                !FLD_TEST_DRF(OS46, _FLAGS, _KERNEL_MAPPING, _ENABLE, pDmaMappingInfo->Flags))
++            {
++                *pParams->pbRetained = NV_TRUE;
++                status = dmaStatus;
++                goto failed;
++            }
+         }
+ 
+         if ((memdescGetAddressSpace(pDmaMappingInfo->pMemDesc) == ADDR_FBMEM) &&
+@@ -2099,7 +2109,10 @@ virtmemNormalizeShiftedFullUnmap
+ 
+     addrSpace = memdescGetAddressSpace(pDmaMappingInfo->pMemDesc);
+     if (!FLD_TEST_DRF(OS46, _FLAGS, _P2P_ENABLE, _NONE, pDmaMappingInfo->Flags) ||
+-        ((addrSpace != ADDR_SYSMEM) && (addrSpace != ADDR_FBMEM)))
++        (addrSpace != ADDR_SYSMEM) ||
++        (pDmaMappingInfo->mapPageSize != RM_PAGE_SIZE) ||
++        (memdescGetPageSize(pDmaMappingInfo->pMemDesc,
++                            pDmaMappingInfo->addressTranslation) != RM_PAGE_SIZE))
+     {
+         return NV_FALSE;
+     }
+@@ -2142,7 +2155,10 @@ virtmemNormalizeShiftedFullUnmap
+         return NV_FALSE;
+ 
+     shift = reqLo - vaStart;
+-    if ((shift >= bigPageSize) ||
++    // Only the observed 4K -> 64K promotion needs this workaround. A smaller
++    // shift already rounds back to the base through partial unmap alignment.
++    if ((bigPageSize != 65536ULL) || (shift < RM_PAGE_SIZE) ||
++        (shift >= bigPageSize) ||
+         !NV_IS_ALIGNED64(vaStart, bigPageSize) ||
+         !NV_IS_ALIGNED64(vaSize, bigPageSize))
+     {
+diff --git a/src/nvidia/src/kernel/rmapi/client.c b/src/nvidia/src/kernel/rmapi/client.c
+index 3db85e39..27a542bd 100644
+--- a/src/nvidia/src/kernel/rmapi/client.c
++++ b/src/nvidia/src/kernel/rmapi/client.c
+@@ -404,6 +404,7 @@ rmclientInterUnmap_IMPL
+     portMemSet(&unmapFromParams, 0, sizeof(unmapFromParams));
+ 
+     unmapFromParams.pMemDesc  = pParams->pMemDesc;
++    unmapFromParams.pbRetained = pParams->pbRetained;
+     unmapFromParams.hMemory   = pParams->hMappable;
+     unmapFromParams.flags     = pParams->flags;
+     unmapFromParams.dmaOffset = pParams->dmaOffset;
+diff --git a/src/nvidia/src/kernel/rmapi/mapping.c b/src/nvidia/src/kernel/rmapi/mapping.c
+index bbdef929..68f8e21f 100644
+--- a/src/nvidia/src/kernel/rmapi/mapping.c
++++ b/src/nvidia/src/kernel/rmapi/mapping.c
+@@ -264,7 +264,7 @@ serverInterUnmap_Prologue
+     // multi-mapping sparse allocations, full unmaps, and valid in-bounds
+     // partial unmaps.
+     //
+-    if ((pParams->size != 0ULL) &&
++    if ((pParams->pbRetained != NULL) && (pParams->size != 0ULL) &&
+         !pPrivate->bSubdeviceHandleProvided &&
+         (pCallContext->pResourceRef != NULL) &&
+         (pCallContext->pResourceRef->pResource != NULL) &&
+@@ -337,6 +337,7 @@ _rmapiRmUnmapMemoryDma
+ 
+     RS_INTER_UNMAP_PARAMS params;
+     RS_INTER_UNMAP_PRIVATE private;
++    NvBool bRetained = NV_FALSE;
+ 
+     NV_ASSERT_OK_OR_RETURN(serverGetClientUnderLock(&g_resServ, pParms->hClient, &pRsClient));
+ 
+@@ -353,6 +354,7 @@ _rmapiRmUnmapMemoryDma
+ 
+     portMemSet(&private, 0, sizeof(private));
+     params.pPrivate = &private;
++    params.pbRetained = &bRetained;
+ 
+     return serverInterUnmap(&g_resServ, &params);
+ }
+diff --git a/src/nvidia/src/libraries/resserv/src/rs_server.c b/src/nvidia/src/libraries/resserv/src/rs_server.c
+index c2078bdc..0750a44b 100644
+--- a/src/nvidia/src/libraries/resserv/src/rs_server.c
++++ b/src/nvidia/src/libraries/resserv/src/rs_server.c
+@@ -2482,7 +2482,10 @@ serverInterUnmapMapping
+     status = clientInterUnmap(pClient, pMapperRef, pParams);
+ 
+ done:
+-    if (bPartialUnmap && status != NV_OK)
++    // Explicit size-zero unmaps also need rollback if RM retained the mapping.
++    // Automatic teardown must make forward progress through the backrefs.
++    if (status != NV_OK && (bPartialUnmap ||
++        (pParams->pbRetained && *pParams->pbRetained)))
+     {
+         if (pNewMappingLeft != NULL)
+         {

@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 22:36:40 +0000
+Subject: [PATCH] fix(rm): validate DMA extents before partial unmap
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Port the fix by 企鹅2035 (QiE2035) from NVIDIA/open-gpu-kernel-modules
+PR 1532. Distinguish unchanged ranges from missing or mismatched
+DMA records before splitting the server mapping.
+
+Adapt the header around the local shifted-unmap helper and document
+return codes. Keep the existing client-side checks.
+
+Upstream: 2e2d4efe86f2af91b5c09eb6c75d5c1f0ec6e7e0
+---
+ src/nvidia/inc/kernel/rmapi/rmapi_specific.h  | 16 +++++++------
+ src/nvidia/src/kernel/mem_mgr/virtual_mem.c   | 24 +++++++++++++------
+ .../src/libraries/resserv/src/rs_server.c     | 19 ++++++++++-----
+ 3 files changed, 39 insertions(+), 20 deletions(-)
+
+diff --git a/src/nvidia/inc/kernel/rmapi/rmapi_specific.h b/src/nvidia/inc/kernel/rmapi/rmapi_specific.h
+index 8e821713..331b4b71 100644
+--- a/src/nvidia/inc/kernel/rmapi/rmapi_specific.h
++++ b/src/nvidia/inc/kernel/rmapi/rmapi_specific.h
+@@ -71,14 +71,16 @@ NvBool rmapiRmControlCanBeBypassLock(NvU32 cmd);
+  * @param[inout] pDmaOffset        Start VA of the partial unmap range
+  * @param[inout] pUnmapSize        Size of the partial unmap range
+  *
+- * @return NV_TRUE if the range was updated, NV_FALSE otherwise.
++ * @return NV_OK for aligned, unchanged or inapplicable ranges,
++ *         NV_ERR_INVALID_ARGUMENT for invalid inputs, or NV_ERR_INVALID_STATE
++ *         if the local DMA record is missing or differs from the RS range.
+  */
+-NvBool virtmemAlignPartialUnmapRange(RsResource *pMapperResource,
+-                                     RsResource *pMappableResource,
+-                                     NvU64 mapLo,
+-                                     NvU64 mapSize,
+-                                     NvU64 *pDmaOffset,
+-                                     NvU64 *pUnmapSize);
++NV_STATUS virtmemAlignPartialUnmapRange(RsResource *pMapperResource,
++                                        RsResource *pMappableResource,
++                                        NvU64 mapLo,
++                                        NvU64 mapSize,
++                                        NvU64 *pDmaOffset,
++                                        NvU64 *pUnmapSize);
+ 
+ /**
+  * Normalize a full-VirtualMemory unmap whose start address was shifted forward
+diff --git a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+index 0c765a9c..280d6c4c 100644
+--- a/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
++++ b/src/nvidia/src/kernel/mem_mgr/virtual_mem.c
+@@ -2094,7 +2094,7 @@ _virtmemAlignPartialUnmap
+  * @brief Snap a partial VirtualMemory unmap range outward to the mapping's
+  *        effective page size (clamped to [mapLo, mapLo + mapSize)).
+  */
+-NvBool
++NV_STATUS
+ virtmemAlignPartialUnmapRange
+ (
+     RsResource *pMapperResource,
+@@ -2114,7 +2114,7 @@ virtmemAlignPartialUnmapRange
+     if ((pMapperResource == NULL) || (pDmaOffset == NULL) ||
+         (pUnmapSize == NULL) || (*pUnmapSize == 0ULL))
+     {
+-        return NV_FALSE;
++        return NV_ERR_INVALID_ARGUMENT;
+     }
+ 
+     reqLo = *pDmaOffset;
+@@ -2123,14 +2123,14 @@ virtmemAlignPartialUnmapRange
+         (reqLo < mapLo) || (reqHi > mapHi) ||
+         ((reqLo == mapLo) && (reqHi == mapHi)))
+     {
+-        return NV_FALSE;
++        return NV_OK;
+     }
+ 
+     pVirtualMemory = dynamicCast(pMapperResource, VirtualMemory);
+     if ((pVirtualMemory == NULL) || !pVirtualMemory->bReserveVaOnAlloc ||
+         _virtmemUsesHostManagedVas(pVirtualMemory))
+     {
+-        return NV_FALSE;
++        return NV_OK;
+     }
+ 
+     pDmaMappingInfo = intermapGetDmaMapping(pVirtualMemory, reqLo);
+@@ -2138,11 +2138,21 @@ virtmemAlignPartialUnmapRange
+         (pDmaMappingInfo->DmaOffset != mapLo) ||
+         (pDmaMappingInfo->pMemDesc->Size != mapSize))
+     {
+-        return NV_FALSE;
++        //
++        // RsInterMapping and pDmaMappingList are created from the same map
++        // parameters and split only by the server-side unmap path.  A missing
++        // or mismatched DMA mapping record means the two tables are already
++        // out of sync; do not let the server split at a different granularity.
++        //
++        NV_PRINTF(LEVEL_ERROR,
++                  "VirtualMemory DMA mapping mismatch for partial unmap: map [0x%llx, 0x%llx), request [0x%llx, 0x%llx)\n",
++                  mapLo, mapHi, reqLo, reqHi);
++        return NV_ERR_INVALID_STATE;
+     }
+ 
+-    return _virtmemAlignPartialUnmap(pVirtualMemory, pMappableResource, pDmaMappingInfo,
+-                                     mapLo, mapSize, pDmaOffset, pUnmapSize);
++    (void)_virtmemAlignPartialUnmap(pVirtualMemory, pMappableResource, pDmaMappingInfo,
++                                    mapLo, mapSize, pDmaOffset, pUnmapSize);
++    return NV_OK;
+ }
+ 
+ /*!
+diff --git a/src/nvidia/src/libraries/resserv/src/rs_server.c b/src/nvidia/src/libraries/resserv/src/rs_server.c
+index 8a7a9624..7ed2f739 100644
+--- a/src/nvidia/src/libraries/resserv/src/rs_server.c
++++ b/src/nvidia/src/libraries/resserv/src/rs_server.c
+@@ -2634,12 +2634,19 @@ serverInterUnmapInternal
+                     // RsInterMapping so RsInterMapping, pDmaMappingList, and
+                     // gpu_vaspace remain in sync.
+                     //
+-                    virtmemAlignPartialUnmapRange(pMapperRef->pResource,
+-                                                  (pMapping->pMappableRef != NULL) ? pMapping->pMappableRef->pResource : NULL,
+-                                                  pMapping->dmaOffset,
+-                                                  pMapping->size,
+-                                                  &pParams->dmaOffset,
+-                                                  &pParams->size);
++                    status = virtmemAlignPartialUnmapRange(pMapperRef->pResource,
++                                                           (pMapping->pMappableRef != NULL) ? pMapping->pMappableRef->pResource : NULL,
++                                                           pMapping->dmaOffset,
++                                                           pMapping->size,
++                                                           &pParams->dmaOffset,
++                                                           &pParams->size);
++                    if (status != NV_OK)
++                    {
++                        NV_PRINTF(LEVEL_ERROR,
++                                  "Failed partial unmap alignment for [0x%llx, 0x%llx): 0x%x\n",
++                                  pParams->dmaOffset, pParams->dmaOffset + pParams->size, status);
++                        goto done;
++                    }
+                 }
+ #endif
+             }

@@ -1,0 +1,184 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Fri, 1 Jan 2027 02:20:00 +0100
+Subject: [PATCH] nvidia: take every mapping node out when freeing a GPU VA
+ block
+
+Freeing a VA block unmaps the mappings that are still in it, by taking
+the first node of its mapping tree until the tree is empty. Each pass
+must take that node out, or the loop never ends, with the RM locks held:
+the kernel log floods with the assertion of the failed unmap and every
+other RM client hangs until a reboot.
+
+Since "fix(vas): propagate pre-walk errors to DMA" (partial unmap rework
+of upstream PRs 1705, 1653 and 1733), the unmap acquires the page table
+walk context before it removes the node, and keeps the node when that
+fails, so that the DMA caller can roll back to a consistent state. That
+is right for the DMA path, but the free path has nothing to roll back:
+an unmap that fails there now leaves the node in the tree, where the
+unpatched driver had removed it and lost only the page table update.
+
+The free path also breaks on a node outside the block. The unmap looks up
+the VA block by the start address of the node: in no allocated block it
+fails before removing the node ("NULL != pMemBlock", the assertion of
+upstream issue 1747), and in another block it would touch the mappings of
+that block.
+
+Handle both in the free path, where the block is known:
+
+- A node outside the block is dropped without unmapping it, with an
+  error in the kernel log, and counted as gvas_free_orphan_node.
+- A node whose unmap fails is dropped after the failure, and counted as
+  gvas_free_stray_node.
+
+Both counters are in /proc/driver/nvidia/fix_hits, with the size of the
+ranges. The unmap itself still keeps the node for its DMA callers.
+
+A dropped node can leave valid page table entries behind, as the
+unpatched driver does when its unmap fails after removing the node. The
+release of the page tables right after the loop unmaps the whole block,
+but only for the page sizes in pageSizeLockMask, not in reserved ranges,
+not in a sparsified VA space, and only if it gets the walk context that
+the failed unmap didn't get. A node outside the block keeps whatever
+entries it has outside the block, as the driver can't tell whose they
+are.
+
+This takes away the trigger that the series added, but not the cause of
+upstream issue 1747: how a mapping node gets outside its VA block isn't
+known. gvas_free_orphan_node shows whether it happens.
+
+Fixes: 72a535dc698a ("fix(vas): propagate pre-walk errors to DMA")
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-fix-hits.h        |  4 ++
+ kernel-open/nvidia/nv-procfs.c              |  2 +
+ src/common/sdk/nvidia/inc/nv-fix-hits.h     |  4 ++
+ src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c | 55 ++++++++++++++++++++-
+ 4 files changed, 64 insertions(+), 1 deletion(-)
+
+diff --git a/kernel-open/common/inc/nv-fix-hits.h b/kernel-open/common/inc/nv-fix-hits.h
+index 39159dfd..44cdcf87 100644
+--- a/kernel-open/common/inc/nv-fix-hits.h
++++ b/kernel-open/common/inc/nv-fix-hits.h
+@@ -66,6 +66,10 @@ typedef enum
+     NV_FIX_HIT_DMA_UNMAP_FREE_RETAINED,
+     /* RM: the VA space refused an unmap before its page table walk. */
+     NV_FIX_HIT_GVAS_UNMAP_REFUSED,
++    /* RM: freeing a VA block dropped a mapping node whose unmap failed. */
++    NV_FIX_HIT_GVAS_FREE_STRAY_NODE,
++    /* RM: freeing a VA block dropped a mapping node outside the block. */
++    NV_FIX_HIT_GVAS_FREE_ORPHAN_NODE,
+     NV_FIX_HIT_EVENT_COUNT
+ } nv_fix_hit_event_t;
+ 
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index daa3713c..4ff9516d 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -304,6 +304,8 @@ static const char * const nv_fix_hit_names[NV_FIX_HIT_EVENT_COUNT] =
+     [NV_FIX_HIT_DMA_SPLIT_REFUSED]          = "dma_split_refused",
+     [NV_FIX_HIT_DMA_UNMAP_FREE_RETAINED]    = "dma_unmap_free_retained",
+     [NV_FIX_HIT_GVAS_UNMAP_REFUSED]         = "gvas_unmap_refused",
++    [NV_FIX_HIT_GVAS_FREE_STRAY_NODE]       = "gvas_free_stray_node",
++    [NV_FIX_HIT_GVAS_FREE_ORPHAN_NODE]      = "gvas_free_orphan_node",
+     [NV_FIX_HIT_DMA_UNMAP_SHIFT_NORMALIZED] = "dma_unmap_shift_normalized",
+ };
+ 
+diff --git a/src/common/sdk/nvidia/inc/nv-fix-hits.h b/src/common/sdk/nvidia/inc/nv-fix-hits.h
+index 39159dfd..44cdcf87 100644
+--- a/src/common/sdk/nvidia/inc/nv-fix-hits.h
++++ b/src/common/sdk/nvidia/inc/nv-fix-hits.h
+@@ -66,6 +66,10 @@ typedef enum
+     NV_FIX_HIT_DMA_UNMAP_FREE_RETAINED,
+     /* RM: the VA space refused an unmap before its page table walk. */
+     NV_FIX_HIT_GVAS_UNMAP_REFUSED,
++    /* RM: freeing a VA block dropped a mapping node whose unmap failed. */
++    NV_FIX_HIT_GVAS_FREE_STRAY_NODE,
++    /* RM: freeing a VA block dropped a mapping node outside the block. */
++    NV_FIX_HIT_GVAS_FREE_ORPHAN_NODE,
+     NV_FIX_HIT_EVENT_COUNT
+ } nv_fix_hit_event_t;
+ 
+diff --git a/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c b/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
+index 82d930ce..d08b346c 100644
+--- a/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
++++ b/src/nvidia/src/kernel/mem_mgr/gpu_vaspace.c
+@@ -129,6 +129,13 @@ _gvaspaceFreeVASBlock
+     NvU32     *pInvalCursor
+ );
+ 
++static void
++_gvaspaceMapNodeDrop
++(
++    GVAS_BLOCK *pVASBlock,
++    NvU64       vaLo
++);
++
+ static NV_STATUS
+ _gvaspaceMappingInsert
+ (
+@@ -1369,10 +1376,33 @@ _gvaspaceInternalFree
+     //
+     // Unmap any leaked mappings.
+     //
++    // Every pass must take a node out of the tree, or the loop never ends,
++    // with the RM locks held. gvaspaceUnmapChecked() keeps the node when it
++    // fails before the page table walk, so that the DMA caller can roll
++    // back; here nothing rolls back, so drop the node instead. A node
++    // outside this block can't be unmapped by its address: it is in no VA
++    // block, or in another one, whose mappings must not be touched. Drop
++    // it without unmapping.
++    //
+     btreeEnumStart(0, &pMapNode, pVASBlock->pMapTree);
+     while (NULL != pMapNode)
+     {
+-        gvaspaceUnmap(pGVAS, pGpu, pMapNode->keyStart, pMapNode->keyEnd);
++        const NvU64 mapLo = pMapNode->keyStart;
++        const NvU64 mapHi = pMapNode->keyEnd;
++
++        if ((mapLo < pMemBlock->begin) || (mapHi > pMemBlock->end))
++        {
++            NV_PRINTF(LEVEL_ERROR,
++                      "Dropping mapping 0x%llx-0x%llx outside VA block 0x%llx-0x%llx\n",
++                      mapLo, mapHi, pMemBlock->begin, pMemBlock->end);
++            os_fix_hit_event(NV_FIX_HIT_GVAS_FREE_ORPHAN_NODE, mapHi - mapLo + 1);
++            _gvaspaceMapNodeDrop(pVASBlock, mapLo);
++        }
++        else if (gvaspaceUnmapChecked(pGVAS, pGpu, mapLo, mapHi) != NV_OK)
++        {
++            os_fix_hit_event(NV_FIX_HIT_GVAS_FREE_STRAY_NODE, mapHi - mapLo + 1);
++            _gvaspaceMapNodeDrop(pVASBlock, mapLo);
++        }
+ 
+         btreeEnumStart(0, &pMapNode, pVASBlock->pMapTree);
+     }
+@@ -4240,6 +4270,29 @@ done:
+     return status;
+ }
+ 
++/*!
++ * @brief Free the mapping node that starts at vaLo without touching the page
++ * tables, if it is still in the tree.
++ */
++static void
++_gvaspaceMapNodeDrop
++(
++    GVAS_BLOCK *pVASBlock,
++    NvU64       vaLo
++)
++{
++    NODE *pMapNode = NULL;
++
++    if ((btreeSearch(vaLo, &pMapNode, pVASBlock->pMapTree) != NV_OK) ||
++        (pMapNode->keyStart != vaLo))
++    {
++        return;
++    }
++
++    NV_ASSERT_OR_RETURN_VOID(btreeUnlink(pMapNode, &pVASBlock->pMapTree) == NV_OK);
++    portMemFree(pMapNode);
++}
++
+ /*!
+  * Returns if the RM va space is restricted
+  * True only for MAC GPU Va space

@@ -1,0 +1,1284 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Fri, 1 Jan 2027 13:53:19 +0100
+Subject: [PATCH] nvidia: keep a reserve at the bottom for small allocations
+
+Best fit and the placement from the top keep the small allocations out
+of the long runs while there is room, but once video memory is full the
+small ones made then land wherever a page is free, and the ones that
+live long stay there. After a game session (Star Wars Jedi: Survivor,
+RTX 3080 Ti) they were mostly single 64 KiB pages: 80 of them, 5 MiB in
+all, were left between 2 and 9 GiB and cut 7.5 GiB of free memory into
+runs of at most 897 MiB.
+
+Add a reserve of nv_pma_small_reserve_mb at the bottom of each region for
+the small allocations, up to nv_pma_small_max_kb. They are placed from
+the bottom as before and so fill it first; every other allocation starts
+its scan above it: those below nv_pma_large_threshold_kb from there
+upwards, the large ones from the top when nv_pma_large_from_top places
+them there. This gives three classes: small in the reserve, medium above
+it from the bottom, large from the top. A small allocation that finds
+the reserve full goes above it like the others. Allocations that ask for
+an address range, a region, a minimum speed, localized or protected
+memory or the blacklist off keep their placement and may use the
+reserve. Only the start of the scan changes: both passes of the scan,
+over free and over evictable pages, start above the reserve, in either
+direction.
+
+The reserve is hard: an allocation held above it fails when it finds no
+room there, even if it would fit into the reserve, and goes to the
+fallback of its caller, such as system memory. A last try within the
+reserve before the failure would only serve the few medium allocations
+that fit into its free part once video memory is full, and fill it with
+them; the small ones that live long would then be scattered over the
+rest of video memory again, which is what the reserve is for. In a
+replay of two of the sessions below (pma_trace), 3071 and 2935 failed
+contiguous allocations held above the reserve would each have fit into
+its free part, but they were retries of few requests: placed there, the
+first 3 of each session (34.7 and 29.1 MiB, of 5 to 12 MiB each) would
+have filled it, and the rest failed anyway. The sessions sent 4.7 and
+4.1 GiB of large allocations to system memory. So the hard reserve cost
+about 30 MiB of video memory per session, against at most 96.5 MiB that
+it keeps for the small allocations; reserve_held_would_fit counts the
+cost from now on (below).
+
+The eviction does not keep out of the reserve. A contiguous allocation
+evicts the run its scan found, above the reserve, but a discontiguous one
+lets UVM evict in the whole region, and UVM picks the 2 MiB chunks
+itself, so an allocation held above the reserve can get pages within it.
+Limiting the eviction to the frames above the reserve could fail
+allocations, CUDA ones among them, that succeed today, so it is left as
+it is and counted (reserve_evict_intrusion). A host test of this patch
+saw it in 7 of 856 held allocations, all of them with eviction.
+
+Both module parameters are writable at run time. The reserve is on by
+default with 96 MiB for allocations up to 64 KiB, so that a test driver
+has it from the boot; nv_pma_small_reserve_mb=0 turns it off. Whether it
+stays on by default or becomes opt-in is to be decided after more test
+runs. The parameters are read once per allocation and set for its scan
+under the PMA lock, so a change only affects where the next allocations
+go; what lies in the reserve stays there. 64 KiB and 96 MiB come from a
+replay of that session's allocations (pma_trace) in a model of the
+allocator: it needed at most 74 MiB for allocations up to 64 KiB, and a
+reserve of 96 MiB left a largest free run of 6503 MiB against 616 MiB
+without a reserve, with fewer failed large allocations (46 against 53)
+and none of the medium ones. A reserve below the need of the small ones
+barely helped (64 MiB: 925 MiB), one well above it took room from the
+large ones (128 MiB: 75 failed); with 256 KiB or 1 MiB as the limit the
+reserve has to grow with the need (129 and 233 MiB) and cost more. The
+model is coarse (the real largest run was 897 MiB), so only the
+comparison counts, and it is one session on one 12 GiB card.
+
+The reserve is capped to 1/64 of each region, so that it never takes
+more than a small part of a small card or a small region: 64 MiB of a
+4 GiB region, 96 MiB of 6 GiB, the full 96 MiB from 6 GiB up (192 MiB
+would be the cap at 12 GiB). Every region gets its own reserve at its
+bottom, capped by its own size. The need of the small allocations
+depends on the desktop and the applications more than on the card, so a
+smaller card fills its capped reserve sooner and places more of them
+above it, as without a reserve; reserve_overflow shows how often.
+
+The end of the reserve is then rounded up to the next physical 2 MiB
+boundary, so that the memory above it starts on one, as the 2 MiB pages
+do: the region of a 12 GiB card starts 1.5 MiB above such a boundary,
+and a reserve of exactly 96 MiB left a sliver of 512 KiB above it that
+only 64 KiB pages could use. There the reserve becomes 96.5 MiB. If
+rounding up passes the cap, the end is rounded down instead, and if no
+boundary lies within the capped reserve (only possible in a region below
+128 MiB), it stays as it is. The size never shrinks when the parameter
+grows, so the negative cache still holds. Host tested against random
+region bases and sizes: the result is aligned whenever a boundary lies
+within the cap, never above the cap, and monotone.
+
+A scan held above the reserve looks at fewer frames, so the negative
+cache remembers the first frame of each failed scan: a failure stands
+only for requests that start at the same frame or above, whatever the
+reserve is by then. The check before the scrubber wait runs with the
+same start as the scan it checks.
+
+pma_contig_fail counts the small allocations placed within the reserve
+(reserve_small) and above it because it was full (reserve_overflow), the
+others held above it and placed (reserve_held) and those of them that
+failed (reserve_held_fail), and the allocations with a placement of their
+own (reserve_skip), and the held ones that got pages within the reserve
+by eviction (reserve_evict_intrusion). reserve_held_fail counts every
+failure of a held allocation, whatever refused it: no run above the
+reserve, a hit of the negative cache, or too little memory at all.
+reserve_held_would_fit and reserve_held_would_fit_bytes count the failed
+contiguous ones that scanned and would have found a run in the whole
+region, reserve included (the alignment is not checked, as for
+largest_fits): the cost of the hard reserve. That run comes from the
+same pass over the map as the run above the reserve, in the failure
+path only. reserve_used_bytes and reserve_peak_bytes are samples of the
+bytes in use in the reserve and the most seen, taken after the scan of
+an allocation that counts the reserve and before its pages are marked,
+in the region it scanned last; a frame with only an attribute set, such
+as one being scrubbed, counts as used. With nv_pma_small_best_fit on as
+well, a small allocation goes to the smallest free run anywhere, which
+may lie above the reserve while it has room; reserve_overflow then
+counts it too, so it can grow while the reserve has room. The counters
+make the statistics of pma_contig_fail too large for the stack of its
+read function (over 1 KiB), so it now allocates them.
+
+For a failed allocation held above the reserve, the largest free run
+and the free memory that pma_contig_fail records (last_largest_free,
+min_largest_free, last_free_bytes, and with them largest_fits,
+total_fits and frag_fail) only count the frames above the reserve
+(pmaRegmapGetFreeFrom()). The free rest of the reserve was not open to
+it, and counting it made a full and scattered rest above look like a
+large enough run: frag_fail stayed at 0 while every failure was
+refused for lack of a run above the reserve. For every failed contiguous
+allocation, they only count the regions of its protection, the ones
+its scan could use.
+
+In two Star Wars Jedi: Survivor sessions on an RTX 3080 Ti the
+reserve peaked at 67 and 68 MiB (reserve_overflow 0, evict intrusions
+0), and after the game the largest free run was 2694 MiB, against 897
+MiB without the reserve. The failures of the large allocations once
+video memory was full stayed about the same (3167 and 3004 against
+3093). The frag_fail change for held allocations, the regions of the
+request's protection and reserve_held_would_fit are built and host
+tested only.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h     |  61 +++++
+ kernel-open/nvidia/nv-procfs.c                | 231 ++++++++++--------
+ kernel-open/nvidia/os-interface.c             |  61 +++++
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h  |  61 +++++
+ .../phys_mem_allocator_private.h              |   1 +
+ .../gpu/mem_mgr/phys_mem_allocator/regmap.h   |  45 ++++
+ .../phys_mem_allocator/phys_mem_allocator.c   | 197 ++++++++++++++-
+ .../gpu/mem_mgr/phys_mem_allocator/regmap.c   | 157 ++++++++++++
+ 8 files changed, 704 insertions(+), 110 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index d5591863..6d599eee 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -166,6 +166,28 @@ typedef enum
+     NV_PMA_BEST_FIT_EVENT_COUNT
+ } nv_pma_best_fit_event_t;
+ 
++/*
++ * The reserve at the bottom of the region (nv_pma_small_reserve_mb):
++ * small allocations (up to nv_pma_small_max_kb) placed within it, placed
++ * above it (because it was full, or with nv_pma_small_best_fit in a
++ * smaller run above it), the others held above it and placed, and those
++ * held that failed for any reason (no memory above the reserve, a hit of
++ * the negative cache, too little memory at all), and allocations with a
++ * placement of their own, which are not held (see
++ * nv_pma_best_fit_event_t); and the held ones that got pages within the
++ * reserve by eviction, which looks at the whole region.
++ */
++typedef enum
++{
++    NV_PMA_RESERVE_SMALL = 0,
++    NV_PMA_RESERVE_OVERFLOW,
++    NV_PMA_RESERVE_HELD,
++    NV_PMA_RESERVE_HELD_FAIL,
++    NV_PMA_RESERVE_SKIP,
++    NV_PMA_RESERVE_EVICT_INTRUSION,
++    NV_PMA_RESERVE_EVENT_COUNT
++} nv_pma_reserve_event_t;
++
+ /*
+  * Details of the failed contiguous PMA allocations, read by
+  * /proc/driver/nvidia/pma_contig_fail. The last_* fields of one failure are
+@@ -294,6 +316,18 @@ typedef struct
+     NvU64 from_top_skip[NV_PMA_FROM_TOP_SKIP_COUNT];
+     /* small allocations and nv_pma_small_best_fit, by nv_pma_best_fit_event_t */
+     NvU64 best_fit[NV_PMA_BEST_FIT_EVENT_COUNT];
++    /* the reserve of nv_pma_small_reserve_mb, by nv_pma_reserve_event_t */
++    NvU64 reserve[NV_PMA_RESERVE_EVENT_COUNT];
++    /*
++     * bytes in use in the reserve, sampled after the scan of the last
++     * allocation that counted it, in the region it scanned last, and the
++     * most seen (see nv_procfs_read_pma_contig_fail())
++     */
++    NvU64 reserve_used_bytes;
++    NvU64 reserve_peak_bytes;
++    /* reserve_held_fail that would have fit without the reserve, and their bytes */
++    NvU64 reserve_held_would_fit;
++    NvU64 reserve_held_would_fit_bytes;
+ } nv_pma_contig_fail_t;
+ 
+ typedef enum
+@@ -341,6 +375,19 @@ typedef struct
+     /* small, to be placed by best fit (nv_pma_small_best_fit), and whether it was */
+     NvBool best_fit;
+     NvBool best_fit_used;
++    /*
++     * the reserve (nv_pma_small_reserve_mb): held above it, a small one
++     * placed above it, and whether the bytes in use in it were counted
++     */
++    NvBool reserve_held;
++    NvBool reserve_overflow;
++    NvBool reserve_counted;
++    NvBool reserve_evict_intrusion;
++    NvU64  reserve_used_bytes;
++    /* frames of the reserve a held one was kept above, before the cap */
++    NvU64  reserve_frames;
++    /* bytes of a failed held one that would have fit without the reserve */
++    NvU64  reserve_would_fit_bytes;
+ } nv_pma_alloc_trace_t;
+ 
+ /*
+@@ -423,6 +470,20 @@ NvBool NV_API_CALL os_pma_small_best_fit(NvU64 bytes);
+ /* Count one small allocation by nv_pma_best_fit_event_t. */
+ void NV_API_CALL os_pma_best_fit_event(NvU32 event);
+ 
++/*
++ * The reserve at the bottom of the region for an allocation of bytes:
++ * NV_TRUE if it is on (nv_pma_small_reserve_mb), with its size in
++ * *pReserveBytes and in *pSmall whether the allocation may be placed in it
++ * (up to nv_pma_small_max_kb).
++ */
++NvBool NV_API_CALL os_pma_small_reserve(NvU64 bytes, NvU64 *pReserveBytes, NvBool *pSmall);
++
++/* Count one allocation by nv_pma_reserve_event_t. */
++void NV_API_CALL os_pma_reserve_event(NvU32 event);
++
++/* Note the bytes in use in the reserve after an allocation. */
++void NV_API_CALL os_pma_reserve_usage(NvU64 bytes);
++
+ /*
+  * Add one PMA allocation to the latency histograms: its trace, its whole
+  * time and whether it succeeded (otherwise it failed for lack of memory).
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 8894147e..2f1d2711 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -591,14 +591,18 @@ NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(vram_pressure);
+ 
+ /*
+  * Diagnostic: details of the failed contiguous PMA video memory allocations.
+- * largest_free is the largest free run over all PMA regions, sampled right
+- * after the failure; largest_fits counts the failures where that run was at
+- * least as large as the request, so placement (range, alignment, region)
+- * rather than fragmentation refused them; total_fits counts those with
+- * enough free memory in total, frag_fail those of them without a run large
+- * enough. The *_ns fields are durations: of the failed contiguous
+- * allocations, of all failures for lack of memory (nomem_*), and of the
+- * eviction attempts inside the allocator, failed or not (evict_*).
++ * largest_free is the largest free run over the PMA regions the allocation
++ * could use (those of its protection), sampled right after the failure,
++ * and free_bytes their free memory; for an allocation held above the
++ * reserve (reserve_held) both only count the frames above it, since the
++ * reserve was not open to it. largest_fits counts the failures
++ * where that run was at least as large as the request, so placement (range,
++ * alignment, region) rather than fragmentation refused them; total_fits
++ * counts those with enough free memory in total, frag_fail those of them
++ * without a run large enough. The *_ns fields are durations: of the
++ * failed contiguous allocations, of all failures for lack of memory
++ * (nomem_*), and of the eviction attempts inside the allocator, failed or
++ * not (evict_*).
+  * contig_* and pages_* count the entries into the two eviction helpers and the
+  * eviction callbacks they called. For each failed contiguous allocation,
+  * fail_no_helper counts those that called no helper, fail_helper_failed
+@@ -615,6 +619,17 @@ NV_DEFINE_SINGLE_PROCFS_FILE_READ_ONLY_WITHOUT_LOCK(vram_pressure);
+  * The failures from the negative cache (cheap_neg_cache_hit) are not in
+  * count and the fields that follow it, which describe failures that
+  * scanned; vram_pressure counts them in pma_contig_fail.
++ * reserve_* count the allocations by nv_pma_reserve_event_t. The reserve
++ * is hard: reserve_held_fail counts every failure of an allocation held
++ * above it, for whatever reason (no run above the reserve, a hit of the
++ * negative cache, too little memory at all), discontiguous ones included.
++ * reserve_held_would_fit counts the contiguous ones among them that
++ * scanned and would have found a run in the whole region, reserve
++ * included (alignment not checked), and their bytes: what the reserve
++ * cost. reserve_used_bytes and reserve_peak_bytes are samples, taken
++ * after the scan of an allocation that counts the reserve and before its
++ * pages are marked, in the last region it scanned; frames with only an
++ * attribute set (being scrubbed, evicted, blacklisted) count as used.
+  */
+ /* Names of the nv_pma_cheap_event_t counters, in order. */
+ static const char * const nv_pma_cheap_names[NV_PMA_CHEAP_EVENT_COUNT] =
+@@ -635,107 +650,123 @@ nv_procfs_read_pma_contig_fail(
+     void *v
+ )
+ {
+-    nv_pma_contig_fail_t st;
++    nv_pma_contig_fail_t *st;
+     unsigned int i;
+ 
+-    os_pma_contig_fail_get(&st);
++    // Too large for the stack
++    st = kzalloc(sizeof(*st), GFP_KERNEL);
++    if (st == NULL)
++        return -ENOMEM;
++
++    os_pma_contig_fail_get(st);
+ 
+     seq_printf(s, "now_ns %llu\n", ktime_get_ns());
+-    seq_printf(s, "count %llu\n", st.count);
+-    seq_printf(s, "last_ns %llu\n", st.last_ns);
+-    seq_printf(s, "last_bytes %llu\n", st.last_bytes);
+-    seq_printf(s, "max_bytes %llu\n", st.max_bytes);
+-    seq_printf(s, "last_page_size %llu\n", st.last_page_size);
+-    seq_printf(s, "last_flags 0x%llx\n", st.last_flags);
+-    seq_printf(s, "last_largest_free %llu\n", st.last_largest_free);
+-    seq_printf(s, "min_largest_free %llu\n", st.min_largest_free);
+-    seq_printf(s, "last_free_bytes %llu\n", st.last_free_bytes);
+-    seq_printf(s, "evict_cb %llu\n", st.evict_cb);
+-    seq_printf(s, "largest_fits %llu\n", st.largest_fits);
+-    seq_printf(s, "total_fits %llu\n", st.total_fits);
+-    seq_printf(s, "frag_fail %llu\n", st.frag_fail);
+-    seq_printf(s, "fail_ns_total %llu\n", st.fail_ns_total);
+-    seq_printf(s, "fail_ns_max %llu\n", st.fail_ns_max);
+-    seq_printf(s, "last_fail_ns %llu\n", st.last_fail_ns);
+-    seq_printf(s, "nomem_ns_total %llu\n", st.nomem_ns_total);
+-    seq_printf(s, "nomem_ns_max %llu\n", st.nomem_ns_max);
+-    seq_printf(s, "evict_attempts %llu\n", st.evict_attempts);
+-    seq_printf(s, "evict_success %llu\n", st.evict_success);
+-    seq_printf(s, "evict_ns_total %llu\n", st.evict_ns_total);
+-    seq_printf(s, "evict_ns_max %llu\n", st.evict_ns_max);
+-    seq_printf(s, "contig_entries %llu\n", st.contig_entries);
+-    seq_printf(s, "contig_cb_calls %llu\n", st.contig_cb_calls);
+-    seq_printf(s, "pages_entries %llu\n", st.pages_entries);
+-    seq_printf(s, "pages_cb_calls %llu\n", st.pages_cb_calls);
+-    seq_printf(s, "fail_no_helper %llu\n", st.fail_no_helper);
+-    seq_printf(s, "fail_helper_failed %llu\n", st.fail_helper_failed);
+-    seq_printf(s, "fail_scrub_retired %llu\n", st.fail_scrub_retired);
+-    seq_printf(s, "last_helper_calls %llu\n", st.last_helper_calls);
+-    seq_printf(s, "last_helper_status 0x%llx\n", st.last_helper_status);
+-    seq_printf(s, "last_scrub_waited %llu\n", st.last_scrub_waited);
+-    seq_printf(s, "last_free_frames_before_scrub %llu\n", st.last_free_frames_before_scrub);
+-    seq_printf(s, "last_free_frames_after_scrub %llu\n", st.last_free_frames_after_scrub);
+-    seq_printf(s, "last_scrub_retired %llu\n", st.last_scrub_retired);
+-    seq_printf(s, "lock_wait_ns_total %llu\n", st.lock_wait_ns_total);
+-    seq_printf(s, "lock_wait_ns_max %llu\n", st.lock_wait_ns_max);
+-    seq_printf(s, "scan1_ns_total %llu\n", st.scan1_ns_total);
+-    seq_printf(s, "scan1_ns_max %llu\n", st.scan1_ns_max);
+-    seq_printf(s, "scrub1_ns_total %llu\n", st.scrub1_ns_total);
+-    seq_printf(s, "scrub1_ns_max %llu\n", st.scrub1_ns_max);
+-    seq_printf(s, "scrub1_items %llu\n", st.scrub1_items);
+-    seq_printf(s, "scan2_ns_total %llu\n", st.scan2_ns_total);
+-    seq_printf(s, "scan2_ns_max %llu\n", st.scan2_ns_max);
+-    seq_printf(s, "scrub2_ns_total %llu\n", st.scrub2_ns_total);
+-    seq_printf(s, "scrub2_ns_max %llu\n", st.scrub2_ns_max);
+-    seq_printf(s, "scrub2_items %llu\n", st.scrub2_items);
+-    seq_printf(s, "diag_ns_total %llu\n", st.diag_ns_total);
+-    seq_printf(s, "diag_ns_max %llu\n", st.diag_ns_max);
+-    seq_printf(s, "precheck_ns_total %llu\n", st.precheck_ns_total);
+-    seq_printf(s, "precheck_ns_max %llu\n", st.precheck_ns_max);
+-    seq_printf(s, "in_flight_total %llu\n", st.in_flight_total);
+-    seq_printf(s, "in_flight_max %llu\n", st.in_flight_max);
+-    seq_printf(s, "last_lock_wait_ns %llu\n", st.last_lock_wait_ns);
+-    seq_printf(s, "last_scan1_ns %llu\n", st.last_scan1_ns);
+-    seq_printf(s, "last_scrub1_ns %llu\n", st.last_scrub1_ns);
+-    seq_printf(s, "last_scan2_ns %llu\n", st.last_scan2_ns);
+-    seq_printf(s, "last_scrub2_ns %llu\n", st.last_scrub2_ns);
+-    seq_printf(s, "last_in_flight %llu\n", st.last_in_flight);
+-    seq_printf(s, "alloc_lock_count %llu\n", st.alloc_lock_count);
+-    seq_printf(s, "alloc_lock_wait_ns_total %llu\n", st.alloc_lock_wait_ns_total);
+-    seq_printf(s, "alloc_lock_wait_ns_max %llu\n", st.alloc_lock_wait_ns_max);
+-    seq_printf(s, "vidmem_fail %llu\n", st.vidmem_fail);
+-    seq_printf(s, "vidmem_phys_default %llu\n", st.vidmem_phys[0]);
+-    seq_printf(s, "vidmem_phys_noncontiguous %llu\n", st.vidmem_phys[1]);
+-    seq_printf(s, "vidmem_phys_contiguous %llu\n", st.vidmem_phys[2]);
+-    seq_printf(s, "vidmem_phys_allow_noncontiguous %llu\n", st.vidmem_phys[3]);
+-    seq_printf(s, "vidmem_format_pitch %llu\n", st.vidmem_format[0]);
+-    seq_printf(s, "vidmem_format_swizzled %llu\n", st.vidmem_format[1]);
+-    seq_printf(s, "vidmem_format_block_linear %llu\n", st.vidmem_format[2]);
+-    seq_printf(s, "vidmem_format_other %llu\n", st.vidmem_format[3]);
+-    seq_printf(s, "vidmem_iso %llu\n", st.vidmem_iso);
+-    seq_printf(s, "vidmem_plain %llu\n", st.vidmem_plain);
++    seq_printf(s, "count %llu\n", st->count);
++    seq_printf(s, "last_ns %llu\n", st->last_ns);
++    seq_printf(s, "last_bytes %llu\n", st->last_bytes);
++    seq_printf(s, "max_bytes %llu\n", st->max_bytes);
++    seq_printf(s, "last_page_size %llu\n", st->last_page_size);
++    seq_printf(s, "last_flags 0x%llx\n", st->last_flags);
++    seq_printf(s, "last_largest_free %llu\n", st->last_largest_free);
++    seq_printf(s, "min_largest_free %llu\n", st->min_largest_free);
++    seq_printf(s, "last_free_bytes %llu\n", st->last_free_bytes);
++    seq_printf(s, "evict_cb %llu\n", st->evict_cb);
++    seq_printf(s, "largest_fits %llu\n", st->largest_fits);
++    seq_printf(s, "total_fits %llu\n", st->total_fits);
++    seq_printf(s, "frag_fail %llu\n", st->frag_fail);
++    seq_printf(s, "fail_ns_total %llu\n", st->fail_ns_total);
++    seq_printf(s, "fail_ns_max %llu\n", st->fail_ns_max);
++    seq_printf(s, "last_fail_ns %llu\n", st->last_fail_ns);
++    seq_printf(s, "nomem_ns_total %llu\n", st->nomem_ns_total);
++    seq_printf(s, "nomem_ns_max %llu\n", st->nomem_ns_max);
++    seq_printf(s, "evict_attempts %llu\n", st->evict_attempts);
++    seq_printf(s, "evict_success %llu\n", st->evict_success);
++    seq_printf(s, "evict_ns_total %llu\n", st->evict_ns_total);
++    seq_printf(s, "evict_ns_max %llu\n", st->evict_ns_max);
++    seq_printf(s, "contig_entries %llu\n", st->contig_entries);
++    seq_printf(s, "contig_cb_calls %llu\n", st->contig_cb_calls);
++    seq_printf(s, "pages_entries %llu\n", st->pages_entries);
++    seq_printf(s, "pages_cb_calls %llu\n", st->pages_cb_calls);
++    seq_printf(s, "fail_no_helper %llu\n", st->fail_no_helper);
++    seq_printf(s, "fail_helper_failed %llu\n", st->fail_helper_failed);
++    seq_printf(s, "fail_scrub_retired %llu\n", st->fail_scrub_retired);
++    seq_printf(s, "last_helper_calls %llu\n", st->last_helper_calls);
++    seq_printf(s, "last_helper_status 0x%llx\n", st->last_helper_status);
++    seq_printf(s, "last_scrub_waited %llu\n", st->last_scrub_waited);
++    seq_printf(s, "last_free_frames_before_scrub %llu\n", st->last_free_frames_before_scrub);
++    seq_printf(s, "last_free_frames_after_scrub %llu\n", st->last_free_frames_after_scrub);
++    seq_printf(s, "last_scrub_retired %llu\n", st->last_scrub_retired);
++    seq_printf(s, "lock_wait_ns_total %llu\n", st->lock_wait_ns_total);
++    seq_printf(s, "lock_wait_ns_max %llu\n", st->lock_wait_ns_max);
++    seq_printf(s, "scan1_ns_total %llu\n", st->scan1_ns_total);
++    seq_printf(s, "scan1_ns_max %llu\n", st->scan1_ns_max);
++    seq_printf(s, "scrub1_ns_total %llu\n", st->scrub1_ns_total);
++    seq_printf(s, "scrub1_ns_max %llu\n", st->scrub1_ns_max);
++    seq_printf(s, "scrub1_items %llu\n", st->scrub1_items);
++    seq_printf(s, "scan2_ns_total %llu\n", st->scan2_ns_total);
++    seq_printf(s, "scan2_ns_max %llu\n", st->scan2_ns_max);
++    seq_printf(s, "scrub2_ns_total %llu\n", st->scrub2_ns_total);
++    seq_printf(s, "scrub2_ns_max %llu\n", st->scrub2_ns_max);
++    seq_printf(s, "scrub2_items %llu\n", st->scrub2_items);
++    seq_printf(s, "diag_ns_total %llu\n", st->diag_ns_total);
++    seq_printf(s, "diag_ns_max %llu\n", st->diag_ns_max);
++    seq_printf(s, "precheck_ns_total %llu\n", st->precheck_ns_total);
++    seq_printf(s, "precheck_ns_max %llu\n", st->precheck_ns_max);
++    seq_printf(s, "in_flight_total %llu\n", st->in_flight_total);
++    seq_printf(s, "in_flight_max %llu\n", st->in_flight_max);
++    seq_printf(s, "last_lock_wait_ns %llu\n", st->last_lock_wait_ns);
++    seq_printf(s, "last_scan1_ns %llu\n", st->last_scan1_ns);
++    seq_printf(s, "last_scrub1_ns %llu\n", st->last_scrub1_ns);
++    seq_printf(s, "last_scan2_ns %llu\n", st->last_scan2_ns);
++    seq_printf(s, "last_scrub2_ns %llu\n", st->last_scrub2_ns);
++    seq_printf(s, "last_in_flight %llu\n", st->last_in_flight);
++    seq_printf(s, "alloc_lock_count %llu\n", st->alloc_lock_count);
++    seq_printf(s, "alloc_lock_wait_ns_total %llu\n", st->alloc_lock_wait_ns_total);
++    seq_printf(s, "alloc_lock_wait_ns_max %llu\n", st->alloc_lock_wait_ns_max);
++    seq_printf(s, "vidmem_fail %llu\n", st->vidmem_fail);
++    seq_printf(s, "vidmem_phys_default %llu\n", st->vidmem_phys[0]);
++    seq_printf(s, "vidmem_phys_noncontiguous %llu\n", st->vidmem_phys[1]);
++    seq_printf(s, "vidmem_phys_contiguous %llu\n", st->vidmem_phys[2]);
++    seq_printf(s, "vidmem_phys_allow_noncontiguous %llu\n", st->vidmem_phys[3]);
++    seq_printf(s, "vidmem_format_pitch %llu\n", st->vidmem_format[0]);
++    seq_printf(s, "vidmem_format_swizzled %llu\n", st->vidmem_format[1]);
++    seq_printf(s, "vidmem_format_block_linear %llu\n", st->vidmem_format[2]);
++    seq_printf(s, "vidmem_format_other %llu\n", st->vidmem_format[3]);
++    seq_printf(s, "vidmem_iso %llu\n", st->vidmem_iso);
++    seq_printf(s, "vidmem_plain %llu\n", st->vidmem_plain);
+     for (i = 0; i < NV_PMA_VIDMEM_TYPES; i++)
+     {
+-        if (st.vidmem_type[i] != 0)
+-            seq_printf(s, "vidmem_type_%u %llu\n", i, st.vidmem_type[i]);
++        if (st->vidmem_type[i] != 0)
++            seq_printf(s, "vidmem_type_%u %llu\n", i, st->vidmem_type[i]);
+     }
+-    seq_printf(s, "last_vidmem_attr 0x%llx\n", st.last_vidmem_attr);
+-    seq_printf(s, "last_vidmem_attr2 0x%llx\n", st.last_vidmem_attr2);
+-    seq_printf(s, "last_vidmem_owner 0x%llx\n", st.last_vidmem_owner);
+-    seq_printf(s, "last_vidmem_type %llu\n", st.last_vidmem_type);
+-    seq_printf(s, "last_vidmem_bytes %llu\n", st.last_vidmem_bytes);
++    seq_printf(s, "last_vidmem_attr 0x%llx\n", st->last_vidmem_attr);
++    seq_printf(s, "last_vidmem_attr2 0x%llx\n", st->last_vidmem_attr2);
++    seq_printf(s, "last_vidmem_owner 0x%llx\n", st->last_vidmem_owner);
++    seq_printf(s, "last_vidmem_type %llu\n", st->last_vidmem_type);
++    seq_printf(s, "last_vidmem_bytes %llu\n", st->last_vidmem_bytes);
+     for (i = 0; i < NV_PMA_CHEAP_EVENT_COUNT; i++)
+-        seq_printf(s, "%s %llu\n", nv_pma_cheap_names[i], st.cheap[i]);
+-    seq_printf(s, "from_top %llu\n", st.from_top);
+-    seq_printf(s, "from_top_fail %llu\n", st.from_top_fail);
+-    seq_printf(s, "from_top_skip_unpinned %llu\n", st.from_top_skip[NV_PMA_FROM_TOP_SKIP_UNPINNED]);
+-    seq_printf(s, "from_top_skip_persist %llu\n", st.from_top_skip[NV_PMA_FROM_TOP_SKIP_PERSIST]);
+-    seq_printf(s, "from_top_skip_partial %llu\n", st.from_top_skip[NV_PMA_FROM_TOP_SKIP_PARTIAL]);
+-    seq_printf(s, "from_top_skip_placement %llu\n", st.from_top_skip[NV_PMA_FROM_TOP_SKIP_PLACEMENT]);
+-    seq_printf(s, "small_best_fit %llu\n", st.best_fit[NV_PMA_BEST_FIT_PLACED]);
+-    seq_printf(s, "small_best_fit_fallback %llu\n", st.best_fit[NV_PMA_BEST_FIT_FALLBACK]);
+-    seq_printf(s, "small_best_fit_skip %llu\n", st.best_fit[NV_PMA_BEST_FIT_SKIP]);
++        seq_printf(s, "%s %llu\n", nv_pma_cheap_names[i], st->cheap[i]);
++    seq_printf(s, "from_top %llu\n", st->from_top);
++    seq_printf(s, "from_top_fail %llu\n", st->from_top_fail);
++    seq_printf(s, "from_top_skip_unpinned %llu\n", st->from_top_skip[NV_PMA_FROM_TOP_SKIP_UNPINNED]);
++    seq_printf(s, "from_top_skip_persist %llu\n", st->from_top_skip[NV_PMA_FROM_TOP_SKIP_PERSIST]);
++    seq_printf(s, "from_top_skip_partial %llu\n", st->from_top_skip[NV_PMA_FROM_TOP_SKIP_PARTIAL]);
++    seq_printf(s, "from_top_skip_placement %llu\n", st->from_top_skip[NV_PMA_FROM_TOP_SKIP_PLACEMENT]);
++    seq_printf(s, "small_best_fit %llu\n", st->best_fit[NV_PMA_BEST_FIT_PLACED]);
++    seq_printf(s, "small_best_fit_fallback %llu\n", st->best_fit[NV_PMA_BEST_FIT_FALLBACK]);
++    seq_printf(s, "small_best_fit_skip %llu\n", st->best_fit[NV_PMA_BEST_FIT_SKIP]);
++    seq_printf(s, "reserve_small %llu\n", st->reserve[NV_PMA_RESERVE_SMALL]);
++    seq_printf(s, "reserve_overflow %llu\n", st->reserve[NV_PMA_RESERVE_OVERFLOW]);
++    seq_printf(s, "reserve_held %llu\n", st->reserve[NV_PMA_RESERVE_HELD]);
++    seq_printf(s, "reserve_held_fail %llu\n", st->reserve[NV_PMA_RESERVE_HELD_FAIL]);
++    seq_printf(s, "reserve_skip %llu\n", st->reserve[NV_PMA_RESERVE_SKIP]);
++    seq_printf(s, "reserve_evict_intrusion %llu\n", st->reserve[NV_PMA_RESERVE_EVICT_INTRUSION]);
++    seq_printf(s, "reserve_used_bytes %llu\n", st->reserve_used_bytes);
++    seq_printf(s, "reserve_peak_bytes %llu\n", st->reserve_peak_bytes);
++    seq_printf(s, "reserve_held_would_fit %llu\n", st->reserve_held_would_fit);
++    seq_printf(s, "reserve_held_would_fit_bytes %llu\n", st->reserve_held_would_fit_bytes);
+ 
++    kfree(st);
+     return 0;
+ }
+ 
+diff --git a/kernel-open/nvidia/os-interface.c b/kernel-open/nvidia/os-interface.c
+index 162e616b..a25c9727 100644
+--- a/kernel-open/nvidia/os-interface.c
++++ b/kernel-open/nvidia/os-interface.c
+@@ -1628,6 +1628,55 @@ void NV_API_CALL os_pma_best_fit_event(NvU32 event)
+         atomic64_inc(&nv_pma_best_fit[event]);
+ }
+ 
++//
++// A reserve at the bottom of each region for the small allocations, up to
++// nv_pma_small_max_kb: they are placed in it first, all others above it,
++// also when video memory above it is full (a hard reserve).
++// On by default with 96 MiB for allocations up to 64 KiB; both can be
++// changed at run time, nv_pma_small_reserve_mb=0 turns it off. PMA caps
++// the reserve to 1/64 of the region and ends it on a physical 2 MiB
++// boundary (pmaRegmapReserveFrames()).
++//
++static unsigned int nv_pma_small_reserve_mb = 96;
++module_param(nv_pma_small_reserve_mb, uint, 0644);
++MODULE_PARM_DESC(nv_pma_small_reserve_mb,
++                 "Keep the bottom MiB of each video memory region, at most 1/64 of it and ending on a 2 MiB boundary, for allocations up to nv_pma_small_max_kb only, also when the rest is full (default 96; 0 = off)");
++
++static unsigned int nv_pma_small_max_kb = 64;
++module_param(nv_pma_small_max_kb, uint, 0644);
++MODULE_PARM_DESC(nv_pma_small_max_kb,
++                 "Largest allocation in KiB placed in the reserve of nv_pma_small_reserve_mb (default 64)");
++
++static atomic64_t nv_pma_reserve[NV_PMA_RESERVE_EVENT_COUNT];
++static atomic64_t nv_pma_reserve_used;
++static atomic64_t nv_pma_reserve_peak;
++static atomic64_t nv_pma_reserve_would_fit;
++static atomic64_t nv_pma_reserve_would_fit_bytes;
++
++NvBool NV_API_CALL os_pma_small_reserve(NvU64 bytes, NvU64 *pReserveBytes, NvBool *pSmall)
++{
++    NvU64 reserve = (NvU64)READ_ONCE(nv_pma_small_reserve_mb) << 20;
++
++    *pReserveBytes = reserve;
++    *pSmall = (bytes <= ((NvU64)READ_ONCE(nv_pma_small_max_kb) << 10));
++    return reserve != 0;
++}
++
++void NV_API_CALL os_pma_reserve_event(NvU32 event)
++{
++    if (event < NV_PMA_RESERVE_EVENT_COUNT)
++        atomic64_inc(&nv_pma_reserve[event]);
++}
++
++static void nv_atomic64_max(atomic64_t *v, NvU64 val);
++
++void NV_API_CALL os_pma_reserve_usage(NvU64 bytes)
++{
++    atomic64_set(&nv_pma_reserve_used, bytes);
++    nv_atomic64_max(&nv_pma_reserve_peak, bytes);
++}
++
++
+ static atomic64_t nv_pma_cf_t_total[NV_PMA_CF_T_COUNT];
+ static atomic64_t nv_pma_cf_t_max[NV_PMA_CF_T_COUNT];
+ static atomic64_t nv_pma_cf_t_last[NV_PMA_CF_T_COUNT];
+@@ -1771,6 +1820,12 @@ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats)
+         stats->from_top_skip[i] = atomic64_read(&nv_pma_from_top_skip[i]);
+     for (i = 0; i < NV_PMA_BEST_FIT_EVENT_COUNT; i++)
+         stats->best_fit[i] = atomic64_read(&nv_pma_best_fit[i]);
++    for (i = 0; i < NV_PMA_RESERVE_EVENT_COUNT; i++)
++        stats->reserve[i] = atomic64_read(&nv_pma_reserve[i]);
++    stats->reserve_used_bytes = atomic64_read(&nv_pma_reserve_used);
++    stats->reserve_peak_bytes = atomic64_read(&nv_pma_reserve_peak);
++    stats->reserve_held_would_fit = atomic64_read(&nv_pma_reserve_would_fit);
++    stats->reserve_held_would_fit_bytes = atomic64_read(&nv_pma_reserve_would_fit_bytes);
+     stats->in_flight_total   = atomic64_read(&nv_pma_cf_in_flight_total);
+     stats->in_flight_max     = atomic64_read(&nv_pma_cf_in_flight_max);
+     stats->last_lock_wait_ns = atomic64_read(&nv_pma_cf_t_last[NV_PMA_CF_T_LOCK_WAIT]);
+@@ -1846,6 +1901,12 @@ void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *trace)
+     atomic64_set(&nv_pma_cf_last_free_after_scrub, trace->free_frames_after_scrub);
+     atomic64_set(&nv_pma_cf_last_scrub_retired, trace->scrub_retired);
+ 
++    if (trace->reserve_would_fit_bytes != 0)
++    {
++        atomic64_inc(&nv_pma_reserve_would_fit);
++        atomic64_add(trace->reserve_would_fit_bytes, &nv_pma_reserve_would_fit_bytes);
++    }
++
+     nv_pma_cf_time(NV_PMA_CF_T_LOCK_WAIT, trace->lock_wait_ns);
+     nv_pma_cf_time(NV_PMA_CF_T_SCAN1, trace->scan_ns[0]);
+     nv_pma_cf_time(NV_PMA_CF_T_SCRUB1, trace->scrub_ns[0]);
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index d5591863..6d599eee 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -166,6 +166,28 @@ typedef enum
+     NV_PMA_BEST_FIT_EVENT_COUNT
+ } nv_pma_best_fit_event_t;
+ 
++/*
++ * The reserve at the bottom of the region (nv_pma_small_reserve_mb):
++ * small allocations (up to nv_pma_small_max_kb) placed within it, placed
++ * above it (because it was full, or with nv_pma_small_best_fit in a
++ * smaller run above it), the others held above it and placed, and those
++ * held that failed for any reason (no memory above the reserve, a hit of
++ * the negative cache, too little memory at all), and allocations with a
++ * placement of their own, which are not held (see
++ * nv_pma_best_fit_event_t); and the held ones that got pages within the
++ * reserve by eviction, which looks at the whole region.
++ */
++typedef enum
++{
++    NV_PMA_RESERVE_SMALL = 0,
++    NV_PMA_RESERVE_OVERFLOW,
++    NV_PMA_RESERVE_HELD,
++    NV_PMA_RESERVE_HELD_FAIL,
++    NV_PMA_RESERVE_SKIP,
++    NV_PMA_RESERVE_EVICT_INTRUSION,
++    NV_PMA_RESERVE_EVENT_COUNT
++} nv_pma_reserve_event_t;
++
+ /*
+  * Details of the failed contiguous PMA allocations, read by
+  * /proc/driver/nvidia/pma_contig_fail. The last_* fields of one failure are
+@@ -294,6 +316,18 @@ typedef struct
+     NvU64 from_top_skip[NV_PMA_FROM_TOP_SKIP_COUNT];
+     /* small allocations and nv_pma_small_best_fit, by nv_pma_best_fit_event_t */
+     NvU64 best_fit[NV_PMA_BEST_FIT_EVENT_COUNT];
++    /* the reserve of nv_pma_small_reserve_mb, by nv_pma_reserve_event_t */
++    NvU64 reserve[NV_PMA_RESERVE_EVENT_COUNT];
++    /*
++     * bytes in use in the reserve, sampled after the scan of the last
++     * allocation that counted it, in the region it scanned last, and the
++     * most seen (see nv_procfs_read_pma_contig_fail())
++     */
++    NvU64 reserve_used_bytes;
++    NvU64 reserve_peak_bytes;
++    /* reserve_held_fail that would have fit without the reserve, and their bytes */
++    NvU64 reserve_held_would_fit;
++    NvU64 reserve_held_would_fit_bytes;
+ } nv_pma_contig_fail_t;
+ 
+ typedef enum
+@@ -341,6 +375,19 @@ typedef struct
+     /* small, to be placed by best fit (nv_pma_small_best_fit), and whether it was */
+     NvBool best_fit;
+     NvBool best_fit_used;
++    /*
++     * the reserve (nv_pma_small_reserve_mb): held above it, a small one
++     * placed above it, and whether the bytes in use in it were counted
++     */
++    NvBool reserve_held;
++    NvBool reserve_overflow;
++    NvBool reserve_counted;
++    NvBool reserve_evict_intrusion;
++    NvU64  reserve_used_bytes;
++    /* frames of the reserve a held one was kept above, before the cap */
++    NvU64  reserve_frames;
++    /* bytes of a failed held one that would have fit without the reserve */
++    NvU64  reserve_would_fit_bytes;
+ } nv_pma_alloc_trace_t;
+ 
+ /*
+@@ -423,6 +470,20 @@ NvBool NV_API_CALL os_pma_small_best_fit(NvU64 bytes);
+ /* Count one small allocation by nv_pma_best_fit_event_t. */
+ void NV_API_CALL os_pma_best_fit_event(NvU32 event);
+ 
++/*
++ * The reserve at the bottom of the region for an allocation of bytes:
++ * NV_TRUE if it is on (nv_pma_small_reserve_mb), with its size in
++ * *pReserveBytes and in *pSmall whether the allocation may be placed in it
++ * (up to nv_pma_small_max_kb).
++ */
++NvBool NV_API_CALL os_pma_small_reserve(NvU64 bytes, NvU64 *pReserveBytes, NvBool *pSmall);
++
++/* Count one allocation by nv_pma_reserve_event_t. */
++void NV_API_CALL os_pma_reserve_event(NvU32 event);
++
++/* Note the bytes in use in the reserve after an allocation. */
++void NV_API_CALL os_pma_reserve_usage(NvU64 bytes);
++
+ /*
+  * Add one PMA allocation to the latency histograms: its trace, its whole
+  * time and whether it succeeded (otherwise it failed for lack of memory).
+diff --git a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
+index 39373f29..7a6bd510 100644
+--- a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
++++ b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_private.h
+@@ -118,6 +118,7 @@ typedef struct
+     NvU64   alignment;                                          // Alignment of the start, a power of two
+     NvU64   pageSize;
+     NvU32   key;                                                // PMA_ALLOCATE_* flags that select where to look
++    NvU64   startFrame;                                         // First frame of the region the scan looked at (nv_pma_small_reserve_mb)
+     NvBool  bValid;
+ } PMA_NEG_CACHE_ENTRY;
+ 
+diff --git a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
+index a23c38d3..e05e692a 100644
+--- a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
++++ b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
+@@ -60,6 +60,7 @@ typedef struct pma_regmap
+     NvU32 scanIgnoreMask;             /* Map planes the contiguous scan treats as clear, see below */
+     NvBool bScanBestFit;              /* Place the next scan in the smallest free run, see below */
+     NvBool bScanUsedBestFit;          /* The last scan placed its pages that way */
++    NvU64 scanStartFrame;             /* First frame the next scan looks at, see below */
+ } PMA_REGMAP;
+ 
+ void pmaRegmapPrint(PMA_REGMAP *pMap);
+@@ -94,6 +95,50 @@ void pmaRegmapSetScanIgnoreMask(void *pMap, NvU32 mask);
+ void pmaRegmapSetScanBestFit(void *pMap, NvBool bBestFit);
+ NvBool pmaRegmapScanUsedBestFit(void *pMap);
+ 
++/*!
++ * @brief Makes the scans of the regmap that name no address range and no
++ * localized memory start at frame startFrame of the region instead of its
++ * first frame, to keep the frames below for other allocations (the reserve
++ * of nv_pma_small_reserve_mb). Both passes, over free and over evictable
++ * pages, start there, in either direction. Set and reset it (0) under the
++ * PMA lock around the scan it is meant for, like the ignore mask. The start
++ * is capped by pmaRegmapReserveFrames(). A scan held there does not fall
++ * back to the frames below when it fails. It only limits the scans: the
++ * eviction of a discontiguous allocation picks its pages in the whole region.
++ */
++void pmaRegmapSetScanStart(void *pMap, NvU64 startFrame);
++
++/*!
++ * @brief The frames of a reserve of numFrames at the bottom of the region,
++ * capped to PMA_REGMAP_RESERVE_MAX_SHIFT (1/64) of the region, so that it
++ * never takes more than a small part of a small region. Its end is then
++ * rounded up to the next physical PMA_REGMAP_RESERVE_ALIGN (2 MiB)
++ * boundary, so that the memory above it starts on one, as the 2 MiB pages
++ * do; if that passes the cap, it is rounded down instead, and if no
++ * boundary lies within the capped reserve, it stays as it is. The result
++ * never decreases when numFrames grows.
++ */
++#define PMA_REGMAP_RESERVE_MAX_SHIFT 6
++#define PMA_REGMAP_RESERVE_ALIGN     (2ULL << 20)
++NvU64 pmaRegmapReserveFrames(void *pMap, NvU64 numFrames);
++
++/*!
++ * @brief The number of frames in [firstFrame, firstFrame + numFrames) of the
++ * region that are in use in any map plane. Call with the PMA lock held.
++ */
++NvU64 pmaRegmapCountUsedFrames(void *pMap, NvU64 firstFrame, NvU64 numFrames);
++
++/*!
++ * @brief The largest run of free frames and the number of free frames from
++ * frame firstFrame to the end of the region, and, if pLargestFreeAll is not
++ * NULL, the largest run of free frames in the whole region, in the same
++ * pass. Free means neither pinned nor unpinned, as for
++ * pmaRegmapGetLargestFree(). Call with the PMA lock held.
++ */
++void pmaRegmapGetFreeFrom(void *pMap, NvU64 firstFrame,
++                          NvU64 *pLargestFreeFrames, NvU64 *pFreeFrames,
++                          NvU64 *pLargestFreeAll);
++
+ void pmaRegmapCopyPlanes(PMA_REGMAP *pMap, NvU64 firstFrame, NvU64 numFrames,
+                          NvU64 *pBuf, NvU64 planeWords);
+ 
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+index ecec8a7f..8c6463f4 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+@@ -132,6 +132,10 @@ _pmaScrubberIdle
+ // frames (the retry after the scrubber wait) is entered as one that did not
+ // allow eviction. Requests that name an address range, a region, a
+ // speed or localized memory, or that turn the blacklist off, are not cached.
++// A scan that left out the reserve at the bottom of the region
++// (nv_pma_small_reserve_mb) looked at fewer frames: its failure stands only
++// for requests that start at the same frame or above, whatever the reserve
++// is by then.
+ //
+ #define PMA_NEG_CACHE_KEY_MASK (PMA_ALLOCATE_DONT_EVICT | PMA_ALLOCATE_PROTECTED_REGION | \
+                                 PMA_ALLOCATE_NO_ZERO)
+@@ -156,7 +160,8 @@ _pmaNegCacheLookup
+     NvU64  frames,
+     NvU64  alignment,
+     NvU64  pageSize,
+-    NvU32  flags
++    NvU32  flags,
++    NvU64  startFrame
+ )
+ {
+     NvU32 key = flags & PMA_NEG_CACHE_KEY_MASK;
+@@ -175,6 +180,8 @@ _pmaNegCacheLookup
+             continue;
+         if ((pEntry->key & PMA_ALLOCATE_DONT_EVICT) && !(key & PMA_ALLOCATE_DONT_EVICT))
+             continue;
++        if (pEntry->startFrame > startFrame)
++            continue;
+         if ((frames >= pEntry->frames) && (alignment >= pEntry->alignment))
+             return NV_TRUE;
+     }
+@@ -191,7 +198,8 @@ _pmaNegCacheStore
+     NvU64  frames,
+     NvU64  alignment,
+     NvU64  pageSize,
+-    NvU32  flags
++    NvU32  flags,
++    NvU64  startFrame
+ )
+ {
+     PMA_NEG_CACHE_ENTRY *pEntry;
+@@ -206,7 +214,7 @@ _pmaNegCacheStore
+         pPma->negCacheGen  = gen;
+         pPma->negCacheNext = 0;
+     }
+-    else if (_pmaNegCacheLookup(pPma, frames, alignment, pageSize, flags))
++    else if (_pmaNegCacheLookup(pPma, frames, alignment, pageSize, flags, startFrame))
+     {
+         return;
+     }
+@@ -218,6 +226,7 @@ _pmaNegCacheStore
+     pEntry->alignment = alignment;
+     pEntry->pageSize  = pageSize;
+     pEntry->key       = flags & PMA_NEG_CACHE_KEY_MASK;
++    pEntry->startFrame = startFrame;
+     pEntry->bValid    = NV_TRUE;
+     os_pma_cheap_event(NV_PMA_CHEAP_NEG_CACHE_STORE);
+ }
+@@ -825,6 +834,9 @@ _pmaAllocatePages
+     NvBool bScrubNoRun = NV_FALSE;
+     NvBool bNegCache = NV_FALSE;
+     NvBool bBestFit = NV_FALSE;
++    NvBool bReserveSmall = NV_FALSE;
++    NvU64 reserveBytes = 0;
++    NvU64 reserveStart = 0;
+ 
+     if (pPma == NULL || pPages == NULL || allocationCount == 0
+         || (pageSize != _PMA_64KB && pageSize != _PMA_128KB && pageSize != _PMA_2MB && pageSize != _PMA_512MB)
+@@ -939,6 +951,43 @@ _pmaAllocatePages
+         }
+     }
+ 
++    //
++    // Three classes with a reserve at the bottom of each region
++    // (nv_pma_small_reserve_mb): the small allocations, up to
++    // nv_pma_small_max_kb, are placed there first, and all others start
++    // above it, the ones below nv_pma_large_threshold_kb from there
++    // upwards, the large ones still from the top when placed from there.
++    // The small ones that live long, such as single 64 KiB pages, then no
++    // longer end up between the large ones. A small allocation that finds
++    // the reserve full goes above it like the others. Allocations with a
++    // placement of their own keep it, as for best fit, and may use the
++    // reserve. Only the start of the scan changes, not how it scans. The
++    // reserve is capped to 1/64 of each region (pmaRegmapReserveFrames).
++    // It is hard: a held allocation does not try the reserve before it
++    // fails, since the few medium ones that would fit once video memory
++    // is full would fill it, and the small ones that live long would be
++    // scattered again (reserve_held_would_fit counts what that costs).
++    // The eviction of a discontiguous allocation still looks at the whole
++    // region and may hand out pages in the reserve (see there).
++    //
++    if (os_pma_small_reserve((NvU64)allocationCount * pageSize, &reserveBytes, &bReserveSmall))
++    {
++        if (rangeFlag || localizedFlag || blacklistOffFlag ||
++            (flags & (PMA_ALLOCATE_SPECIFY_REGION_ID | PMA_ALLOCATE_SPECIFY_MINIMUM_SPEED |
++                      PMA_ALLOCATE_PROTECTED_REGION)))
++        {
++            os_pma_reserve_event(NV_PMA_RESERVE_SKIP);
++            reserveBytes = 0;
++            bReserveSmall = NV_FALSE;
++        }
++        else if (!bReserveSmall)
++        {
++            reserveStart = reserveBytes >> PMA_PAGE_SHIFT;
++            pTrace->reserve_held = NV_TRUE;
++            pTrace->reserve_frames = reserveStart;
++        }
++    }
++
+     //
+     // Scrub on free is enabled for this allocation request if the feature is enabled and the
+     // caller does not want to skip scrubber.
+@@ -1048,7 +1097,7 @@ _pmaAllocatePages
+ 
+         portSyncSpinlockAcquire(pPma->pPmaLock);
+         bHit = _pmaNegCacheLookup(pPma, numFramesToAllocateTotal, alignment,
+-                                  pageSize, flags);
++                                  pageSize, flags, reserveStart);
+         portSyncSpinlockRelease(pPma->pPmaLock);
+ 
+         if (bHit)
+@@ -1200,6 +1249,7 @@ pmaAllocatePages_retry:
+ 
+         numPagesAllocatedThisTime = 0;
+         pmaRegmapSetScanBestFit(pMap, bBestFit);
++        pmaRegmapSetScanStart(pMap, reserveStart);
+         status = (*useFunc)(pMap, addrBase, rangeStart, rangeEnd, numPagesLeftToAllocate,
+             curPages, pageSize, alignment, localizedFlag, localizedUgpuNum, &numPagesAllocatedThisTime, !tryEvict, reverseFlag);
+         if (bBestFit)
+@@ -1207,6 +1257,38 @@ pmaAllocatePages_retry:
+             pTrace->best_fit_used = (status == NV_OK) && pmaRegmapScanUsedBestFit(pMap);
+             pmaRegmapSetScanBestFit(pMap, NV_FALSE);
+         }
++        if (reserveBytes != 0)
++        {
++            NvU64 reserveFrames = pmaRegmapReserveFrames(pMap, reserveBytes >> PMA_PAGE_SHIFT);
++
++            // A small allocation with pages above the reserve found it full
++            if (bReserveSmall && (status == NV_OK))
++            {
++                NvU64 p;
++
++                for (p = 0; p < numPagesAllocatedThisTime; p++)
++                {
++                    NvU64 frame = (curPages[contigFlag ? 0 : p] - addrBase) >> PMA_PAGE_SHIFT;
++                    NvU64 last  = frame + (contigFlag ? numFramesToAllocateTotal : framesPerPage) - 1;
++
++                    if (last >= reserveFrames)
++                    {
++                        pTrace->reserve_overflow = NV_TRUE;
++                        break;
++                    }
++                    if (contigFlag)
++                        break;
++                }
++            }
++            //
++            // A sample: after the scan, before the pages of this allocation
++            // are marked, in the region scanned last, with every map plane
++            // (attributes such as scrubbing included) counted as used.
++            //
++            pTrace->reserve_used_bytes =
++                pmaRegmapCountUsedFrames(pMap, 0, reserveFrames) << PMA_PAGE_SHIFT;
++            pTrace->reserve_counted = NV_TRUE;
++        }
+ 
+         NV_ASSERT(numPagesAllocatedThisTime <= numPagesLeftToAllocate);
+ 
+@@ -1256,6 +1338,8 @@ pmaAllocatePages_retry:
+             }
+         }
+ 
++        pmaRegmapSetScanStart(pMap, 0);
++
+         //
+         // Adjust the counts and the pointer within the array of pages for the
+         // discontiguous case where only some pages might have been successfully
+@@ -1366,6 +1450,28 @@ pmaAllocatePages_retry:
+                                    status == NV_OK);
+                 pTrace->helper_calls++;
+                 pTrace->helper_status = status;
++
++                //
++                // The eviction may hand out pages of the whole region, the
++                // reserve included: UVM picks the chunks to evict itself, and
++                // keeping it out of the reserve could fail allocations that
++                // succeed today. Count an allocation held above the reserve
++                // that got pages in it that way.
++                //
++                if ((status == NV_OK) && (reserveStart != 0))
++                {
++                    NvU64 reserveFrames = pmaRegmapReserveFrames(pMap, reserveStart);
++                    NvU64 p;
++
++                    for (p = 0; p < numPagesLeftToAllocate; p++)
++                    {
++                        if (((curPages[p] - addrBase) >> PMA_PAGE_SHIFT) < reserveFrames)
++                        {
++                            pTrace->reserve_evict_intrusion = NV_TRUE;
++                            break;
++                        }
++                    }
++                }
+             }
+ 
+             if (status == NV_OK)
+@@ -1575,7 +1681,7 @@ pmaAllocatePages_retry:
+             portSyncSpinlockAcquire(pPma->pPmaLock);
+             _pmaNegCacheStore(pPma, scanGen, numFramesToAllocateTotal, alignment,
+                               pageSize, bScanEvict ? flags :
+-                              (flags | PMA_ALLOCATE_DONT_EVICT));
++                              (flags | PMA_ALLOCATE_DONT_EVICT), reserveStart);
+             portSyncSpinlockRelease(pPma->pPmaLock);
+         }
+         if (bScrubOnFree)
+@@ -1743,7 +1849,7 @@ normal_exit:
+     {
+         _pmaNegCacheStore(pPma, scanGen, numFramesToAllocateTotal, alignment,
+                           pageSize, bScanEvict ? flags :
+-                          (flags | PMA_ALLOCATE_DONT_EVICT));
++                          (flags | PMA_ALLOCATE_DONT_EVICT), reserveStart);
+     }
+ 
+     if (blacklistOffFlag)
+@@ -1782,6 +1888,56 @@ scrub_fatal:
+ 
+ }
+ 
++/*
++ * The largest free run and the free memory of a failed contiguous
++ * allocation, over the regions its scan could use: those of its protection
++ * (PMA_ALLOCATE_PROTECTED_REGION), as pmaSelectRegionOrder() picks them.
++ * For one that was held above the reserve, only the frames above it count:
++ * the free frames in the reserve were not open to it, so counting them
++ * would make a full and scattered rest look like a large enough run
++ * (frag_fail, largest_fits, last_largest_free, last_free_bytes). Its
++ * largest free run in the whole region, reserve included, goes to
++ * pLargestFreeAll, in the same pass.
++ */
++static void
++_pmaGetFreeForRequest
++(
++    PMA   *pPma,
++    NvU32  flags,
++    NvU64  reserveFrames,
++    NvU64 *pLargestFree,
++    NvU64 *pFreeBytes,
++    NvU64 *pLargestFreeAll
++)
++{
++    NvU64 largestFrames, freeFrames, largestAllFrames;
++    NvU32 i;
++
++    *pLargestFree = 0;
++    *pFreeBytes = 0;
++    *pLargestFreeAll = 0;
++
++    portSyncSpinlockAcquire(pPma->pPmaLock);
++    for (i = 0; i < pPma->regSize; i++)
++    {
++        void *pMap = pPma->pRegions[i];
++
++        if (!!(flags & PMA_ALLOCATE_PROTECTED_REGION) ^
++            pPma->pRegDescriptors[i]->bProtected)
++            continue;
++
++        pmaRegmapGetFreeFrom(pMap, pmaRegmapReserveFrames(pMap, reserveFrames),
++                             &largestFrames, &freeFrames,
++                             (reserveFrames != 0) ? &largestAllFrames : NULL);
++        if (reserveFrames == 0)
++            largestAllFrames = largestFrames;
++        *pLargestFree = NV_MAX(*pLargestFree, largestFrames << PMA_PAGE_SHIFT);
++        *pLargestFreeAll = NV_MAX(*pLargestFreeAll, largestAllFrames << PMA_PAGE_SHIFT);
++        *pFreeBytes += freeFrames << PMA_PAGE_SHIFT;
++    }
++    portSyncSpinlockRelease(pPma->pPmaLock);
++}
++
+ /*
+  * Count the allocations that fail for lack of memory. For a contiguous one,
+  * record the request, the largest free run and the free memory, so that
+@@ -1804,7 +1960,7 @@ pmaAllocatePages
+ {
+     static volatile NvU32 contigFailLogged;
+     NV_STATUS status;
+-    NvU64 bytes, largestFree, regionBase, largestOffset, freeBytes;
++    NvU64 bytes, largestFree, largestFreeAll, freeBytes;
+     NvU32 flags;
+     NvBool bEvictCb;
+     NvU64 startNs, failNs, diagStartNs;
+@@ -1830,6 +1986,18 @@ pmaAllocatePages
+     if (trace.best_fit)
+         os_pma_best_fit_event(trace.best_fit_used ? NV_PMA_BEST_FIT_PLACED :
+                                                     NV_PMA_BEST_FIT_FALLBACK);
++    if (trace.reserve_counted)
++        os_pma_reserve_usage(trace.reserve_used_bytes);
++    if (trace.reserve_held)
++    {
++        os_pma_reserve_event((status == NV_OK) ? NV_PMA_RESERVE_HELD : NV_PMA_RESERVE_HELD_FAIL);
++        if (trace.reserve_evict_intrusion && (status == NV_OK))
++            os_pma_reserve_event(NV_PMA_RESERVE_EVICT_INTRUSION);
++    }
++    else if (trace.reserve_counted && (status == NV_OK))
++    {
++        os_pma_reserve_event(trace.reserve_overflow ? NV_PMA_RESERVE_OVERFLOW : NV_PMA_RESERVE_SMALL);
++    }
+ 
+     if (status == NV_OK)
+         return status;
+@@ -1853,11 +2021,20 @@ pmaAllocatePages
+     if (trace.neg_cache_hit)
+         return status;
+ 
+-    largestOffset = 0;
+     diagStartNs = _pmaTimeNs();
+-    pmaGetLargestFree(pPma, &largestFree, &regionBase, &largestOffset);
+-    pmaGetFreeMemory(pPma, &freeBytes);
++    _pmaGetFreeForRequest(pPma, flags,
++                          trace.reserve_held ? trace.reserve_frames : 0,
++                          &largestFree, &freeBytes, &largestFreeAll);
+     trace.diag_ns = _pmaTimeNs() - diagStartNs;
++
++    //
++    // The cost of holding it above the reserve: it found no run above the
++    // reserve, but one in the whole region, so it would have been placed
++    // without the reserve (the alignment is not checked, as for
++    // largest_fits).
++    //
++    if (trace.reserve_held && (largestFree < bytes) && (largestFreeAll >= bytes))
++        trace.reserve_would_fit_bytes = bytes;
+     bEvictCb = (pPma->evictPagesCb != NULL);
+ 
+     os_pma_contig_fail_event(bytes, pageSize, flags, largestFree, freeBytes,
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+index ec76f2e1..54b27ace 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+@@ -689,6 +689,143 @@ pmaRegmapScanUsedBestFit
+     return ((PMA_REGMAP *)pMap)->bScanUsedBestFit;
+ }
+ 
++void
++pmaRegmapSetScanStart
++(
++    void  *pMap,
++    NvU64  startFrame
++)
++{
++    ((PMA_REGMAP *)pMap)->scanStartFrame = pmaRegmapReserveFrames(pMap, startFrame);
++}
++
++NvU64
++pmaRegmapReserveFrames
++(
++    void  *pMap,
++    NvU64  numFrames
++)
++{
++    PMA_REGMAP *pRegmap = (PMA_REGMAP *)pMap;
++    NvU64 cap = pRegmap->totalFrames >> PMA_REGMAP_RESERVE_MAX_SHIFT;
++    NvU64 frames = NV_MIN(numFrames, cap);
++    NvU64 end, up, down;
++
++    if (frames == 0)
++        return 0;
++
++    //
++    // End the reserve on a physical PMA_REGMAP_RESERVE_ALIGN boundary, so
++    // that the memory above it starts on one: round up, unless that passes
++    // the cap, then down, unless no boundary lies within the reserve.
++    // Rounding is monotone in numFrames, as the negative cache needs.
++    //
++    end  = pRegmap->addrBase + (frames << PMA_PAGE_SHIFT);
++    up   = NV_ALIGN_UP64(end, PMA_REGMAP_RESERVE_ALIGN);
++    down = NV_ALIGN_DOWN64(end, PMA_REGMAP_RESERVE_ALIGN);
++    if (((up - pRegmap->addrBase) >> PMA_PAGE_SHIFT) <= cap)
++        return (up - pRegmap->addrBase) >> PMA_PAGE_SHIFT;
++    if (down > pRegmap->addrBase)
++        return (down - pRegmap->addrBase) >> PMA_PAGE_SHIFT;
++    return frames;
++}
++
++NvU64
++pmaRegmapCountUsedFrames
++(
++    void  *pMap,
++    NvU64  firstFrame,
++    NvU64  numFrames
++)
++{
++    PMA_REGMAP *pRegmap = (PMA_REGMAP *)pMap;
++    NvU64 end, w, used, count = 0;
++    NvU32 i;
++
++    end = NV_MIN(firstFrame + numFrames, pRegmap->totalFrames);
++    for (w = PAGE_MAPIDX(firstFrame); (w << FRAME_TO_U64_SHIFT) < end; w++)
++    {
++        used = 0;
++        for (i = 0; i < PMA_BITS_PER_PAGE; i++)
++            used |= pRegmap->map[i][w];
++        if ((w << FRAME_TO_U64_SHIFT) < firstFrame)
++            used &= NV_U64_MAX << PAGE_BITIDX(firstFrame);
++        if (((w + 1) << FRAME_TO_U64_SHIFT) > end)
++            used &= NV_U64_MAX >> (FRAME_TO_U64_SIZE - PAGE_BITIDX(end));
++        count += nvPopCount64(used);
++    }
++    return count;
++}
++
++void
++pmaRegmapGetFreeFrom
++(
++    void  *pMap,
++    NvU64  firstFrame,
++    NvU64 *pLargestFreeFrames,
++    NvU64 *pFreeFrames,
++    NvU64 *pLargestFreeAll
++)
++{
++    PMA_REGMAP *pRegmap = (PMA_REGMAP *)pMap;
++    NvU64 w, used, all, run = 0, largest = 0, free = 0;
++    NvU64 runAll = 0, largestAll = 0;
++    NvU64 end = pRegmap->totalFrames;
++    NvU32 pos;
++
++    //
++    // The whole region only when asked for; the part below firstFrame is
++    // passed with the words of its own, then the rest once for both.
++    //
++    for (w = (pLargestFreeAll != NULL) ? 0 : PAGE_MAPIDX(firstFrame);
++         (w << FRAME_TO_U64_SHIFT) < end; w++)
++    {
++        all = pRegmap->map[MAP_IDX_ALLOC_UNPIN][w] |
++              pRegmap->map[MAP_IDX_ALLOC_PIN][w];
++        // Frames past the region count as used
++        if (((w + 1) << FRAME_TO_U64_SHIFT) > end)
++            all |= NV_U64_MAX << PAGE_BITIDX(end);
++
++        if (pLargestFreeAll != NULL)
++        {
++            if (all == 0)
++                runAll += FRAME_TO_U64_SIZE;
++            else
++            {
++                runAll += portUtilCountTrailingZeros64(all);
++                largestAll = NV_MAX(largestAll, runAll);
++                largestAll = NV_MAX(largestAll, (NvU64)maxZerosGet(all, &pos));
++                runAll = portUtilCountLeadingZeros64(all);
++            }
++        }
++
++        if (((w + 1) << FRAME_TO_U64_SHIFT) <= firstFrame)
++            continue;
++
++        // Frames below firstFrame count as used
++        used = all;
++        if ((w << FRAME_TO_U64_SHIFT) < firstFrame)
++            used |= ~(NV_U64_MAX << PAGE_BITIDX(firstFrame));
++
++        free += FRAME_TO_U64_SIZE - nvPopCount64(used);
++        if (used == 0)
++        {
++            run += FRAME_TO_U64_SIZE;
++            continue;
++        }
++        run += portUtilCountTrailingZeros64(used);
++        largest = NV_MAX(largest, run);
++        largest = NV_MAX(largest, (NvU64)maxZerosGet(used, &pos));
++        run = portUtilCountLeadingZeros64(used);
++    }
++    largest = NV_MAX(largest, run);
++
++    *pLargestFreeFrames = largest;
++    *pFreeFrames = free;
++    if (pLargestFreeAll != NULL)
++        *pLargestFreeAll = NV_MAX(largestAll, runAll);
++}
++
+ void *
+ pmaRegmapInit
+ (
+@@ -2338,6 +2475,16 @@ pmaRegmapScanContiguous
+         localStart = NV_MAX(localStart, localizedFrameBase);
+         localEnd = NV_MIN(localEnd, localizedFrameBase + localizedFrameCount - 1);
+     }
++    else if ((rangeStart == 0) && (rangeEnd == 0) && (pRegmap->scanStartFrame != 0))
++    {
++        // Leave the reserve at the bottom of the region to others
++        localStart = NV_MAX(localStart, pRegmap->scanStartFrame);
++        if (localStart > localEnd)
++        {
++            *numPagesAlloc = 0;
++            return NV_ERR_NO_MEMORY;
++        }
++    }
+ 
+     pRegmap->bScanUsedBestFit = NV_FALSE;
+ 
+@@ -2483,6 +2630,16 @@ pmaRegmapScanDiscontiguous
+         localStart = NV_MAX(localStart, localizedFrameBase);
+         localEnd = NV_MIN(localEnd, localizedFrameBase + localizedFrameCount - 1);
+     }
++    else if ((rangeStart == 0) && (rangeEnd == 0) && (pRegmap->scanStartFrame != 0))
++    {
++        // Leave the reserve at the bottom of the region to others
++        localStart = NV_MAX(localStart, pRegmap->scanStartFrame);
++        if (localStart > localEnd)
++        {
++            *numPagesAlloc = 0;
++            return NV_ERR_NO_MEMORY;
++        }
++    }
+ 
+     pRegmap->bScanUsedBestFit = NV_FALSE;
+ 

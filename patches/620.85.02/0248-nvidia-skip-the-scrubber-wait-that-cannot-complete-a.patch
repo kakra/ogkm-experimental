@@ -1,0 +1,331 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 31 Dec 2026 19:39:38 +0100
+Subject: [PATCH] nvidia: skip the scrubber wait that cannot complete a run
+
+In a game session with video memory full (Star Wars Jedi: Survivor,
+RTX 3080 Ti), the failed contiguous PMA allocations spent 99.4 % of
+their time in the first wait for the scrubber: 3026 waits of 6.1 ms on
+average and up to 10.9 ms, of 18.5 s in all, while the scans took
+12 us. Each wait collected one item of scrub work, and in the last
+failure recorded, the free memory was 3327 frames before and after the
+wait: pmaFreePages() counts the pages it hands to the scrubber as free
+already. The scrubber clears
+them with the copy engine, behind the rendering work of the game, and
+the allocation mutex stays held all that time.
+
+The wait can only help a contiguous allocation if the pages being
+scrubbed complete a run. Scan each region the first pass failed in
+again with the ATTRIB_SCRUBBING plane treated as clear, under the same
+PMA lock hold and with the same range, alignment, localization and
+eviction setting as the scan before it. If no region has a run then,
+skip the wait as for an idle scrubber, and count it as
+cheap_scrub1_skipped_norun. Any other result, or a region not checked,
+keeps the wait.
+
+The check runs only while the scrubber holds work, and only for
+contiguous allocations without PMA_ALLOCATE_ALLOW_PARTIAL: a
+discontiguous allocation takes any page the wait frees. A free after
+the scan, while the PMA lock is not held, changes the free generation
+and keeps the wait: the pages it hands to the scrubber are not in the
+check.
+
+pma_contig_fail shows the time of the check as precheck_ns_total and
+precheck_ns_max; it is part of scan1.
+
+Changes:
+- v2 (2026-12-31): Keep the wait when the free generation changed since
+  the scan. A block freed after the PMA lock was released goes to the
+  scrubber; v1 skipped the wait on the check made before, and the retry
+  found the block still being scrubbed and failed a request that the
+  wait would have completed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h     | 14 ++++++
+ kernel-open/nvidia/nv-procfs.c                |  3 ++
+ kernel-open/nvidia/os-interface.c             |  4 ++
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h  | 14 ++++++
+ .../gpu/mem_mgr/phys_mem_allocator/regmap.h   | 10 ++++
+ .../phys_mem_allocator/phys_mem_allocator.c   | 49 +++++++++++++++++++
+ .../gpu/mem_mgr/phys_mem_allocator/regmap.c   | 16 +++++-
+ 7 files changed, 108 insertions(+), 2 deletions(-)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index eccf8dea..b582353c 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -119,6 +119,12 @@ typedef enum
+      * and did not call the scrubber idle
+      */
+     NV_PMA_CHEAP_SCRUB_PENDING,
++    /*
++     * the first wait for the scrubber, after a pass without eviction: a
++     * contiguous allocation finds no run even with the pages being
++     * scrubbed counted as free
++     */
++    NV_PMA_CHEAP_SCRUB1_SKIPPED_NORUN,
+     /* the retry after the first wait, with no frame freed since the first pass */
+     NV_PMA_CHEAP_SCAN2_SKIPPED,
+     /* a contiguous allocation failed from the negative cache, without a scan */
+@@ -205,6 +211,9 @@ typedef struct
+     NvU64 scrub2_items;
+     NvU64 diag_ns_total;
+     NvU64 diag_ns_max;
++    /* the scans with the pages being scrubbed counted as free, part of scan1 */
++    NvU64 precheck_ns_total;
++    NvU64 precheck_ns_max;
+     NvU64 in_flight_total;
+     NvU64 in_flight_max;
+     NvU64 last_lock_wait_ns;
+@@ -268,6 +277,11 @@ typedef struct
+     NvU64 scrub_items[2];
+     /* reading the free memory and the largest free run after the failure */
+     NvU64 diag_ns;
++    /*
++     * scanning again with the pages being scrubbed counted as free, to see
++     * whether the first wait for the scrubber can help; part of scan_ns[0]
++     */
++    NvU64 precheck_ns;
+     /* other allocations inside pmaAllocatePages() at entry */
+     NvU32 in_flight;
+     /* failed from the negative cache, without a scan */
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 7015a300..b814ed57 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -623,6 +623,7 @@ static const char * const nv_pma_cheap_names[NV_PMA_CHEAP_EVENT_COUNT] =
+     [NV_PMA_CHEAP_SCRUB1_SKIPPED_SHORT] = "cheap_scrub1_skipped_short",
+     [NV_PMA_CHEAP_SCRUB1_SKIPPED_IDLE] = "cheap_scrub1_skipped_idle",
+     [NV_PMA_CHEAP_SCRUB_PENDING] = "cheap_scrub_pending",
++    [NV_PMA_CHEAP_SCRUB1_SKIPPED_NORUN] = "cheap_scrub1_skipped_norun",
+     [NV_PMA_CHEAP_SCAN2_SKIPPED] = "cheap_scan2_skipped",
+     [NV_PMA_CHEAP_NEG_CACHE_HIT] = "cheap_neg_cache_hit",
+     [NV_PMA_CHEAP_NEG_CACHE_STORE] = "cheap_neg_cache_store",
+@@ -689,6 +690,8 @@ nv_procfs_read_pma_contig_fail(
+     seq_printf(s, "scrub2_items %llu\n", st.scrub2_items);
+     seq_printf(s, "diag_ns_total %llu\n", st.diag_ns_total);
+     seq_printf(s, "diag_ns_max %llu\n", st.diag_ns_max);
++    seq_printf(s, "precheck_ns_total %llu\n", st.precheck_ns_total);
++    seq_printf(s, "precheck_ns_max %llu\n", st.precheck_ns_max);
+     seq_printf(s, "in_flight_total %llu\n", st.in_flight_total);
+     seq_printf(s, "in_flight_max %llu\n", st.in_flight_max);
+     seq_printf(s, "last_lock_wait_ns %llu\n", st.last_lock_wait_ns);
+diff --git a/kernel-open/nvidia/os-interface.c b/kernel-open/nvidia/os-interface.c
+index 55f95629..82bd09ed 100644
+--- a/kernel-open/nvidia/os-interface.c
++++ b/kernel-open/nvidia/os-interface.c
+@@ -1561,6 +1561,7 @@ enum
+     NV_PMA_CF_T_SCAN2,
+     NV_PMA_CF_T_SCRUB2,
+     NV_PMA_CF_T_DIAG,
++    NV_PMA_CF_T_PRECHECK,
+     NV_PMA_CF_T_COUNT
+ };
+ static atomic64_t nv_pma_cf_t_total[NV_PMA_CF_T_COUNT];
+@@ -1698,6 +1699,8 @@ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats)
+     stats->scrub2_items      = atomic64_read(&nv_pma_cf_scrub_items[1]);
+     stats->diag_ns_total     = atomic64_read(&nv_pma_cf_t_total[NV_PMA_CF_T_DIAG]);
+     stats->diag_ns_max       = atomic64_read(&nv_pma_cf_t_max[NV_PMA_CF_T_DIAG]);
++    stats->precheck_ns_total = atomic64_read(&nv_pma_cf_t_total[NV_PMA_CF_T_PRECHECK]);
++    stats->precheck_ns_max   = atomic64_read(&nv_pma_cf_t_max[NV_PMA_CF_T_PRECHECK]);
+     stats->in_flight_total   = atomic64_read(&nv_pma_cf_in_flight_total);
+     stats->in_flight_max     = atomic64_read(&nv_pma_cf_in_flight_max);
+     stats->last_lock_wait_ns = atomic64_read(&nv_pma_cf_t_last[NV_PMA_CF_T_LOCK_WAIT]);
+@@ -1779,6 +1782,7 @@ void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *trace)
+     nv_pma_cf_time(NV_PMA_CF_T_SCAN2, trace->scan_ns[1]);
+     nv_pma_cf_time(NV_PMA_CF_T_SCRUB2, trace->scrub_ns[1]);
+     nv_pma_cf_time(NV_PMA_CF_T_DIAG, trace->diag_ns);
++    nv_pma_cf_time(NV_PMA_CF_T_PRECHECK, trace->precheck_ns);
+     if (trace->scrub_items[0] != 0)
+         atomic64_inc(&nv_pma_cf_scrub_items[0]);
+     if (trace->scrub_items[1] != 0)
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index eccf8dea..b582353c 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -119,6 +119,12 @@ typedef enum
+      * and did not call the scrubber idle
+      */
+     NV_PMA_CHEAP_SCRUB_PENDING,
++    /*
++     * the first wait for the scrubber, after a pass without eviction: a
++     * contiguous allocation finds no run even with the pages being
++     * scrubbed counted as free
++     */
++    NV_PMA_CHEAP_SCRUB1_SKIPPED_NORUN,
+     /* the retry after the first wait, with no frame freed since the first pass */
+     NV_PMA_CHEAP_SCAN2_SKIPPED,
+     /* a contiguous allocation failed from the negative cache, without a scan */
+@@ -205,6 +211,9 @@ typedef struct
+     NvU64 scrub2_items;
+     NvU64 diag_ns_total;
+     NvU64 diag_ns_max;
++    /* the scans with the pages being scrubbed counted as free, part of scan1 */
++    NvU64 precheck_ns_total;
++    NvU64 precheck_ns_max;
+     NvU64 in_flight_total;
+     NvU64 in_flight_max;
+     NvU64 last_lock_wait_ns;
+@@ -268,6 +277,11 @@ typedef struct
+     NvU64 scrub_items[2];
+     /* reading the free memory and the largest free run after the failure */
+     NvU64 diag_ns;
++    /*
++     * scanning again with the pages being scrubbed counted as free, to see
++     * whether the first wait for the scrubber can help; part of scan_ns[0]
++     */
++    NvU64 precheck_ns;
+     /* other allocations inside pmaAllocatePages() at entry */
+     NvU32 in_flight;
+     /* failed from the negative cache, without a scan */
+diff --git a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
+index 45e78fb4..ef2e1421 100644
+--- a/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
++++ b/src/nvidia/inc/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.h
+@@ -57,6 +57,7 @@ typedef struct pma_regmap
+     PMA_STATS *pPmaStats;             /* Point back to the public struct in PMA structure */
+     NvBool bProtected;                /* The memory segment tracked by this regmap is protected (VPR/CPR) */
+     volatile NvU64 *pFreeGeneration;  /* Bumped when frames may have become available, NULL if unused */
++    NvU32 scanIgnoreMask;             /* Map planes the contiguous scan treats as clear, see below */
+ } PMA_REGMAP;
+ 
+ void pmaRegmapPrint(PMA_REGMAP *pMap);
+@@ -68,6 +69,15 @@ void pmaRegmapPrint(PMA_REGMAP *pMap);
+  */
+ void pmaRegmapSetFreeGeneration(void *pMap, volatile NvU64 *pFreeGeneration);
+ 
++/*!
++ * @brief Makes the contiguous scans of the regmap treat the map planes in
++ * mask (NVBIT(MAP_IDX_...)) as clear, to ask whether a run would exist
++ * without them, such as with the pages being scrubbed counted as free. Set
++ * and reset it under the PMA lock, around the scan it is meant for, since
++ * the allocations of the regmap share it. 0 restores the normal scan.
++ */
++void pmaRegmapSetScanIgnoreMask(void *pMap, NvU32 mask);
++
+ void pmaRegmapCopyPlanes(PMA_REGMAP *pMap, NvU64 firstFrame, NvU64 numFrames,
+                          NvU64 *pBuf, NvU64 planeWords);
+ 
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+index 8837a6c9..89705288 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+@@ -821,6 +821,7 @@ _pmaAllocatePages
+     NvU64 scanGen = 0;
+     NvBool bScanEvict = NV_FALSE;
+     NvBool bPredicted = NV_FALSE;
++    NvBool bScrubNoRun = NV_FALSE;
+     NvBool bNegCache = NV_FALSE;
+ 
+     if (pPma == NULL || pPages == NULL || allocationCount == 0
+@@ -1033,6 +1034,12 @@ pmaAllocatePages_retry:
+     //
+     bScanEvict = tryEvict;
+ 
++    //
++    // Whether every region this pass failed in has no run even with the
++    // pages being scrubbed counted as free (see the scan loop).
++    //
++    bScrubNoRun = NV_TRUE;
++
+     // Check if scrubbing is done before allocating each time before we retry
+     if (bScrubOnFree)
+     {
+@@ -1131,6 +1138,45 @@ pmaAllocatePages_retry:
+                       numPagesAllocatedThisTime == numPagesLeftToAllocate);
+         }
+ 
++        //
++        // A contiguous allocation that failed here waits for the scrubber
++        // next. That only helps if the pages being scrubbed complete a run,
++        // so scan the region again with them counted as free, still under
++        // the PMA lock and with the same range, alignment and eviction as
++        // the scan above. Any result other than no memory, or a region not
++        // checked, keeps the wait, and so does a free after the PMA lock is
++        // released (the free generation changed): the pages it hands to the
++        // scrubber are not in the check. A discontiguous allocation takes
++        // any page the wait frees, so it is not checked.
++        //
++        if ((status == NV_ERR_NO_MEMORY) && bScrubNoRun)
++        {
++            if (contigFlag && !partialFlag && bScrubOnFree && tryAlloc &&
++                !_pmaScrubberIdle(pPma))
++            {
++                NvU64 precheckStartNs = _pmaTimeNs();
++                NvU64 precheckBase = 0;
++                NvU64 precheckPages = 0;
++                NV_STATUS precheck;
++
++                pmaRegmapSetScanIgnoreMask(pMap, ATTRIB_SCRUBBING);
++                precheck = (*useFunc)(pMap, addrBase, rangeStart, rangeEnd,
++                                      numPagesLeftToAllocate, &precheckBase,
++                                      pageSize, alignment, localizedFlag,
++                                      localizedUgpuNum, &precheckPages,
++                                      !tryEvict, reverseFlag);
++                pmaRegmapSetScanIgnoreMask(pMap, 0);
++                pTrace->precheck_ns += _pmaTimeNs() - precheckStartNs;
++
++                if (precheck != NV_ERR_NO_MEMORY)
++                    bScrubNoRun = NV_FALSE;
++            }
++            else
++            {
++                bScrubNoRun = NV_FALSE;
++            }
++        }
++
+         //
+         // Adjust the counts and the pointer within the array of pages for the
+         // discontiguous case where only some pages might have been successfully
+@@ -1346,6 +1392,9 @@ pmaAllocatePages_retry:
+                 skipEvent = NV_PMA_CHEAP_SCRUB1_SKIPPED_SHORT;
+             else if (_pmaScrubberIdle(pPma))
+                 skipEvent = NV_PMA_CHEAP_SCRUB1_SKIPPED_IDLE;
++            else if (contigFlag && !partialFlag && bScrubNoRun &&
++                     (*(volatile NvU64 *)&pPma->freeGeneration == scanGen))
++                skipEvent = NV_PMA_CHEAP_SCRUB1_SKIPPED_NORUN;
+         }
+ 
+         scrubStartNs = _pmaTimeNs();
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+index d4342567..424c8398 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
+@@ -416,6 +416,16 @@ pmaRegmapSetFreeGeneration
+     ((PMA_REGMAP *)pMap)->pFreeGeneration = pFreeGeneration;
+ }
+ 
++void
++pmaRegmapSetScanIgnoreMask
++(
++    void  *pMap,
++    NvU32  mask
++)
++{
++    ((PMA_REGMAP *)pMap)->scanIgnoreMask = mask;
++}
++
+ void *
+ pmaRegmapInit
+ (
+@@ -1289,7 +1299,8 @@ localized_free_found:
+         //
+         // Persistent pages may still be evictable, so skip checking for ATTRIB_PERSISTENT here as well.
+         //
+-        if (((i == MAP_IDX_ALLOC_UNPIN) || (i == MAP_IDX_PERSISTENT)) && bSearchEvictable)
++        if ((((i == MAP_IDX_ALLOC_UNPIN) || (i == MAP_IDX_PERSISTENT)) && bSearchEvictable) ||
++            (pRegmap->scanIgnoreMask & NVBIT(i)))
+         {
+             continue;
+         }
+@@ -1452,7 +1463,8 @@ localized_free_found:
+         //
+         // Persistent pages may still be evictable, so skip checking for ATTRIB_PERSISTENT here as well.
+         //
+-        if (((i == MAP_IDX_ALLOC_UNPIN) || (i == MAP_IDX_PERSISTENT)) && bSearchEvictable)
++        if ((((i == MAP_IDX_ALLOC_UNPIN) || (i == MAP_IDX_PERSISTENT)) && bSearchEvictable) ||
++            (pRegmap->scanIgnoreMask & NVBIT(i)))
+         {
+             continue;
+         }

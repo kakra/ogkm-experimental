@@ -1,0 +1,366 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kai Krakow <kai@kaishome.de>
+Date: Thu, 31 Dec 2026 19:44:42 +0100
+Subject: [PATCH] nvidia: place large contiguous allocations from the top
+
+PMA places every contiguous allocation at the first run that fits,
+scanning each region from the bottom. With video memory full, the
+small allocations fill the holes at the bottom and cut them up, and
+the large ones find no run: in a game session (Star Wars Jedi:
+Survivor, RTX 3080 Ti) 98 % of about 700 failed contiguous allocations
+per minute had enough free memory, but no run of it large enough. The
+failed requests were 4 MiB to 15 MiB of 64 KiB pages; the bitmap of
+video memory shows the free space cut into short runs at the bottom
+and a large run at the top until that fills up too.
+
+Add a placement that scans from the top of the region for large
+pinned contiguous allocations, with the reverse scan PMA has for
+PMA_ALLOCATE_REVERSE_ALLOC, while the small ones keep the scan from
+the bottom. Large and small allocations then fill the region from
+opposite ends, and the small ones no longer cut into the space of the
+large ones. Two module parameters, writable at run time, control it:
+nv_pma_large_from_top (1, the default, places from the top; 0 keeps
+the placement of the driver) and nv_pma_large_threshold_kb, the smallest
+allocation placed from the top, 4096 by default, the smallest size among
+the failed requests above. It is on by default because it has to hold
+from the first allocations after the module is loaded: the desktop and
+its applications allocate before anyone could turn it on, and without
+it their small allocations, and those made during a game, cut up the
+region again after every game (after one session here the largest free
+run was 650 MiB of 8.3 GiB free, 7.5 GiB before).
+
+Allocations that ask for a direction, an address range, a region, a
+minimum speed, localized or protected memory, persistence, partial
+results or the blacklist off keep their placement, as do the unpinned
+ones of UVM and the NUMA path. Only the scan within a region turns:
+the order of the regions stays as pmaSelector() chose it, which on
+GPUs with one region (as here) makes no difference. The memory the
+driver reserves at the top of video memory lies outside the region:
+here it ends about 300 MiB below the end of the 12 GiB, and after boot
+its top 7.8 GiB are one free run. Whether a run
+exists does not depend on the direction of the scan, so the negative
+cache and the check before the scrubber wait stay valid for both.
+
+Only the persistence an allocation asks for with
+PMA_ALLOCATE_PERSISTENT keeps it at the bottom, not the persistence PMA
+forces on all allocations (bForcePersistence): the driver sets that
+whenever PreserveVideoMemoryAllocations is on, which its default (auto)
+does on any system with suspend notifiers. Where the pages lie does not
+matter for saving them on suspend.
+
+pma_contig_fail counts the allocations placed from the top as from_top
+and their failures as from_top_fail, and the large contiguous
+allocations left at the bottom by reason: from_top_skip_unpinned,
+from_top_skip_persist, from_top_skip_partial and
+from_top_skip_placement (a placement of their own).
+
+Changes:
+- v2 (2027-01-01): Check only PMA_ALLOCATE_PERSISTENT, not the
+  persistence forced by PreserveVideoMemoryAllocations. v1 left every
+  allocation at the bottom on a system with the default of that option
+  (RTX 3080 Ti: 857 contiguous allocations of 4 MiB and more after
+  turning it on, none placed from the top). Count the skipped large
+  allocations by reason, which would have shown it at once. Turn the
+  placement on by default (nv_pma_large_from_top=1), so that it also
+  covers the allocations of boot and desktop; 0 turns it off at run
+  time.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h     | 42 +++++++++++++++++
+ kernel-open/nvidia/nv-procfs.c                |  6 +++
+ kernel-open/nvidia/os-interface.c             | 44 ++++++++++++++++++
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h  | 42 +++++++++++++++++
+ .../phys_mem_allocator/phys_mem_allocator.c   | 45 +++++++++++++++++++
+ 5 files changed, 179 insertions(+)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index d0db9404..8f3f8cf7 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -134,6 +134,22 @@ typedef enum
+     NV_PMA_CHEAP_EVENT_COUNT
+ } nv_pma_cheap_event_t;
+ 
++/*
++ * Why nv_pma_large_from_top left a large contiguous allocation at the
++ * bottom of the region: unpinned (UVM), persistent as asked for by the
++ * allocation, partial results allowed, or a placement of its own (a
++ * direction, an address range, a region, a minimum speed, localized or
++ * protected memory, the blacklist off).
++ */
++typedef enum
++{
++    NV_PMA_FROM_TOP_SKIP_UNPINNED = 0,
++    NV_PMA_FROM_TOP_SKIP_PERSIST,
++    NV_PMA_FROM_TOP_SKIP_PARTIAL,
++    NV_PMA_FROM_TOP_SKIP_PLACEMENT,
++    NV_PMA_FROM_TOP_SKIP_COUNT
++} nv_pma_from_top_skip_t;
++
+ /*
+  * Details of the failed contiguous PMA allocations, read by
+  * /proc/driver/nvidia/pma_contig_fail. The last_* fields of one failure are
+@@ -249,6 +265,17 @@ typedef struct
+     NvU64 last_vidmem_bytes;
+     /* steps of failed allocations skipped, by nv_pma_cheap_event_t */
+     NvU64 cheap[NV_PMA_CHEAP_EVENT_COUNT];
++    /*
++     * large contiguous allocations placed from the top of the region
++     * (nv_pma_large_from_top), and those of them that failed
++     */
++    NvU64 from_top;
++    NvU64 from_top_fail;
++    /*
++     * large contiguous allocations that nv_pma_large_from_top left at the
++     * bottom, by nv_pma_from_top_skip_t
++     */
++    NvU64 from_top_skip[NV_PMA_FROM_TOP_SKIP_COUNT];
+ } nv_pma_contig_fail_t;
+ 
+ typedef enum
+@@ -291,6 +318,8 @@ typedef struct
+     /* passes whose scan was timed, and waits for the scrubber that ran */
+     NvU32 passes;
+     NvU32 scrub_calls;
++    /* placed from the top of the region (nv_pma_large_from_top) */
++    NvBool from_top;
+ } nv_pma_alloc_trace_t;
+ 
+ /*
+@@ -350,6 +379,19 @@ void NV_API_CALL os_pma_vidmem_fail_event(NvU32 attr, NvU32 attr2, NvU32 owner,
+ /* Read the details of the failed contiguous PMA allocations. */
+ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats);
+ 
++/*
++ * Whether a contiguous allocation of bytes that leaves its placement to PMA
++ * is placed from the top of the region: the module parameters
++ * nv_pma_large_from_top and nv_pma_large_threshold_kb.
++ */
++NvBool NV_API_CALL os_pma_from_top(NvU64 bytes);
++
++/* Count one allocation placed from the top, and whether it failed. */
++void NV_API_CALL os_pma_from_top_event(NvBool failed);
++
++/* Count one large contiguous allocation left at the bottom, and why. */
++void NV_API_CALL os_pma_from_top_skip_event(NvU32 reason);
++
+ /*
+  * Add one PMA allocation to the latency histograms: its trace, its whole
+  * time and whether it succeeded (otherwise it failed for lack of memory).
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 59680420..f65b1936 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -726,6 +726,12 @@ nv_procfs_read_pma_contig_fail(
+     seq_printf(s, "last_vidmem_bytes %llu\n", st.last_vidmem_bytes);
+     for (i = 0; i < NV_PMA_CHEAP_EVENT_COUNT; i++)
+         seq_printf(s, "%s %llu\n", nv_pma_cheap_names[i], st.cheap[i]);
++    seq_printf(s, "from_top %llu\n", st.from_top);
++    seq_printf(s, "from_top_fail %llu\n", st.from_top_fail);
++    seq_printf(s, "from_top_skip_unpinned %llu\n", st.from_top_skip[NV_PMA_FROM_TOP_SKIP_UNPINNED]);
++    seq_printf(s, "from_top_skip_persist %llu\n", st.from_top_skip[NV_PMA_FROM_TOP_SKIP_PERSIST]);
++    seq_printf(s, "from_top_skip_partial %llu\n", st.from_top_skip[NV_PMA_FROM_TOP_SKIP_PARTIAL]);
++    seq_printf(s, "from_top_skip_placement %llu\n", st.from_top_skip[NV_PMA_FROM_TOP_SKIP_PLACEMENT]);
+ 
+     return 0;
+ }
+diff --git a/kernel-open/nvidia/os-interface.c b/kernel-open/nvidia/os-interface.c
+index 2cbe0a79..28c06eed 100644
+--- a/kernel-open/nvidia/os-interface.c
++++ b/kernel-open/nvidia/os-interface.c
+@@ -1564,6 +1564,46 @@ enum
+     NV_PMA_CF_T_PRECHECK,
+     NV_PMA_CF_T_COUNT
+ };
++
++//
++// Placement of large contiguous allocations from the top of the region, to
++// keep the small ones, which PMA places from the bottom, from cutting up the
++// space the large ones need. On by default, so that it holds from the first
++// allocations after the module is loaded; both can be changed at run time.
++//
++static int nv_pma_large_from_top = 1;
++module_param(nv_pma_large_from_top, int, 0644);
++MODULE_PARM_DESC(nv_pma_large_from_top,
++                 "Place contiguous video memory allocations of at least nv_pma_large_threshold_kb from the top of the region (1 = on, default; 0 = off)");
++
++static unsigned int nv_pma_large_threshold_kb = 4096;
++module_param(nv_pma_large_threshold_kb, uint, 0644);
++MODULE_PARM_DESC(nv_pma_large_threshold_kb,
++                 "Smallest contiguous allocation in KiB that nv_pma_large_from_top places from the top (default 4096)");
++
++static atomic64_t nv_pma_from_top;
++static atomic64_t nv_pma_from_top_fail;
++static atomic64_t nv_pma_from_top_skip[NV_PMA_FROM_TOP_SKIP_COUNT];
++
++NvBool NV_API_CALL os_pma_from_top(NvU64 bytes)
++{
++    return (READ_ONCE(nv_pma_large_from_top) != 0) &&
++           (bytes >= ((NvU64)READ_ONCE(nv_pma_large_threshold_kb) << 10));
++}
++
++void NV_API_CALL os_pma_from_top_event(NvBool failed)
++{
++    atomic64_inc(&nv_pma_from_top);
++    if (failed)
++        atomic64_inc(&nv_pma_from_top_fail);
++}
++
++void NV_API_CALL os_pma_from_top_skip_event(NvU32 reason)
++{
++    if (reason < NV_PMA_FROM_TOP_SKIP_COUNT)
++        atomic64_inc(&nv_pma_from_top_skip[reason]);
++}
++
+ static atomic64_t nv_pma_cf_t_total[NV_PMA_CF_T_COUNT];
+ static atomic64_t nv_pma_cf_t_max[NV_PMA_CF_T_COUNT];
+ static atomic64_t nv_pma_cf_t_last[NV_PMA_CF_T_COUNT];
+@@ -1701,6 +1741,10 @@ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats)
+     stats->diag_ns_max       = atomic64_read(&nv_pma_cf_t_max[NV_PMA_CF_T_DIAG]);
+     stats->precheck_ns_total = atomic64_read(&nv_pma_cf_t_total[NV_PMA_CF_T_PRECHECK]);
+     stats->precheck_ns_max   = atomic64_read(&nv_pma_cf_t_max[NV_PMA_CF_T_PRECHECK]);
++    stats->from_top          = atomic64_read(&nv_pma_from_top);
++    stats->from_top_fail     = atomic64_read(&nv_pma_from_top_fail);
++    for (i = 0; i < NV_PMA_FROM_TOP_SKIP_COUNT; i++)
++        stats->from_top_skip[i] = atomic64_read(&nv_pma_from_top_skip[i]);
+     stats->in_flight_total   = atomic64_read(&nv_pma_cf_in_flight_total);
+     stats->in_flight_max     = atomic64_read(&nv_pma_cf_in_flight_max);
+     stats->last_lock_wait_ns = atomic64_read(&nv_pma_cf_t_last[NV_PMA_CF_T_LOCK_WAIT]);
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index d0db9404..8f3f8cf7 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -134,6 +134,22 @@ typedef enum
+     NV_PMA_CHEAP_EVENT_COUNT
+ } nv_pma_cheap_event_t;
+ 
++/*
++ * Why nv_pma_large_from_top left a large contiguous allocation at the
++ * bottom of the region: unpinned (UVM), persistent as asked for by the
++ * allocation, partial results allowed, or a placement of its own (a
++ * direction, an address range, a region, a minimum speed, localized or
++ * protected memory, the blacklist off).
++ */
++typedef enum
++{
++    NV_PMA_FROM_TOP_SKIP_UNPINNED = 0,
++    NV_PMA_FROM_TOP_SKIP_PERSIST,
++    NV_PMA_FROM_TOP_SKIP_PARTIAL,
++    NV_PMA_FROM_TOP_SKIP_PLACEMENT,
++    NV_PMA_FROM_TOP_SKIP_COUNT
++} nv_pma_from_top_skip_t;
++
+ /*
+  * Details of the failed contiguous PMA allocations, read by
+  * /proc/driver/nvidia/pma_contig_fail. The last_* fields of one failure are
+@@ -249,6 +265,17 @@ typedef struct
+     NvU64 last_vidmem_bytes;
+     /* steps of failed allocations skipped, by nv_pma_cheap_event_t */
+     NvU64 cheap[NV_PMA_CHEAP_EVENT_COUNT];
++    /*
++     * large contiguous allocations placed from the top of the region
++     * (nv_pma_large_from_top), and those of them that failed
++     */
++    NvU64 from_top;
++    NvU64 from_top_fail;
++    /*
++     * large contiguous allocations that nv_pma_large_from_top left at the
++     * bottom, by nv_pma_from_top_skip_t
++     */
++    NvU64 from_top_skip[NV_PMA_FROM_TOP_SKIP_COUNT];
+ } nv_pma_contig_fail_t;
+ 
+ typedef enum
+@@ -291,6 +318,8 @@ typedef struct
+     /* passes whose scan was timed, and waits for the scrubber that ran */
+     NvU32 passes;
+     NvU32 scrub_calls;
++    /* placed from the top of the region (nv_pma_large_from_top) */
++    NvBool from_top;
+ } nv_pma_alloc_trace_t;
+ 
+ /*
+@@ -350,6 +379,19 @@ void NV_API_CALL os_pma_vidmem_fail_event(NvU32 attr, NvU32 attr2, NvU32 owner,
+ /* Read the details of the failed contiguous PMA allocations. */
+ void NV_API_CALL os_pma_contig_fail_get(nv_pma_contig_fail_t *stats);
+ 
++/*
++ * Whether a contiguous allocation of bytes that leaves its placement to PMA
++ * is placed from the top of the region: the module parameters
++ * nv_pma_large_from_top and nv_pma_large_threshold_kb.
++ */
++NvBool NV_API_CALL os_pma_from_top(NvU64 bytes);
++
++/* Count one allocation placed from the top, and whether it failed. */
++void NV_API_CALL os_pma_from_top_event(NvBool failed);
++
++/* Count one large contiguous allocation left at the bottom, and why. */
++void NV_API_CALL os_pma_from_top_skip_event(NvU32 reason);
++
+ /*
+  * Add one PMA allocation to the latency histograms: its trace, its whole
+  * time and whether it succeeded (otherwise it failed for lack of memory).
+diff --git a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+index 66f2a026..7c1a12f7 100644
+--- a/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
++++ b/src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
+@@ -868,6 +868,49 @@ _pmaAllocatePages
+         return pmaNumaAllocate(pPma, allocationCount, pageSize, allocationOptions, pPages);
+     }
+ 
++    //
++    // Large pinned contiguous allocations that leave their placement to PMA
++    // can be placed from the top of each region (nv_pma_large_from_top), so
++    // that the small ones, placed from the bottom, do not cut up the space
++    // they need. Allocations that ask for a direction, an address range, a
++    // region, a speed, localized or protected memory, persistence, partial
++    // results or the blacklist off keep the normal placement, and so do the
++    // unpinned ones of UVM; pma_contig_fail counts them by reason. Only the
++    // persistence the allocation asks for counts, not bForcePersistence:
++    // PreserveVideoMemoryAllocations sets that for every allocation on any
++    // system with suspend notifiers, and where the pages lie does not
++    // matter for saving them on suspend. Only the scan within a region
++    // turns: the order of the regions stays as pmaSelector() chose it.
++    // Whether a run exists does not depend on the direction of the scan,
++    // so the negative cache and the check before the scrubber wait stay
++    // valid.
++    //
++    if (contigFlag && os_pma_from_top((NvU64)allocationCount * pageSize))
++    {
++        NvU32 skip = NV_PMA_FROM_TOP_SKIP_COUNT;
++
++        if (!pinFlag)
++            skip = NV_PMA_FROM_TOP_SKIP_UNPINNED;
++        else if (flags & PMA_ALLOCATE_PERSISTENT)
++            skip = NV_PMA_FROM_TOP_SKIP_PERSIST;
++        else if (partialFlag)
++            skip = NV_PMA_FROM_TOP_SKIP_PARTIAL;
++        else if (reverseFlag || rangeFlag || localizedFlag || blacklistOffFlag ||
++                 (flags & (PMA_ALLOCATE_SPECIFY_REGION_ID | PMA_ALLOCATE_SPECIFY_MINIMUM_SPEED |
++                           PMA_ALLOCATE_PROTECTED_REGION)))
++            skip = NV_PMA_FROM_TOP_SKIP_PLACEMENT;
++
++        if (skip == NV_PMA_FROM_TOP_SKIP_COUNT)
++        {
++            reverseFlag = NV_TRUE;
++            pTrace->from_top = NV_TRUE;
++        }
++        else
++        {
++            os_pma_from_top_skip_event(skip);
++        }
++    }
++
+     //
+     // Scrub on free is enabled for this allocation request if the feature is enabled and the
+     // caller does not want to skip scrubber.
+@@ -1748,6 +1791,8 @@ pmaAllocatePages
+ 
+     failNs = _pmaTimeNs() - startNs;
+     os_pma_alloc_latency(&trace, failNs, status == NV_OK);
++    if (trace.from_top)
++        os_pma_from_top_event(status != NV_OK);
+ 
+     if (status == NV_OK)
+         return status;

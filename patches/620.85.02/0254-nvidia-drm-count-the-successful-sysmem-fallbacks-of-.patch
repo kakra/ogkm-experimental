@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: maseckt <138674313+maseckt@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 16:24:13 +0100
+Subject: [PATCH] nvidia-drm: count the successful sysmem fallbacks of GEM
+ allocations
+
+gem_sysmem_fallback in /proc/driver/nvidia/vram_pressure counts the
+offscreen GEM allocations that failed in video memory and were retried
+in system memory, before the retry. Whether the retry succeeded can't
+be told from it: gem_alloc_fail also counts scanout allocations, so the
+difference of the two doesn't work.
+
+Count a successful retry as gem_sysmem_alloc_ok, once per allocation,
+right after nvKms->allocateMemory() returned memory in system memory and
+before the GEM handle is created. The retry in system memory is only
+tried after a failure in video memory, so the counter only counts that
+fallback.
+
+Based on maseckt's aa2fc7d639b3 ("feat(rm): count pressure and recovery
+outcomes"), which adds the counter with others to a port of the
+pressure counters; only this counter is taken here.
+
+Built, not tested.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ kernel-open/common/inc/nv-vram-pressure.h            | 2 ++
+ kernel-open/nvidia-drm/nvidia-drm-gem-nvkms-memory.c | 2 ++
+ kernel-open/nvidia/nv-procfs.c                       | 1 +
+ src/common/sdk/nvidia/inc/nv-vram-pressure.h         | 2 ++
+ 4 files changed, 7 insertions(+)
+
+diff --git a/kernel-open/common/inc/nv-vram-pressure.h b/kernel-open/common/inc/nv-vram-pressure.h
+index 6d599eee..8a54869c 100644
+--- a/kernel-open/common/inc/nv-vram-pressure.h
++++ b/kernel-open/common/inc/nv-vram-pressure.h
+@@ -88,6 +88,8 @@ typedef enum
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_FAIL,
+     /* kernel: a refill of the pageblock reserve held a buddy block back for low free memory and found none in CMA. */
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_LOW,
++    /* nvidia-drm: the system memory fallback of an offscreen GEM allocation succeeded. */
++    NV_VRAM_PRESSURE_GEM_SYSMEM_ALLOC_OK,
+     NV_VRAM_PRESSURE_EVENT_COUNT
+ } nv_vram_pressure_event_t;
+ 
+diff --git a/kernel-open/nvidia-drm/nvidia-drm-gem-nvkms-memory.c b/kernel-open/nvidia-drm/nvidia-drm-gem-nvkms-memory.c
+index d9dc5b3b..16de0fd3 100644
+--- a/kernel-open/nvidia-drm/nvidia-drm-gem-nvkms-memory.c
++++ b/kernel-open/nvidia-drm/nvidia-drm-gem-nvkms-memory.c
+@@ -794,6 +794,8 @@ int nv_drm_gem_alloc_nvkms_memory_ioctl(struct drm_device *dev,
+         os_vram_pressure_event(NV_VRAM_PRESSURE_GEM_SYSMEM_FALLBACK, p->memory_size);
+         allocParams.useVideoMemory = false;
+         pMemory = nvKms->allocateMemory(nv_dev->pDevice, &allocParams);
++        if (pMemory != NULL)
++            os_vram_pressure_event(NV_VRAM_PRESSURE_GEM_SYSMEM_ALLOC_OK, p->memory_size);
+     }
+ 
+     if (pMemory == NULL) {
+diff --git a/kernel-open/nvidia/nv-procfs.c b/kernel-open/nvidia/nv-procfs.c
+index 2f1d2711..a3990088 100644
+--- a/kernel-open/nvidia/nv-procfs.c
++++ b/kernel-open/nvidia/nv-procfs.c
+@@ -563,6 +563,7 @@ static const char * const nv_vram_pressure_names[NV_VRAM_PRESSURE_EVENT_COUNT] =
+     [NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL] = "sysmem_block_reserve_refill",
+     [NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_FAIL] = "sysmem_block_reserve_refill_fail",
+     [NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_LOW] = "sysmem_block_reserve_refill_low",
++    [NV_VRAM_PRESSURE_GEM_SYSMEM_ALLOC_OK] = "gem_sysmem_alloc_ok",
+ };
+ 
+ static int
+diff --git a/src/common/sdk/nvidia/inc/nv-vram-pressure.h b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+index 6d599eee..8a54869c 100644
+--- a/src/common/sdk/nvidia/inc/nv-vram-pressure.h
++++ b/src/common/sdk/nvidia/inc/nv-vram-pressure.h
+@@ -88,6 +88,8 @@ typedef enum
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_FAIL,
+     /* kernel: a refill of the pageblock reserve held a buddy block back for low free memory and found none in CMA. */
+     NV_VRAM_PRESSURE_SYSMEM_BLOCK_RESERVE_REFILL_LOW,
++    /* nvidia-drm: the system memory fallback of an offscreen GEM allocation succeeded. */
++    NV_VRAM_PRESSURE_GEM_SYSMEM_ALLOC_OK,
+     NV_VRAM_PRESSURE_EVENT_COUNT
+ } nv_vram_pressure_event_t;
+ 
