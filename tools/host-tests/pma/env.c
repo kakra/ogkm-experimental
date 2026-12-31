@@ -73,6 +73,25 @@ void NV_API_CALL os_pma_evict_helper_event(NvU32 event) { (void)event; }
 void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *t) { (void)t; }
 void NV_API_CALL os_pma_lock_wait_event(NvU64 ns) { (void)ns; }
 
+/* Declared only by trees that have them; unused otherwise */
+NvU64 env_from_top_bytes;
+void NV_API_CALL os_pma_alloc_latency(const nv_pma_alloc_trace_t *t, NvU64 ns, NvBool ok)
+{
+    (void)t; (void)ns; (void)ok;
+}
+NvBool NV_API_CALL os_pma_from_top(NvU64 bytes)
+{
+    return env_from_top_bytes != 0 && bytes >= env_from_top_bytes;
+}
+void NV_API_CALL os_pma_from_top_event(NvBool failed) { (void)failed; }
+
+/* //@ hook no-run-off */
+int
+host_hook_norun_off(void)
+{
+    return cur != NULL && cur->hookNoRunOff;
+}
+
 void NV_API_CALL
 os_pma_contig_fail_event(NvU64 bytes, NvU64 page_size, NvU32 flags, NvU64 largest_free,
                          NvU64 free_bytes, NvBool evict_cb, NvU64 fail_ns)
@@ -87,6 +106,15 @@ os_pma_cheap_event(NvU32 event)
     if (cur == NULL || event >= NV_PMA_CHEAP_EVENT_COUNT)
         env_fail("cheap event outside a system call");
     cur->cheap[event]++;
+#if HOST_HOOK_NO_RUN_OFF
+    /*
+     * The twins compare a skipped wait with the wait: a free injected after
+     * the skip has no counterpart in the system that waits. Hold it back to
+     * after the call.
+     */
+    if (event == NV_PMA_CHEAP_SCRUB1_SKIPPED_NORUN && cur->injectFn != NULL)
+        cur->injectAt = ~0u;
+#endif
 }
 
 /* ---- Scrubber model ---------------------------------------------------- */
@@ -189,6 +217,12 @@ scrubCheckAndWaitForSize(OBJMEMSCRUB *s, NvU64 numPages, NvU64 pageSize,
 
     *ppList = NULL;
     *pSize = 0;
+    if (cur != NULL)
+    {
+        cur->waitCalls++;
+        cur->waitPages = numPages;
+        cur->waitPageSize = pageSize;
+    }
     for (; n < s->scrubListSize && pagesSeen <= numPages; n++)
         pagesSeen += s->items[n].size / pageSize;
     if (n == 0)
@@ -214,6 +248,33 @@ env_scrub_finish(PmaSys *sys, int n)
                 n--;
         }
     }
+}
+
+void
+env_wait_like(PmaSys *sys, NvU64 pages, NvU64 pageSize)
+{
+    PSCRUB_NODE pList = NULL;
+    NvU64 count = 0;
+    ENTER(sys);
+
+    if (scrubCheckAndWaitForSize(sys->pScrub, pages, pageSize, &pList, &count) == NV_OK &&
+        count > 0)
+        pmaClearScrubbedPages(sys->pPma, pList, count);
+    free(pList);
+    LEAVE();
+}
+
+void
+env_collect(PmaSys *sys)
+{
+    PSCRUB_NODE pList = NULL;
+    NvU64 count = 0;
+    ENTER(sys);
+
+    if (sys->pScrub != NULL && scrubCheck(sys->pScrub, &pList, &count) == NV_OK && count > 0)
+        pmaClearScrubbedPages(sys->pPma, pList, count);
+    free(pList);
+    LEAVE();
 }
 
 /* ---- Eviction model ---------------------------------------------------- */
@@ -320,7 +381,15 @@ env_release_hook(PORT_SPINLOCK *l)
 void
 env_create(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFree)
 {
+    env_create_regions(sys, name, frames, scrubOnFree, 1);
+}
+
+void
+env_create_regions(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFree,
+                   NvU32 regions)
+{
     PMA_REGION_DESCRIPTOR desc = { 0 };
+    NvU32 r;
     ENTER(sys);
 
     memset(sys, 0, sizeof(*sys));
@@ -328,7 +397,11 @@ env_create(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFree)
     sys->name = name;
     sys->frames = frames;
     sys->scrubOnFree = scrubOnFree;
-    if (frames > ENV_MAX_FRAMES)
+    sys->regions = regions;
+    sys->stride = (regions > 1) ? PMA_LOCALIZED_MEMORY_RESERVE_SIZE / FRAME : frames;
+    if (frames > ENV_MAX_FRAMES || regions == 0 || frames % regions != 0 ||
+        sys->stride < frames / regions ||
+        sys->stride * (regions - 1) + frames / regions > ENV_ADDR_FRAMES)
         env_fail("too many frames");
 
     host_spinlock_release_hook = env_release_hook;
@@ -343,14 +416,17 @@ env_create(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFree)
     sys->pPma->pMapInfo->pmaMapChangePageStateAttrib = wrapChangePageStateAttrib;
     sys->pPma->pMapInfo->pmaMapChangeBlockStateAttrib = wrapChangeBlockStateAttrib;
 
-    desc.base = 0;
-    desc.limit = frames * FRAME - 1;
-    desc.performance = 1;
-    desc.bSupportCompressed = NV_TRUE;
-    desc.bSupportISO = NV_TRUE;
-    desc.bProtected = NV_FALSE;
-    if (pmaRegisterRegion(sys->pPma, 0, NV_FALSE, &desc, 0, NULL) != NV_OK)
-        env_fail("pmaRegisterRegion");
+    for (r = 0; r < regions; r++)
+    {
+        desc.base = r * sys->stride * FRAME;
+        desc.limit = desc.base + (frames / regions) * FRAME - 1;
+        desc.performance = 1;
+        desc.bSupportCompressed = NV_TRUE;
+        desc.bSupportISO = NV_TRUE;
+        desc.bProtected = NV_FALSE;
+        if (pmaRegisterRegion(sys->pPma, r, NV_FALSE, &desc, 0, NULL) != NV_OK)
+            env_fail("pmaRegisterRegion");
+    }
 
     if (scrubOnFree)
     {
@@ -466,7 +542,15 @@ env_pin(PmaSys *sys, NvU64 *pPages, NvLength count, NvU64 pageSize)
 PMA_PAGESTATUS
 env_frame(PmaSys *sys, NvU64 frame)
 {
-    return pmaRegmapRead(sys->pPma->pRegions[0], frame, NV_TRUE);
+    return pmaRegmapRead(sys->pPma->pRegions[frame / sys->stride], frame % sys->stride, NV_TRUE);
+}
+
+NvU64
+env_nth_frame(PmaSys *sys, NvU64 n)
+{
+    NvU64 per = sys->frames / sys->regions;
+
+    return (n / per) * sys->stride + n % per;
 }
 
 void
@@ -502,7 +586,8 @@ env_same_state(PmaSys *a, PmaSys *b, char *why, size_t whyLen)
     }
     for (f = 0; f < a->frames; f++)
     {
-        PMA_PAGESTATUS sa = env_frame(a, f), sb = env_frame(b, f);
+        PMA_PAGESTATUS sa = env_frame(a, env_nth_frame(a, f));
+        PMA_PAGESTATUS sb = env_frame(b, env_nth_frame(b, f));
 
         if (sa != sb)
         {
@@ -547,7 +632,10 @@ env_dump(PmaSys *sys)
     fprintf(stderr, "%s: ", sys->name);
     for (f = 0; f < sys->frames; f++)
     {
-        PMA_PAGESTATUS s = env_frame(sys, f);
+        PMA_PAGESTATUS s = env_frame(sys, env_nth_frame(sys, f));
+
+        if (f != 0 && f % (sys->frames / sys->regions) == 0)
+            fputc('|', stderr);
         char c = ((s & STATE_MASK) == STATE_PIN) ? 'P' :
                  ((s & STATE_MASK) == STATE_UNPIN) ? 'u' : '.';
 

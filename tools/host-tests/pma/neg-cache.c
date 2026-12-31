@@ -26,6 +26,9 @@
 //@ unit src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_util.c
 //@ unit src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
 //@ local pma/env.c
+//@ hook no-run-off src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c "else if (contigFlag && !partialFlag && bScrubNoRun" "else if (contigFlag && !partialFlag && bScrubNoRun && !({ extern int host_hook_norun_off(void); host_hook_norun_off(); })"
+//@ mutant precheck-without-mask src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c "pmaRegmapSetScanIgnoreMask(pMap, ATTRIB_SCRUBBING);" "pmaRegmapSetScanIgnoreMask(pMap, 0);"
+//@ mutant precheck-first-region-only src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c "if ((status == NV_ERR_NO_MEMORY) && bScrubNoRun)" "if ((status == NV_ERR_NO_MEMORY) && bScrubNoRun && (regionIdx == 0))"
 //@ mutant no-free-bump src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c "(*pRegmap->pFreeGeneration)++;" ";"
 //@ mutant lookup-while-scrubbing src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c "if (bNegCache && _pmaScrubberIdle(pPma))" "if (bNegCache)"
 //@ mutant noevict-entry-for-evict src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c "if ((pEntry->key & PMA_ALLOCATE_DONT_EVICT) && !(key & PMA_ALLOCATE_DONT_EVICT))" "if (0)"
@@ -203,6 +206,18 @@ typedef struct
 
 static NvU64 rngState;
 
+/* Waits for the scrubber skipped because no run could complete */
+static NvU64
+noruns(PmaSys *s)
+{
+#if HOST_HOOK_NO_RUN_OFF
+    return s->cheap[NV_PMA_CHEAP_SCRUB1_SKIPPED_NORUN];
+#else
+    (void)s;
+    return 0;
+#endif
+}
+
 static NvU32
 rnd(NvU32 n)
 {
@@ -298,13 +313,21 @@ test_twins_seed(unsigned seed, NvBool scrubOnFree, int evictMode)
     NvU64 lastPageSize = 0, lastAlign = 0;
     NvU32 lastFlags = 0;
     int i;
+    NvU32 regions;
 
     twinEvictMode = evictMode;
     memset(&A, 0, sizeof(A));
     memset(&B, 0, sizeof(B));
     rngState = 0x9e3779b97f4a7c15ull ^ ((NvU64)seed * 0x100000001b3ull) ^ (NvU64)evictMode;
-    env_create(&A.sys, "cached", NFRAMES, scrubOnFree);
-    env_create(&B.sys, "uncached", NFRAMES, scrubOnFree);
+    /*
+     * Odd seeds split the memory into two regions, without eviction: after
+     * a contiguous eviction succeeded in one region, PMA goes on with the
+     * next one (upstream, not the series).
+     */
+    regions = (evictMode == 0) ? 1 + (seed & 1) : 1;
+    env_create_regions(&A.sys, "cached", NFRAMES, scrubOnFree, regions);
+    env_create_regions(&B.sys, "uncached", NFRAMES, scrubOnFree, regions);
+    env_from_top_bytes = 0;
     if (evictMode == 1)
     {
         env_register_eviction(&A.sys);
@@ -330,7 +353,9 @@ test_twins_seed(unsigned seed, NvBool scrubOnFree, int evictMode)
             unsigned at = 0;
             NvU32 injId = 0;
             int injKind = 0;
-            NvBool injected, hit;
+            NvBool injected, hit, norun, injectB;
+            NvU64 n0;
+            unsigned w0;
 
             if (lastCount != 0 && rnd(100) < 40)
             {
@@ -400,30 +425,56 @@ test_twins_seed(unsigned seed, NvBool scrubOnFree, int evictMode)
              * took effect before anything injected later: the uncached one
              * gets the injection after its call too.
              */
+            /*
+             * The uncached system also never skips the wait for the
+             * scrubber for want of a run: where the cached one skipped it,
+             * the wait must not have helped. Its scrub work then differs,
+             * and the cached system does what the wait did afterwards.
+             */
             h0 = hits(&A.sys);
+            n0 = noruns(&A.sys);
             if (at)
                 env_inject(&A.sys, at, inject_fn, &in[0]);
             st[0] = env_alloc(&A.sys, id, count, pageSize, flags, align, A.allocs[id].pages);
             injected = A.sys.injected;
-            env_inject_flush(&A.sys);
             hit = hits(&A.sys) != h0;
+            norun = noruns(&A.sys) != n0;
+            if (!norun)
+                env_inject_flush(&A.sys);
 
-            if (at && !hit)
+            B.sys.hookNoRunOff = NV_TRUE;
+            injectB = at && !hit && (!norun || injected);
+            if (injectB)
                 env_inject(&B.sys, at, inject_fn, &in[1]);
+            w0 = B.sys.waitCalls;
             st[1] = env_alloc(&B.sys, id, count, pageSize, flags, align, B.allocs[id].pages);
-            if (at && !hit && B.sys.injected != injected)
+            if (injectB && B.sys.injected != injected)
                 twin_report(&A, &B, seed, step, op, "injection placed differently");
-            if (at && hit)
-                inject_fn(&B.sys, &in[1]);
-            else if (at)
-                env_inject_flush(&B.sys);
 
             if (st[0] != st[1])
             {
-                snprintf(why, sizeof(why), "status cached 0x%x, uncached 0x%x (cache hits %llu)",
-                         st[0], st[1], (unsigned long long)(hits(&A.sys) - h0));
+                snprintf(why, sizeof(why), "status cached 0x%x, uncached 0x%x (cache hits %llu%s)",
+                         st[0], st[1], (unsigned long long)(hits(&A.sys) - h0),
+                         norun ? ", the cached one skipped the wait for want of a run" : "");
                 twin_report(&A, &B, seed, step, op, why);
             }
+
+            if (norun)
+            {
+                if (B.sys.waitCalls != w0)
+                    env_wait_like(&A.sys, B.sys.waitPages, B.sys.waitPageSize);
+                env_collect(&A.sys);
+                env_collect(&B.sys);
+                if (at && !injected)
+                {
+                    env_inject_flush(&A.sys);
+                    inject_fn(&B.sys, &in[1]);
+                }
+            }
+            else if (at && hit)
+                inject_fn(&B.sys, &in[1]);
+            else if (at)
+                env_inject_flush(&B.sys);
             for (i = 0; i < 2; i++)
                 tw[i]->allocs[id].live = (st[i] == NV_OK);
             if (st[0] == NV_OK &&
@@ -476,6 +527,14 @@ test_twins_seed(unsigned seed, NvBool scrubOnFree, int evictMode)
                     twin_report(&A, &B, seed, step, op, "pin status differs");
             }
         }
+        else if (r < 92)
+        {
+            /* Placement of large requests from the top, switched at run time */
+            static const NvU64 tops[] = { 0, 2 * FRAME, 4 * FRAME, _PMA_2MB };
+
+            env_from_top_bytes = tops[rnd(4)];
+            snprintf(op, sizeof(op), "from top at %llu bytes", (unsigned long long)env_from_top_bytes);
+        }
         else if (r < 95)
         {
             snprintf(op, sizeof(op), "eviction fails toggled");
@@ -503,6 +562,7 @@ test_twins_seed(unsigned seed, NvBool scrubOnFree, int evictMode)
 
     env_destroy(&A.sys);
     env_destroy(&B.sys);
+    env_from_top_bytes = 0;
 }
 
 static void

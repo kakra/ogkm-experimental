@@ -22,6 +22,7 @@
 
 #define FRAME   _PMA_64KB
 #define ENV_MAX_FRAMES 1024
+#define ENV_ADDR_FRAMES 4096    /* frames of the address space the regions lie in */
 
 typedef struct PmaSys PmaSys;
 
@@ -35,14 +36,22 @@ struct PmaSys
     OBJMEMSCRUB *pScrub;
     NvU64        frames;
     NvBool       scrubOnFree;
+    /*
+     * Regions of equal size, registered in order from address 0, each at a
+     * multiple of stride frames: PMA aligns the localizable part of a
+     * region to PMA_LOCALIZED_MEMORY_RESERVE_SIZE and assumes regions of at
+     * least that size.
+     */
+    NvU32        regions;
+    NvU64        stride;
 
     /* Scrubber model: finish submitted work at once (else on request) */
     NvBool       scrubImmediate;
     /* Eviction model: the callback fails instead of evicting */
     NvBool       evictFails;
 
-    /* Allocation id that owns each frame, 0 when free (env bookkeeping) */
-    NvU32        owner[ENV_MAX_FRAMES];
+    /* Allocation id that owns each frame by address, 0 when free */
+    NvU32        owner[ENV_ADDR_FRAMES];
 
     /* Pages the last successful env_alloc() got (less with ALLOW_PARTIAL) */
     NvLength     lastAllocated;
@@ -57,10 +66,23 @@ struct PmaSys
     unsigned     injectAt;
     unsigned     releases;
     NvBool       injected;
+
+    /* The last wait for the scrubber: calls, and what it asked for */
+    unsigned     waitCalls;
+    NvU64        waitPages;
+    NvU64        waitPageSize;
+
+    /* Hooks the test can put into the driver (//@ hook), off by default */
+    NvBool       hookNoRunOff;  /* never skip the wait for want of a run */
 };
+
+/* os_pma_from_top(): requests of at least this many bytes go to the top (0: none) */
+extern NvU64 env_from_top_bytes;
 
 /* Create a system with frames 64 KiB frames, optionally scrubbing on free. */
 void env_create(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFree);
+void env_create_regions(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFree,
+                        NvU32 regions);
 void env_destroy(PmaSys *sys);
 
 /* Register the eviction callbacks (UVM model). */
@@ -81,8 +103,15 @@ NV_STATUS env_pin(PmaSys *sys, NvU64 *pPages, NvLength count, NvU64 pageSize);
 /* Finish the oldest n items of submitted scrub work (all with n < 0). */
 void env_scrub_finish(PmaSys *sys, int n);
 
+/* Do what the last wait of another system did, then collect finished work */
+void env_wait_like(PmaSys *sys, NvU64 pages, NvU64 pageSize);
+void env_collect(PmaSys *sys);
+
 /* State of one frame as the regmap stores it (STATE_* | ATTRIB_*). */
+/* The state of the frame at address frame * FRAME */
 PMA_PAGESTATUS env_frame(PmaSys *sys, NvU64 frame);
+/* The address frame of the n-th frame of all regions */
+NvU64 env_nth_frame(PmaSys *sys, NvU64 n);
 
 /* Arm an injection for the next PMA call of this system. */
 void env_inject(PmaSys *sys, unsigned at, EnvInjectFn fn, void *arg);
