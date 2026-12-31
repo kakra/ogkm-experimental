@@ -1,0 +1,26 @@
+2026-12-31T17:15:26,536190+01:00 NVRM: --- last print repeated 6 times ---
+2026-12-31T17:15:26,536193+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:15:26,575749+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:15:27,618615+01:00 NVRM: --- last print repeated 15 times ---
+2026-12-31T17:15:27,618618+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:15:27,791499+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:15:28,833368+01:00 NVRM: --- last print repeated 6 times ---
+2026-12-31T17:15:28,833372+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:15:28,987095+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:15:30,023939+01:00 NVRM: --- last print repeated 7 times ---
+2026-12-31T17:15:30,023942+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:15:30,130865+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:15:31,135348+01:00 NVRM: --- last print repeated 5 times ---
+2026-12-31T17:15:31,135352+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:15:31,305181+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:15:32,352367+01:00 NVRM: --- last print repeated 6 times ---
+2026-12-31T17:15:32,352370+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:15:32,525976+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:16:11,764156+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:16:11,808465+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:16:12,830905+01:00 NVRM: --- last print repeated 23 times ---
+2026-12-31T17:16:12,830909+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:16:12,872587+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:16:26,708781+01:00 NVRM: --- last print repeated 50 times ---
+2026-12-31T17:16:26,708784+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.
+2026-12-31T17:16:26,718944+01:00 NVRM: GPU0 sysmemConstruct_IMPL: Sysmem alloc of 0x4000000 bytes with page size 0x10000 failed, retrying with page size 0x1000.

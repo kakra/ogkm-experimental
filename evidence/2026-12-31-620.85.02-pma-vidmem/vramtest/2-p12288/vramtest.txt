@@ -1,0 +1,25 @@
+=== 2-p12288 start 2026-12-31T17:15:26+01:00
+NVIDIA GeForce RTX 3080 Ti, pageable 1, at most 12288 MiB
+start:  heap 0 (card) use 0 of budget 7664 MiB  heap 1 use 4 of budget 23884 MiB
+step 1: 11264 MiB of low priority, then stopped by us (0)
+after 1:  heap 0 (card) use 7616 of budget 7752 MiB  heap 1 use 3716 of budget 23884 MiB
+after 1, GB/s by block (L low, H high priority): | on the card 94 low 0 high, beside it 82 low 0 high
+step 2: 1024 MiB of high priority on top, then done (0)
+after 2:  heap 0 (card) use 7744 of budget 7757 MiB  heap 1 use 4612 of budget 23884 MiB
+after 2, GB/s by block (L low, H high priority): | on the card 104 low 16 high, beside it 72 low 0 high
+small work before any move: longest of 50 0.15 ms
+block 0 (64 MiB): the call 0.05 ms, next small work 82.30 ms, longest in 60 ms 1.43 ms, first use 343 GB/s, fast after 143 ms
+block 1 (64 MiB): the call 0.01 ms, next small work 25.36 ms, longest in 60 ms 1.26 ms, first use 344 GB/s, fast after 86 ms
+block 2 (64 MiB): the call 0.01 ms, next small work 18.46 ms, longest in 60 ms 1.08 ms, first use 343 GB/s, fast after 79 ms
+block 3 (64 MiB): the call 0.01 ms, next small work 21.29 ms, longest in 60 ms 1.25 ms, first use 343 GB/s, fast after 82 ms
+block 4 (64 MiB): the call 0.01 ms, next small work 19.91 ms, longest in 60 ms 1.46 ms, first use 345 GB/s, fast after 80 ms
+block 5 (64 MiB): the call 0.00 ms, next small work 0.02 ms, longest in 60 ms 19.58 ms, first use 348 GB/s, fast after 60 ms
+block 6 (64 MiB): the call 0.00 ms, next small work 22.19 ms, longest in 60 ms 1.63 ms, first use 344 GB/s, fast after 82 ms
+block 7 (64 MiB): the call 0.01 ms, next small work 23.48 ms, longest in 60 ms 1.63 ms, first use 343 GB/s, fast after 84 ms
+after the timing, GB/s by block (L low, H high priority): | on the card 96 low 24 high, beside it 72 low 0 high
+step 3: 72 of 192 blocks lie beside the card (under a quarter of 397 GB/s)
+after 5 s of use at high priority, GB/s by block (L low, H high priority): | on the card 24 low 96 high, beside it 72 low 0 high
+step 3: beside the card now: 72
+all given back:  heap 0 (card) use 0 of budget 7758 MiB  heap 1 use 4 of budget 23884 MiB
+=== exit 0 2026-12-31T17:15:41+01:00
+idle after 1 s, free_frames 124802

@@ -1,0 +1,14 @@
+# fix count bytes last_ns now_ns=1439154492395
+dma_unmap_hole_remainder 0 0 0
+dma_unmap_foreign_skipped 0 0 0
+dma_leftover_freed 0 0 0
+semsurf_waiter_kept 0 0 0
+oob_xid_rpc_skipped 0 0 0
+isr_bh_inaccessible 0 0 0
+aer_recovery_survived 0 0 0
+hwmon_read_retry 2 0 1213964261921
+dma_unmap_shift_normalized 38 860160 1223713899948
+dma_unmap_align_refused 0 0 0
+dma_split_refused 0 0 0
+dma_unmap_free_retained 0 0 0
+gvas_unmap_refused 0 0 0

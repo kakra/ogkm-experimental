@@ -1,0 +1,15 @@
+=== 1-p6144 start 2026-12-31T17:14:53+01:00
+NVIDIA GeForce RTX 3080 Ti, pageable 1, at most 6144 MiB
+start:  heap 0 (card) use 0 of budget 7664 MiB  heap 1 use 4 of budget 23884 MiB
+step 1: 5120 MiB of low priority, then stopped by us (0)
+after 1:  heap 0 (card) use 5184 of budget 7664 MiB  heap 1 use 4 of budget 23884 MiB
+after 1, GB/s by block (L low, H high priority): | on the card 80 low 0 high, beside it 0 low 0 high
+step 2: 1024 MiB of high priority on top, then done (0)
+after 2:  heap 0 (card) use 6208 of budget 7664 MiB  heap 1 use 4 of budget 23884 MiB
+after 2, GB/s by block (L low, H high priority): | on the card 80 low 16 high, beside it 0 low 0 high
+small work before any move: longest of 50 0.03 ms
+after the timing, GB/s by block (L low, H high priority): | on the card 80 low 16 high, beside it 0 low 0 high
+step 3: 0 of 96 blocks lie beside the card (under a quarter of 362 GB/s)
+all given back:  heap 0 (card) use 0 of budget 7670 MiB  heap 1 use 4 of budget 23884 MiB
+=== exit 0 2026-12-31T17:14:54+01:00
+idle after 1 s, free_frames 121670

@@ -1,0 +1,5 @@
+now_ns 1927255110798
+total_frames 190363
+free_frames 121670
+total_2m_pages 5948
+free_2m_pages 3495
