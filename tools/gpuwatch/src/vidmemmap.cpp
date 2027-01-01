@@ -326,6 +326,63 @@ std::vector<Block> blocks(const RegionMap &map, uint32_t blockFrames)
     return out;
 }
 
+namespace {
+
+int sign(int v) { return (v > 0) - (v < 0); }
+// Division rounding down, also for negative numbers.
+int floorHalf(int v) { return v >= 0 ? v / 2 : -((-v + 1) / 2); }
+
+// After Jakub Červený's gilbert2d (github.com/jakubcerveny/gilbert,
+// BSD-2-Clause): the curve from (x, y) through the rectangle
+// spanned by the major axis (ax, ay) and the minor axis (bx, by).
+void gilbert(std::vector<uint32_t> &out, uint32_t width, int x, int y, int ax, int ay, int bx, int by)
+{
+    const int w = std::abs(ax + ay), h = std::abs(bx + by);
+    const int dax = sign(ax), day = sign(ay), dbx = sign(bx), dby = sign(by);
+    if (h == 1 || w == 1) {
+        const int n = h == 1 ? w : h, dx = h == 1 ? dax : dbx, dy = h == 1 ? day : dby;
+        for (int i = 0; i < n; ++i, x += dx, y += dy)
+            out.push_back(uint32_t(y) * width + uint32_t(x));
+        return;
+    }
+    int ax2 = floorHalf(ax), ay2 = floorHalf(ay), bx2 = floorHalf(bx), by2 = floorHalf(by);
+    const int w2 = std::abs(ax2 + ay2), h2 = std::abs(bx2 + by2);
+    if (2 * w > 3 * h) {
+        // Long: two halves along the major axis.
+        if ((w2 % 2) && w > 2) {
+            ax2 += dax;
+            ay2 += day;
+        }
+        gilbert(out, width, x, y, ax2, ay2, bx, by);
+        gilbert(out, width, x + ax2, y + ay2, ax - ax2, ay - ay2, bx, by);
+    } else {
+        // Up the minor axis, along the major one, back down.
+        if ((h2 % 2) && h > 2) {
+            bx2 += dbx;
+            by2 += dby;
+        }
+        gilbert(out, width, x, y, bx2, by2, ax2, ay2);
+        gilbert(out, width, x + bx2, y + by2, ax, ay, bx - bx2, by - by2);
+        gilbert(out, width, x + (ax - dax) + (bx2 - dbx), y + (ay - day) + (by2 - dby), -bx2, -by2, -(ax - ax2),
+                -(ay - ay2));
+    }
+}
+
+} // namespace
+
+std::vector<uint32_t> hilbertCurve(uint32_t width, uint32_t height)
+{
+    std::vector<uint32_t> out;
+    if (!width || !height)
+        return out;
+    out.reserve(size_t(width) * height);
+    if (width >= height)
+        gilbert(out, width, 0, 0, int(width), 0, 0, int(height));
+    else
+        gilbert(out, width, 0, 0, 0, int(height), int(width), 0);
+    return out;
+}
+
 double islandHeat(uint64_t island, uint64_t left, uint64_t right)
 {
     const double cut = double(std::min(left, right));

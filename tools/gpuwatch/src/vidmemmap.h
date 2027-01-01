@@ -137,6 +137,13 @@ double islandHeat(uint64_t island, uint64_t left, uint64_t right);
 // a free block.
 std::vector<float> blockHeat(const RegionMap &map, uint32_t blockFrames);
 
+// A generalized Hilbert curve ("gilbert") through a rectangle of any
+// width and height: per step the cell it visits, as y * width + x. It
+// starts at the top left and ends on the right. Each cell is visited
+// once; steps go to a neighbouring cell, with at most a diagonal one
+// where both sides are odd.
+std::vector<uint32_t> hilbertCurve(uint32_t width, uint32_t height);
+
 // The run of free frames at frame of map: its first frame and length, or
 // a length of 0 if the frame is used.
 struct Run

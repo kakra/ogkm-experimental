@@ -274,6 +274,30 @@ private slots:
         QCOMPARE(heat[5], 0.0f);
     }
 
+    void walksTheHilbertCurve()
+    {
+        for (auto [w, h] : {std::pair{1u, 1u}, {4u, 4u}, {32u, 32u}, {128u, 16u}, {128u, 15u}, {7u, 5u}, {5u, 9u}}) {
+            const std::vector<uint32_t> curve = hilbertCurve(w, h);
+            QCOMPARE(curve.size(), size_t(w) * h);
+            std::vector<bool> seen(curve.size());
+            int diagonal = 0;
+            for (size_t d = 0; d < curve.size(); ++d) {
+                QVERIFY(curve[d] < curve.size());
+                QVERIFY(!seen[curve[d]]);
+                seen[curve[d]] = true;
+                if (!d)
+                    continue;
+                const int dx = std::abs(int(curve[d] % w) - int(curve[d - 1] % w));
+                const int dy = std::abs(int(curve[d] / w) - int(curve[d - 1] / w));
+                // To a neighbouring cell, at most once diagonally.
+                QVERIFY(std::max(dx, dy) == 1);
+                diagonal += dx + dy == 2;
+            }
+            QVERIFY(diagonal <= 1);
+            QCOMPARE(curve.front(), 0u);
+        }
+    }
+
     void emptyMapIsNotFragmented()
     {
         Summary s;

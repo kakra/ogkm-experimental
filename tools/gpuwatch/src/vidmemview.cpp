@@ -126,12 +126,69 @@ void VidmemMapWidget::refresh(int64_t refused)
     update();
 }
 
+int VidmemMapWidget::regionRows(size_t blocks, int columns)
+{
+    return int((blocks + size_t(columns) - 1) / size_t(columns));
+}
+
+const std::vector<VidmemMapWidget::Curve> &VidmemMapWidget::curves(int columns) const
+{
+    std::vector<size_t> sizes;
+    for (const auto &b : m_blocks)
+        sizes.push_back(b.size());
+    if (columns == m_curveColumns && sizes == m_curveSizes)
+        return m_curves;
+    m_curveColumns = columns;
+    m_curveSizes = sizes;
+    m_curves.clear();
+    // Bands of about an eighth of the columns in rows (16 of 128), in
+    // address order top to bottom, that together fill the region's rows:
+    // the rows split as evenly as they go, the longer bands first. The
+    // last band's curve ends short by what the last row lacks.
+    const int target = std::clamp(columns / 8, 4, 32);
+    for (size_t n : sizes) {
+        Curve c;
+        const int rows = regionRows(n, columns);
+        const int count = std::max(1, (rows + target / 2) / target);
+        c.cellOf.assign(n, 0);
+        c.blockAt.assign(size_t(rows) * size_t(columns), -1);
+        int row = 0;
+        size_t block = 0;
+        for (int k = 0; k < count && block < n; ++k) {
+            const int height = rows / count + (k < rows % count);
+            c.bands.push_back({row, height, block});
+            for (uint32_t cell : vidmem::hilbertCurve(uint32_t(columns), uint32_t(height))) {
+                if (block >= n)
+                    break;
+                const uint32_t at = uint32_t(row) * uint32_t(columns) + cell;
+                c.cellOf[block] = at;
+                c.blockAt[at] = int32_t(block);
+                ++block;
+            }
+            row += height;
+        }
+        m_curves.push_back(std::move(c));
+    }
+    return m_curves;
+}
+
 int VidmemMapWidget::rowsFor(int columns) const
 {
     int rows = 0;
     for (const auto &blocks : m_blocks)
-        rows += int((blocks.size() + size_t(columns) - 1) / size_t(columns));
+        rows += regionRows(blocks.size(), columns);
     return std::max(rows, 1);
+}
+
+QRectF VidmemMapWidget::cellRect(const Geometry &g, size_t region, size_t block) const
+{
+    int column = int(block % size_t(g.columns)), row = int(block / size_t(g.columns));
+    if (g.curve) {
+        const Curve &c = curves(g.columns)[region];
+        column = int(c.cellOf[block] % uint32_t(g.columns));
+        row = int(c.cellOf[block] / uint32_t(g.columns));
+    }
+    return QRectF(g.label + column * g.pitch, g.top + (g.firstRow[region] + row) * g.pitch, g.cell, g.cell);
 }
 
 VidmemMapWidget::Geometry VidmemMapWidget::geometry(int width, int height) const
@@ -159,9 +216,10 @@ VidmemMapWidget::Geometry VidmemMapWidget::geometry(int width, int height) const
     }
     g.pitch = std::max(g.pitch, 2);
     g.cell = g.pitch >= 5 ? g.pitch - 1 : g.pitch;
+    g.curve = m_arrangement == Arrangement::Hilbert;
     for (const auto &blocks : m_blocks) {
         g.firstRow.push_back(g.rows);
-        g.rows += int((blocks.size() + size_t(g.columns) - 1) / size_t(g.columns));
+        g.rows += regionRows(blocks.size(), g.columns);
     }
     g.rows = std::max(g.rows, 1);
     return g;
@@ -186,6 +244,15 @@ void VidmemMapWidget::setMode(Mode mode)
     if (m_mode == mode)
         return;
     m_mode = mode;
+    update();
+}
+
+void VidmemMapWidget::setArrangement(Arrangement arrangement)
+{
+    if (m_arrangement == arrangement)
+        return;
+    m_arrangement = arrangement;
+    updateGeometry();
     update();
 }
 
@@ -218,8 +285,7 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
     for (size_t r = 0; r < m_blocks.size(); ++r) {
         const auto &blocks = m_blocks[r];
         for (size_t b = 0; b < blocks.size(); ++b) {
-            const int row = g.firstRow[r] + int(b / kColumns);
-            const QRectF cell(g.label + int(b % kColumns) * g.pitch, g.top + row * g.pitch, g.cell, g.cell);
+            const QRectF cell = cellRect(g, r, b);
             const vidmem::Block &k = blocks[b];
             p.fillRect(cell, free);
             if (k.used && heatMode) {
@@ -242,14 +308,27 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
             if (k.blacklist)
                 p.fillRect(QRectF(cell.left(), cell.top(), cell.width(), std::max(1.0, cell.height() / 4)), bad);
         }
-        // The rows' offsets in the region.
-        const int rows = int((blocks.size() + kColumns - 1) / kColumns);
+        // The rows' offsets in the region; along the curves, the bands'.
         p.setPen(theme.muted);
-        for (int row = 0; row < rows; row += every) {
+        auto label = [&](int row, double at) {
             const QRectF text(0, g.top + (g.firstRow[r] + row) * g.pitch - fontMetrics().height() / 2.0 + g.cell / 2.0,
                               g.label - 8, fontMetrics().height());
             p.drawText(text, Qt::AlignRight | Qt::AlignVCenter,
-                       QStringLiteral("%1 GiB").arg(row * gib, 0, 'f', row * gib == std::floor(row * gib) ? 0 : 1));
+                       QStringLiteral("%1 GiB").arg(at, 0, 'f', at == std::floor(at) ? 0 : 1));
+        };
+        if (g.curve) {
+            const double blockGib = gib / kColumns;
+            int last = -fontMetrics().height();
+            for (const Curve::Band &band : curves(kColumns)[r].bands) {
+                if ((band.row - last) * g.pitch < fontMetrics().height())
+                    continue;
+                label(band.row, std::round(double(band.block) * blockGib * 10) / 10);
+                last = band.row;
+            }
+        } else {
+            const int rows = regionRows(blocks.size(), kColumns);
+            for (int row = 0; row < rows; row += every)
+                label(row, row * gib);
         }
     }
     // The largest free run: its free part of each block tinted.
@@ -260,8 +339,7 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
         tint.setAlphaF(0.55f);
         for (uint64_t b = start / kBlockFrames; b * kBlockFrames < end; ++b) {
             const uint64_t from = std::max(start, b * kBlockFrames), to = std::min(end, (b + 1) * kBlockFrames);
-            const int row = g.firstRow[r] + int(b / kColumns);
-            const QRectF cell(g.label + int(b % kColumns) * g.pitch, g.top + row * g.pitch, g.cell, g.cell);
+            const QRectF cell = cellRect(g, r, b);
             const double share = double(to - from) / m_blocks[r][b].frames;
             p.fillRect(QRectF(cell.left(), cell.top(), cell.width(), cell.height() * share), tint);
         }
@@ -275,8 +353,7 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
     for (const Glow &glow : m_glows) {
         if (glow.region >= m_blocks.size() || glow.block >= m_blocks[glow.region].size())
             continue;
-        const int row = g.firstRow[glow.region] + int(glow.block / kColumns);
-        const QRectF cell(g.label + int(glow.block % kColumns) * g.pitch, g.top + row * g.pitch, g.cell, g.cell);
+        const QRectF cell = cellRect(g, glow.region, glow.block);
         QColor c = light;
         // At most a 45 % tint, so the block's new colour shows from the start.
         c.setAlphaF(float(0.45 * glowLeft(glow.at, now, kGlowMs)));
@@ -294,17 +371,14 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
         p.setBrush(Qt::NoBrush);
         const uint64_t first = m_refusal.start / kBlockFrames;
         for (uint64_t b = first; b * kBlockFrames < m_refusal.start + m_refusal.frames && b < m_blocks[r].size(); ++b) {
-            const int row = g.firstRow[r] + int(b / kColumns);
-            const QRectF cell(g.label + int(b % kColumns) * g.pitch, g.top + row * g.pitch, g.cell, g.cell);
+            const QRectF cell = cellRect(g, r, b);
             QColor fill = warn;
             fill.setAlphaF(float(0.45 * left));
             p.fillRect(cell, fill);
             p.drawRect(cell.adjusted(0.5, 0.5, -0.5, -0.5));
         }
         if (first < m_blocks[r].size()) {
-            const int row = g.firstRow[r] + int(first / kColumns);
-            const QPointF centre(g.label + int(first % kColumns) * g.pitch + g.cell / 2.0,
-                                 g.top + row * g.pitch + g.cell / 2.0);
+            const QPointF centre = cellRect(g, r, first).center();
             p.setPen(Qt::NoPen);
             p.setBrush(frame);
             p.drawEllipse(centre, std::max(2.0, g.cell / 2.5), std::max(2.0, g.cell / 2.5));
@@ -355,9 +429,15 @@ bool VidmemMapWidget::cellAt(const QPoint &pos, size_t &region, size_t &block) c
     if (column >= g.columns)
         return false;
     for (size_t r = 0; r < m_blocks.size(); ++r) {
-        const int rows = int((m_blocks[r].size() + size_t(g.columns) - 1) / size_t(g.columns));
+        const int rows = regionRows(m_blocks[r].size(), g.columns);
         if (row >= g.firstRow[r] && row < g.firstRow[r] + rows) {
-            const size_t b = size_t(row - g.firstRow[r]) * size_t(g.columns) + size_t(column);
+            size_t b = size_t(row - g.firstRow[r]) * size_t(g.columns) + size_t(column);
+            if (g.curve) {
+                const int32_t at = curves(g.columns)[r].blockAt[b];
+                if (at < 0)
+                    return false;
+                b = size_t(at);
+            }
             if (b >= m_blocks[r].size())
                 return false;
             region = r;

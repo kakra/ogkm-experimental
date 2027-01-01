@@ -33,6 +33,9 @@ written, also covers everything gpuwatch had before.
 - The VRAM map can colour used cells by how badly their island of used
   frames splits the free memory around it, so single pages between
   large free runs stand out.
+- The VRAM map can lay its cells out along Hilbert curves, so that
+  memory near each other stays near each other and free runs become
+  areas.
 - With `pma_latency` of the ogkm series, the VRAM map page shows how
   long video memory allocations waited in the last minute, allocated,
   refused and waiting for the scrubber, as a histogram by time.

@@ -201,6 +201,16 @@
   page between two free runs of 100 MiB is hot and fills its whole
   cell, a large allocation or one packed against other used memory
   stays grey. The tooltip gives the heat in percent.
+  The buttons Linear and Hilbert lay the cells out row by row or along
+  generalized Hilbert curves, which fill rectangles of any size: the rows
+  are split into bands of about an eighth of the columns in rows (16 of
+  128, e.g. 16, 16 and 15), one curve through each band, the bands in
+  address order from top to bottom. The map keeps its size, only the
+  last row's gap is left at the end, and the labels mark the start of
+  each band. Blocks near each other in memory stay near each other on
+  screen, so a free run becomes an area instead of a stripe and scattered
+  pages stand out as dots; where a block lies is in its tooltip. Both
+  button pairs combine.
   The glow is drawn only while something is lit. Above the map, figures give the free memory,
   the largest free run, the free 2 MiB blocks (those aligned to 2 MiB
   in physical memory, as PMA places 2 MiB pages, with the driver's own

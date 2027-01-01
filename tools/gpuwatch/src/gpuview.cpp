@@ -2636,6 +2636,14 @@ void GpuView::buildVramMapPage()
               {tr("Heatmap"), tr("Colour used cells by how badly their island of used frames splits the free memory "
                                 "around it, from grey to orange")}},
              [this](int id) { m_vramMap->setMode(id ? VidmemMapWidget::Mode::Heat : VidmemMapWidget::Mode::State); });
+    addModes(QStringLiteral("vramMap/order"),
+             {{tr("Linear"), tr("Lay the cells out row by row in address order")},
+              {tr("Hilbert"), tr("Lay the cells out along Hilbert curves through squares, so that memory near each "
+                                 "other stays near each other; the squares follow each other in address order")}},
+             [this](int id) {
+                 m_vramMap->setArrangement(id ? VidmemMapWidget::Arrangement::Hilbert
+                                              : VidmemMapWidget::Arrangement::Linear);
+             });
     mapCard->addHeaderWidget(mapModes);
     auto *mapBox = new QVBoxLayout;
     mapBox->setContentsMargins(20, 12, 20, 0);

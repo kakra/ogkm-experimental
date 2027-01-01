@@ -23,7 +23,8 @@ class VidmemChannel;
 // of used frames, so the gaps in the memory stand out. The largest free
 // run is tinted. Over a cell, the
 // tooltip gives the block's address, its frames by state and the free
-// run at its first free frame.
+// run at its first free frame. The cells can instead follow Hilbert curves
+// through bands of rows, so that runs of memory become compact areas.
 //
 // In the heat mode, a used cell is coloured instead by how badly the
 // island of used frames in it splits the free memory around it
@@ -44,6 +45,12 @@ public:
     void setMode(Mode mode);
     Mode mode() const { return m_mode; }
 
+    // The cells in address order row by row, or along Hilbert curves
+    // through squares laid out row by row, so that blocks near each other
+    // in memory stay near each other on screen.
+    enum class Arrangement { Linear, Hilbert };
+    void setArrangement(Arrangement arrangement);
+
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
 
@@ -55,11 +62,35 @@ private:
     struct Geometry
     {
         int label = 0, top = 0, columns = 0, pitch = 0, cell = 0, rows = 0;
+        bool curve = false;             // along Hilbert curves
         std::vector<int> firstRow;      // per region, the row it starts on
     };
     // The layout in a widget of this size; a height of 0 leaves it to the width.
     Geometry geometry(int width, int height) const;
     int rowsFor(int columns) const;
+    // The rows of a region of blocks with columns to a row.
+    static int regionRows(size_t blocks, int columns);
+    // Along Hilbert curves: per region its bands (first row, rows, first
+    // block), per block its cell in the region (row * columns + column)
+    // and per cell its block or -1; made again when the columns or the
+    // regions change.
+    struct Curve
+    {
+        struct Band
+        {
+            int row = 0, rows = 0;
+            size_t block = 0;
+        };
+        std::vector<Band> bands;
+        std::vector<uint32_t> cellOf;
+        std::vector<int32_t> blockAt;
+    };
+    const std::vector<Curve> &curves(int columns) const;
+    mutable std::vector<Curve> m_curves;
+    mutable int m_curveColumns = 0;
+    mutable std::vector<size_t> m_curveSizes;
+    // A block's cell.
+    QRectF cellRect(const Geometry &g, size_t region, size_t block) const;
     // The region and block under p, false if none.
     bool cellAt(const QPoint &p, size_t &region, size_t &block) const;
     QString describe(size_t region, size_t block) const;
@@ -71,6 +102,7 @@ private:
     // Per region, per block the heat of its hottest island.
     std::vector<std::vector<float>> m_heat;
     Mode m_mode = Mode::State;
+    Arrangement m_arrangement = Arrangement::Linear;
 
     // The afterglow: blocks whose used frames changed from one snapshot to
     // the next, lit for kGlowMs, and the largest free run at a refused
