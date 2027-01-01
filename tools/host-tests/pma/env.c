@@ -226,6 +226,8 @@ scrubSubmitPages(OBJMEMSCRUB *s, NvU64 chunkSize, NvU64 *pages, NvU64 pageCount,
     (void)flags;
     *ppList = NULL;
     *pSize = 0;
+    if (cur != NULL && cur->submitFails)
+        return NV_ERR_GENERIC;
     for (i = 0; i < pageCount; i++)
     {
         if (s->scrubListSize >= MAX_SCRUB_ITEMS)

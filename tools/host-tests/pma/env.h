@@ -55,6 +55,8 @@ struct PmaSys
     NvBool       scrubImmediate;
     /* Eviction model: the callback fails instead of evicting */
     NvBool       evictFails;
+    /* Scrubber model: submissions fail (scrubSubmitPages() returns an error) */
+    NvBool       submitFails;
 
     /* Allocation id that owns each frame by address, 0 when free */
     NvU32        owner[ENV_ADDR_FRAMES];

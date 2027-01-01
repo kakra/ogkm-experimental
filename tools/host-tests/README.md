@@ -102,6 +102,7 @@ then checkable on its own.
 | `pma/scan-direction` | Contiguous scan of a region map from the bottom and from the top, against a plain search over the frames: same runs found, lowest and highest start, with and without evictable frames and the scrubbing mask. |
 | `pma/scrub-wait` | Skipped scrubber waits and retries of failed PMA allocations: a skip must not change the result, including partial allocations. |
 | `pma/scrub-window` | An allocation between the free that marks frames scrubbing and its submit to the scrubber: it fails as upstream, and the next one gets the frames. |
+| `pma/scrub-pending` | The count of frees between marking frames scrubbing and submitting them: set only inside that window, zero after every free (with a scrubber, without one, with a failing submission), and inside the window the scrubber wait is not skipped as idle. |
 | `pma/largest-free` | pmaGetLargestFree() and the free run above the reserve that frag_fail reports, against a naive count over single used frames, pairs and random sets. |
 | `pma/reserve-fit` | `reserve_held_would_fit`: a held request that fails counts when the whole region has a long enough run but the part above the reserve has none; not when neither has one, when the request was not held, placed, or answered by the negative cache. |
 | `pma/reverse-align` | Reverse contiguous requests next to localized blocks: aligned, outside the blocks, the highest free run. |
