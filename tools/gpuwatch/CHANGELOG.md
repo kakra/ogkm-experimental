@@ -46,6 +46,11 @@ written, also covers everything gpuwatch had before.
   long video memory allocations waited in the last minute, allocated,
   refused and waiting for the scrubber, as a histogram by time.
 
+### Changed
+
+- The Hilbert curve of the VRAM map, derived from gilbert2d, now carries
+  its BSD-2-Clause copyright and license text; the README names it.
+
 ## 2026-12-23
 
 ### Changed

@@ -73,3 +73,11 @@ tested systems, what works on other GPUs and the known limitations in
 [Remote probe](docs/remote-probe.md) is a design for showing another
 machine's GPU, such as a Steam Deck in gaming mode, through a small
 probe started over SSH. Nothing of it is implemented yet.
+
+## License
+
+MIT, like the rest of the repository. `gilbert()` in
+`src/vidmemmap.cpp`, the generalized Hilbert curve of the VRAM map, is
+derived from Jakub Červený's
+[gilbert2d](https://github.com/jakubcerveny/gilbert) and is under its
+BSD-2-Clause license; the copyright and license text are in that file.

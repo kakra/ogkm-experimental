@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND BSD-2-Clause
 #include "vidmemmap.h"
 
 #include <algorithm>
@@ -357,9 +357,36 @@ int sign(int v) { return (v > 0) - (v < 0); }
 // Division rounding down, also for negative numbers.
 int floorHalf(int v) { return v >= 0 ? v / 2 : -((-v + 1) / 2); }
 
-// After Jakub Červený's gilbert2d (github.com/jakubcerveny/gilbert,
-// BSD-2-Clause): the curve from (x, y) through the rectangle
-// spanned by the major axis (ax, ay) and the minor axis (bx, by).
+// After Jakub Červený's gilbert2d (github.com/jakubcerveny/gilbert): the
+// curve from (x, y) through the rectangle spanned by the major axis
+// (ax, ay) and the minor axis (bx, by). gilbert() is a derivative of that
+// code and under its license:
+//
+// Copyright (c) 2018, Jakub Červený
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+// * Redistributions of source code must retain the above copyright notice,
+//   this list of conditions and the following disclaimer.
+//
+// * Redistributions in binary form must reproduce the above copyright
+//   notice, this list of conditions and the following disclaimer in the
+//   documentation and/or other materials provided with the distribution.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS
+// IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO,
+// THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+// PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+// CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+// EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+// PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+// PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+// LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+// NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+// SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 void gilbert(std::vector<uint32_t> &out, uint32_t width, int x, int y, int ax, int ay, int bx, int by)
 {
     const int w = std::abs(ax + ay), h = std::abs(bx + by);

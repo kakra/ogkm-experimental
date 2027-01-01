@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 project('gpuwatch', 'cpp',
   version : '0.1.0',
-  license : 'MIT',
+  license : 'MIT AND BSD-2-Clause',
   meson_version : '>= 0.63',
   default_options : ['cpp_std=c++17', 'warning_level=3', 'buildtype=debugoptimized', 'b_ndebug=if-release'])
 
