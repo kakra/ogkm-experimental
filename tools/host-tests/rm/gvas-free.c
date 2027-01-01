@@ -33,7 +33,10 @@
  * Before the random runs, fixed sequences: a free whose walk context fails
  * for good; and three blocks A|B|C with a mapping in B whose free fails,
  * then a block allocated exactly over B, or A freed into B's free range
- * and blocks allocated over the merged range, each mapped and freed again.
+ * and blocks allocated over the merged range, each mapped and freed again;
+ * and a map and an unmap through the device of another GPU, as a client with
+ * two GPUs can ask for when it names the VA space by its handle: the map
+ * must add no node.
  *
  * usage: gvas-free [seeds [steps]]   (exit 0 = all checks pass)
  *
@@ -160,7 +163,7 @@ rnd(unsigned long n)
     return (unsigned long)random() % n;
 }
 
-static OBJGPU gpu;
+static OBJGPU gpu, other_gpu;
 static MMU_FMT_LEVEL level4k = { 12 };
 static GMMU_FMT fmt = { &level4k };
 static MMU_WALK walk;
@@ -192,7 +195,12 @@ nonpaged_fail(NvLength length)
 
 void os_fix_hit_event(NvU32 event, NvU64 bytes) { (void)event; (void)bytes; }
 
-static GVAS_GPU_STATE *gvaspaceGetGpuState(OBJGVASPACE *p, OBJGPU *g) { (void)p; (void)g; return &gpu_state; }
+/* As gvaspaceGetGpuState_IMPL(): the state only for the GPU of the VA space */
+static GVAS_GPU_STATE *
+gvaspaceGetGpuState(OBJGVASPACE *p, OBJGPU *g)
+{
+    return p->vas.pGpu == g ? &gpu_state : NULL;
+}
 static NvU64 mmuFmtLevelPageSize(const MMU_FMT_LEVEL *l) { return NVBIT64(l->pageShift); }
 static const MMU_FMT_LEVEL *mmuFmtFindLevelWithPageShift(const MMU_FMT_LEVEL *r, NvU32 s) { (void)s; return r; }
 static NV_STATUS _gvaspaceReleaseUnreservedPTEs(OBJGVASPACE *p, OBJGPU *g, NvU64 lo, NvU64 hi,
@@ -204,6 +212,8 @@ static NV_STATUS
 gvaspaceWalkUserCtxAcquire(OBJGVASPACE *pGVAS, OBJGPU *pGpu, const GVAS_BLOCK *pBlock,
                            MMU_WALK_USER_CTX *pCtx)
 {
+    if (gvaspaceGetGpuState(pGVAS, pGpu) == NULL)
+        return NV_ERR_INVALID_STATE;
     if (ctx_fail_rate != 0 && rnd(ctx_fail_rate) == 0)
     {
         // pGpuState or its walker gone, or a context left set
@@ -607,6 +617,8 @@ setup(void)
     constructObjEHeap(&heap, 0, VA_PAGES * PG, sizeof(GVAS_BLOCK), 0);
 }
 
+static unsigned long foreign_unmap_nodes, foreign_unmap_ptes;
+
 static void
 fixed_sequences(void)
 {
@@ -620,6 +632,34 @@ fixed_sequences(void)
     alloc_at(A, S);
     map_at(A + 0x2000, A + 0x5fff);
     free_at(A, NV_TRUE, "free with the walk context gone");
+    teardown();
+
+    // 4: a map and an unmap through another GPU's device (two GPUs, the
+    // VA space found by its handle): the map must not add a node
+    setup();
+    alloc_at(A, S);
+    {
+        MMU_MAP_TARGET target = { &level4k };
+        VAS_MAP_FLAGS flags = { 0 };
+        EMEMBLOCK *b = heap.eheapGetBlock(&heap, A, 0);
+        unsigned long before;
+
+        host_assert_expected = 1;
+        CHECK(gvaspaceMap(&gvas, &other_gpu, A, A + 0x3fff, &target, flags) != NV_OK,
+              "map through another GPU succeeded");
+        host_assert_expected = 0;
+        CHECK(count_nodes(((GVAS_BLOCK *)b->pData)->pMapTree) == 0,
+              "map through another GPU left a node");
+        map_at(A, A + 0x3fff);
+        before = count_nodes(((GVAS_BLOCK *)b->pData)->pMapTree);
+        host_assert_expected = 1;
+        gvaspaceUnmap_IMPL(&gvas, &other_gpu, A, A + 0x3fff);
+        host_assert_expected = 0;
+        foreign_unmap_nodes = before - count_nodes(((GVAS_BLOCK *)b->pData)->pMapTree);
+        foreign_unmap_ptes = pte[A / PG];
+        check_state("unmap through another GPU");
+    }
+    free_at(A, NV_FALSE, "free after the foreign unmap");
     teardown();
 
     // 2: A|B|C, B freed with a mapping left, then a block exactly over B
@@ -696,6 +736,8 @@ main(int argc, char **argv)
         fixed_sequences();
     for (seed = 1; seed <= seeds; seed++)
         run_seed(seed, steps);
+    printf("unmap through another GPU: %lu node(s) removed, first page %s\n", foreign_unmap_nodes,
+           foreign_unmap_ptes ? "still mapped" : "unmapped");
     printf("ok %u seeds of %lu steps, scenario %d: %lu maps, %lu partial unmaps, %lu frees with "
            "mappings left, %lu allocations failed, %lu walk contexts failed, %lu pages of freed blocks "
            "left mapped\n", seeds, steps, scenario, n_maps, n_partial, n_free_with_maps,
