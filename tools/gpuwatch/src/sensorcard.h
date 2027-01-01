@@ -74,6 +74,9 @@ public:
     void setSource(const QString &source);
     // A small widget right of the title, e.g. a badge; not on the mirrors.
     void addTitleWidget(QWidget *widget);
+    // A widget at the right end of the header, after the values, e.g.
+    // mode buttons; not on the mirrors.
+    void addHeaderWidget(QWidget *widget);
     Category category() const { return m_category; }
     // The colour of the category in the current colour scheme.
     QColor color() const;
@@ -94,6 +97,7 @@ private:
     void applyColors();
 
     QGridLayout *m_titleCell = nullptr;
+    class QHBoxLayout *m_header = nullptr;
     QLabel *m_dot = nullptr;
     QLabel *m_source = nullptr;
     QString m_title, m_sourceText;

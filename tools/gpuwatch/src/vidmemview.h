@@ -24,6 +24,12 @@ class VidmemChannel;
 // run is tinted. Over a cell, the
 // tooltip gives the block's address, its frames by state and the free
 // run at its first free frame.
+//
+// In the heat mode, a used cell is coloured instead by how badly the
+// island of used frames in it splits the free memory around it
+// (vidmem::islandHeat()): a single page between two large free runs is
+// hot, a whole cell even if only one frame of it is used; a large
+// allocation or one packed against other used memory is cold.
 class VidmemMapWidget : public QWidget
 {
 public:
@@ -33,6 +39,10 @@ public:
     // the driver's count of refused video memory allocations so far
     // (vidmem_alloc_fail), or -1 without it.
     void refresh(int64_t refused = -1);
+
+    enum class Mode { State, Heat };
+    void setMode(Mode mode);
+    Mode mode() const { return m_mode; }
 
     QSize sizeHint() const override;
     QSize minimumSizeHint() const override;
@@ -58,6 +68,9 @@ private:
     uint64_t m_generation = 0;
     // Per region its blocks.
     std::vector<std::vector<vidmem::Block>> m_blocks;
+    // Per region, per block the heat of its hottest island.
+    std::vector<std::vector<float>> m_heat;
+    Mode m_mode = Mode::State;
 
     // The afterglow: blocks whose used frames changed from one snapshot to
     // the next, lit for kGlowMs, and the largest free run at a refused

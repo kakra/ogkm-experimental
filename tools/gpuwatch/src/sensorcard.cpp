@@ -269,7 +269,7 @@ SensorCard::SensorCard(const QString &title, const QString &source, Category cat
     m_first->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     m_second->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
     m_third->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Preferred);
-    auto *header = new QHBoxLayout;
+    auto *header = m_header = new QHBoxLayout;
     header->setSpacing(16);
     header->addLayout(titleColumn, 1);
     header->addWidget(m_third, 0, Qt::AlignBottom);
@@ -463,6 +463,11 @@ void SensorCard::addTitleWidget(QWidget *widget)
     m_titleCell->addWidget(widget, 0, 2, Qt::AlignLeft | Qt::AlignVCenter);
     m_titleCell->setColumnStretch(1, 0);
     m_titleCell->setColumnStretch(3, 1);
+}
+
+void SensorCard::addHeaderWidget(QWidget *widget)
+{
+    m_header->addWidget(widget, 0, Qt::AlignVCenter);
 }
 
 void SensorCard::setSource(const QString &source)

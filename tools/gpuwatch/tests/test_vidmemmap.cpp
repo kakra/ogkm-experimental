@@ -247,6 +247,33 @@ private slots:
         QCOMPARE(difference(reloaded, l).row("lock_wait"), (std::vector<uint64_t>{1, 0, 0, 0}));
     }
 
+    void ratesIslands()
+    {
+        // Packed against used memory or at the region's edge: no cut.
+        QCOMPARE(islandHeat(1, 0, 1600), 0.0);
+        // A single frame between two runs of 100 MiB is hot.
+        QVERIFY(islandHeat(1, 1600, 3200) > 0.7);
+        // A large allocation between the same runs is colder.
+        QVERIFY(islandHeat(4096, 1600, 3200) < 0.3);
+        // Between small runs it matters little.
+        QVERIFY(islandHeat(1, 2, 2) < 0.1);
+
+        // A region of 256 frames: used 0..31, free 32..127, one used
+        // frame at 128, free 129..255. The single frame's block is hot,
+        // the first one cold (it starts at the edge), free blocks 0.
+        RegionMap m;
+        m.frames.assign(256, 0);
+        for (int i = 0; i < 32; ++i)
+            m.frames[size_t(i)] = Pinned;
+        m.frames[128] = Pinned;
+        const auto heat = blockHeat(m, 32);
+        QCOMPARE(heat.size(), size_t(8));
+        QCOMPARE(heat[0], 0.0f);
+        QCOMPARE(heat[1], 0.0f);
+        QVERIFY(heat[4] > 0.4f);
+        QCOMPARE(heat[5], 0.0f);
+    }
+
     void emptyMapIsNotFragmented()
     {
         Summary s;

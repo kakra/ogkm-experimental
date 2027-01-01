@@ -193,6 +193,14 @@
   free run of that moment is tinted and framed for 3 s with a dot on its
   first block: a refused request has no address of its own, so the map
   marks the place that was too small.
+  The buttons State and Heatmap at the right of the card's header colour
+  the used cells by the state of their frames or by how
+  badly they split the free memory: an island of used frames is hot
+  when it is small against the smaller of the free runs on either side
+  and that run is large, on a log scale up to 1 GiB. A single 64 KiB
+  page between two free runs of 100 MiB is hot and fills its whole
+  cell, a large allocation or one packed against other used memory
+  stays grey. The tooltip gives the heat in percent.
   The glow is drawn only while something is lit. Above the map, figures give the free memory,
   the largest free run, the free 2 MiB blocks (those aligned to 2 MiB
   in physical memory, as PMA places 2 MiB pages, with the driver's own

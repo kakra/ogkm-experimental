@@ -28,6 +28,7 @@
 #include <QPainterPath>
 #include <QStyleHints>
 #include <QApplication>
+#include <QButtonGroup>
 #include <QComboBox>
 #include <QStyle>
 #include <QStyleOptionComboBox>
@@ -2599,6 +2600,43 @@ void GpuView::buildVramMapPage()
     mapCard->setValue(QString(), QString());
     m_vramMap = new VidmemMapWidget(*vidmem, mapCard);
     static_cast<QVBoxLayout *>(mapCard->layout())->addWidget(m_vramMap, 1);     // the spare height to the map
+    // The map's modes as exclusive buttons at the right of the header,
+    // like the reference charts' chips; the choice is kept.
+    auto *mapModes = new QWidget(mapCard);
+    auto *mapModesBox = new QHBoxLayout(mapModes);
+    mapModesBox->setContentsMargins(0, 0, 0, 0);
+    mapModesBox->setSpacing(6);
+    auto addModes = [&](const QString &key, const std::vector<std::pair<QString, QString>> &options,
+                        std::function<void(int)> pick) {
+        if (mapModesBox->count())
+            mapModesBox->addSpacing(12);
+        auto *group = new QButtonGroup(mapModes);
+        group->setExclusive(true);
+        int chosen = QSettings().value(key, 0).toInt();
+        if (chosen < 0 || chosen >= int(options.size()))
+            chosen = 0;
+        for (int i = 0; i < int(options.size()); ++i) {
+            auto *b = new QToolButton(mapModes);
+            b->setText(options[size_t(i)].first);
+            b->setToolTip(options[size_t(i)].second);
+            b->setCheckable(true);
+            b->setAutoRaise(true);
+            b->setChecked(i == chosen);
+            group->addButton(b, i);
+            mapModesBox->addWidget(b);
+        }
+        connect(group, &QButtonGroup::idClicked, this, [key, pick](int id) {
+            QSettings().setValue(key, id);
+            pick(id);
+        });
+        pick(chosen);
+    };
+    addModes(QStringLiteral("vramMap/colouring"),
+             {{tr("State"), tr("Colour used cells by the state of their frames")},
+              {tr("Heatmap"), tr("Colour used cells by how badly their island of used frames splits the free memory "
+                                "around it, from grey to orange")}},
+             [this](int id) { m_vramMap->setMode(id ? VidmemMapWidget::Mode::Heat : VidmemMapWidget::Mode::State); });
+    mapCard->addHeaderWidget(mapModes);
     auto *mapBox = new QVBoxLayout;
     mapBox->setContentsMargins(20, 12, 20, 0);
     mapBox->addWidget(mapCard);

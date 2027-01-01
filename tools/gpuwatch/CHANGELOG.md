@@ -30,6 +30,9 @@ written, also covers everything gpuwatch had before.
   need not lie on a 2 MiB boundary.
 - The Memory page shows the free memory by block size of the buddy
   allocator beside its tiles, the same histogram as the VRAM map's.
+- The VRAM map can colour used cells by how badly their island of used
+  frames splits the free memory around it, so single pages between
+  large free runs stand out.
 - With `pma_latency` of the ogkm series, the VRAM map page shows how
   long video memory allocations waited in the last minute, allocated,
   refused and waiting for the scrubber, as a histogram by time.

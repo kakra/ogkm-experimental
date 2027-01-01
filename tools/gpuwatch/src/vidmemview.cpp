@@ -102,6 +102,9 @@ void VidmemMapWidget::refresh(int64_t refused)
     std::vector<std::vector<vidmem::Block>> blocks;
     for (const vidmem::RegionMap &map : m_channel.maps())
         blocks.push_back(vidmem::blocks(map, kBlockFrames));
+    m_heat.clear();
+    for (const vidmem::RegionMap &map : m_channel.maps())
+        m_heat.push_back(vidmem::blockHeat(map, kBlockFrames));
     bool same = blocks.size() == m_blocks.size();
     for (size_t r = 0; same && r < blocks.size(); ++r)
         same = blocks[r].size() == m_blocks[r].size();
@@ -178,6 +181,14 @@ QSize VidmemMapWidget::minimumSizeHint() const
     return {w, (fontMetrics().height() + 1) / 2 + rowsFor(256) * 3 + fontMetrics().height() * 2};
 }
 
+void VidmemMapWidget::setMode(Mode mode)
+{
+    if (m_mode == mode)
+        return;
+    m_mode = mode;
+    update();
+}
+
 void VidmemMapWidget::paintEvent(QPaintEvent *)
 {
     QPainter p(this);
@@ -189,6 +200,12 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
     const QColor busy = theme.color(Category::EventFallback);     // evicting, scrubbing
     const QColor bad = theme.color(Category::Critical);           // blacklisted
     const QColor outline = theme.color(Category::MemFree);
+    // The heat mode's ramp: from a used cell without colour to orange (no
+    // pure red on the bluish background, no yellow: that marks refusals).
+    const QColor cold = mix(free, theme.text, 0.32);
+    const QColor hot = theme.color(Category::EventFailure);
+    auto heatColor = [&](double h) { return mix(cold, hot, std::sqrt(std::clamp(h, 0.0, 1.0))); };
+    const bool heatMode = m_mode == Mode::Heat;
     const vidmem::Summary &summary = m_channel.summary();
     const int kColumns = g.columns;
     const double gib = double(kColumns) * kBlockFrames * double(m_channel.layout().frameSize) / double(1ULL << 30);
@@ -205,7 +222,15 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
             const QRectF cell(g.label + int(b % kColumns) * g.pitch, g.top + row * g.pitch, g.cell, g.cell);
             const vidmem::Block &k = blocks[b];
             p.fillRect(cell, free);
-            if (k.used) {
+            if (k.used && heatMode) {
+                // Filled by its share of used frames as in the state mode,
+                // but from a heat of 0.25 on the whole cell: a single hot
+                // page must not be a thin line.
+                const float h = r < m_heat.size() && b < m_heat[r].size() ? m_heat[r][b] : 0.0f;
+                const double fill = std::max(double(k.used) / k.frames, std::min(1.0, h * 4.0));
+                p.fillRect(QRectF(cell.left(), cell.bottom() - cell.height() * fill, cell.width(), cell.height() * fill),
+                           heatColor(h));
+            } else if (k.used) {
                 QColor c = pinned;
                 if (k.evicting + k.scrubbing > k.used / 2)
                     c = busy;
@@ -300,10 +325,16 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
         x += box + 6 + fontMetrics().horizontalAdvance(text) + 18;
     };
     key(free, 0, tr("free"));
-    key(pinned, 1, tr("pinned"));
-    key(unpinned, 1, tr("unpinned (evictable)"));
-    key(busy, 1, tr("evicting or scrubbing"));
-    key(pinned, 0.35, tr("partly used (height)"));
+    if (heatMode) {
+        key(cold, 1, tr("used, packed or large"));
+        key(heatColor(0.25), 1, tr("splits free memory"));
+        key(hot, 1, tr("small island between large free runs"));
+    } else {
+        key(pinned, 1, tr("pinned"));
+        key(unpinned, 1, tr("unpinned (evictable)"));
+        key(busy, 1, tr("evicting or scrubbing"));
+        key(pinned, 0.35, tr("partly used (height)"));
+    }
     QColor tint = outline;
     tint.setAlphaF(0.55f);
     key(tint, 1, tr("largest free run"));
@@ -363,6 +394,8 @@ QString VidmemMapWidget::describe(size_t region, size_t block) const
         states << tr("%1 blacklisted").arg(k.blacklist);
     if (k.used && !states.isEmpty())
         text += QStringLiteral(": ") + states.join(QStringLiteral(", "));
+    if (k.used && region < m_heat.size() && block < m_heat[region].size() && m_heat[region][block] > 0.005f)
+        text += QStringLiteral("<br>") + tr("splits the free memory around it: heat %1 %").arg(qRound(m_heat[region][block] * 100));
     // The free run at the block's first free frame.
     for (uint64_t f = first; f < first + k.frames; ++f) {
         if (!vidmem::isFree(map.frames[f]))

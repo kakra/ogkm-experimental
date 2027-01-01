@@ -125,6 +125,18 @@ struct Block
 };
 std::vector<Block> blocks(const RegionMap &map, uint32_t blockFrames);
 
+// How badly a used island, a run of used frames, splits the free memory
+// around it, 0..1: the smaller of the free runs on either side (left,
+// right; 0 at the region's edge), as a share of it and the island, times
+// how large that run is on a log scale from one frame to 16384 (1 GiB of
+// 64 KiB frames). A single frame between two runs of 100 MiB is hot
+// (0.76), a large allocation between them or an island packed against
+// other used memory is cold.
+double islandHeat(uint64_t island, uint64_t left, uint64_t right);
+// Per block of blockFrames, the heat of the hottest island in it; 0 for
+// a free block.
+std::vector<float> blockHeat(const RegionMap &map, uint32_t blockFrames);
+
 // The run of free frames at frame of map: its first frame and length, or
 // a length of 0 if the frame is used.
 struct Run

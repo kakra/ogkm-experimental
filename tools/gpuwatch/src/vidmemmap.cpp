@@ -2,6 +2,7 @@
 #include "vidmemmap.h"
 
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 
 namespace vidmem {
@@ -321,6 +322,50 @@ std::vector<Block> blocks(const RegionMap &map, uint32_t blockFrames)
             k.scrubbing += (v & Scrubbing) != 0;
         }
         out.push_back(k);
+    }
+    return out;
+}
+
+double islandHeat(uint64_t island, uint64_t left, uint64_t right)
+{
+    const double cut = double(std::min(left, right));
+    if (cut <= 0 || island == 0)
+        return 0;
+    constexpr double kReach = 14;       // log2(16384 frames)
+    const double share = cut / (cut + double(island));
+    const double reach = std::clamp(std::log2(cut) / kReach, 0.0, 1.0);
+    return share * reach;
+}
+
+std::vector<float> blockHeat(const RegionMap &map, uint32_t blockFrames)
+{
+    std::vector<float> out;
+    if (!blockFrames)
+        return out;
+    const auto &f = map.frames;
+    out.assign((f.size() + blockFrames - 1) / blockFrames, 0.0f);
+    uint64_t left = 0;      // the free run before the current frame
+    uint64_t i = 0;
+    while (i < f.size()) {
+        if (isFree(f[i])) {
+            uint64_t j = i;
+            while (j < f.size() && isFree(f[j]))
+                ++j;
+            left = j - i;
+            i = j;
+            continue;
+        }
+        uint64_t j = i;
+        while (j < f.size() && !isFree(f[j]))
+            ++j;
+        uint64_t k = j;
+        while (k < f.size() && isFree(f[k]))
+            ++k;
+        const float heat = float(islandHeat(j - i, left, k - j));
+        for (uint64_t b = i / blockFrames; b <= (j - 1) / blockFrames; ++b)
+            out[b] = std::max(out[b], heat);
+        left = 0;           // set again by the free run that follows
+        i = j;
     }
     return out;
 }
