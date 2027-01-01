@@ -29,14 +29,22 @@
  * VirtualMemory with leftover records: no page stays mapped, no record,
  * no inter-mapping, nothing allocated.
  *
- * Not reached: the paths for an unmap whose start is no longer registered
- * ("nvidia: treat an unmap of an unregistered DMA mapping range as a no-op",
- * "nvidia: unmap the client remainder of a server fragment that starts in a
- * hole", "nvidia: don't unmap another resource's DMA mapping found by VA in
- * virtmemUnmapFrom"). With the partial unmaps aligned to mapping pages on
- * the server side, the server's inter-mappings and the records stay equal,
- * and no unmap starts in a released page; none of these paths runs in the
- * test. Neither do the checks of mismatched records and bounds, nor the
+ * The paths for an unmap whose start is no longer registered are not
+ * reached that way: with the partial unmaps aligned to mapping pages on the
+ * server side, the server's inter-mappings and the records stay equal, and
+ * no unmap starts in a released page. The directed cases at the end build
+ * the states those paths were written for (from before the partial unmap
+ * rework) on the client side only, and call virtmemUnmapFrom() directly:
+ *
+ *  - nothing registered in the range: NV_OK, counted, nothing changed;
+ *  - the request starts in a released page and the memory's remainder
+ *    starts at the next mapping page: the overlap with it is unmapped, the
+ *    rest stays mapped; a remainder that starts elsewhere, or of another
+ *    memory, is left alone;
+ *  - the start lies in a record of another memory placed in the released
+ *    page: that record stays, the memory's own remainder is unmapped.
+ *
+ * Not reached: the checks of mismatched records and bounds, and the
  * failure paths of the device table insertion, which need a corrupt list.
  *
  * usage: dma-unmap [seeds [steps]]   (exit 0 = all checks pass)
@@ -48,6 +56,9 @@
 //@ covers "fix(rm): stage DMA splits before unmapping"
 //@ covers "fix(rm): prepare detached DMA split nodes"
 //@ covers "nvidia: free leftover DMA mappings when a VirtualMemory is destroyed"
+//@ covers "nvidia: treat an unmap of an unregistered DMA mapping range as a no-op"
+//@ covers "nvidia: unmap the client remainder of a server fragment that starts in a hole"
+//@ covers "nvidia: don't unmap another resource's DMA mapping found by VA in virtmemUnmapFrom"
 //@ requires src/nvidia/src/kernel/mem_mgr/virtual_mem.c "_virtmemDmaMappingIsForeign"
 //@ unit src/nvidia/src/libraries/containers/btree/btree.c
 //@ unit src/nvidia/src/libraries/containers/map.c
@@ -64,6 +75,12 @@
 //@ mutant leftovers-stay-mapped src/nvidia/src/kernel/mem_mgr/virtual_mem.c "                dmaFreeMap(pGpu, GPU_GET_DMA(pGpu), pVas, pVirtualMemory, pDmaMappingInfo, 0);" ""
 //@ mutant refused-split-leaks-node src/nvidia/src/kernel/mem_mgr/virtual_mem.c "            if (pLeftNode != NULL)\n                portMemFree(pLeftNode);" ""
 //@ mutant unmap-descriptor-leaks src/nvidia/src/kernel/mem_mgr/virtual_mem.c "        memdescFree(pDmaMappingInfoUnmap->pMemDesc);\n        memdescDestroy(pDmaMappingInfoUnmap->pMemDesc);" ""
+//@ mutant unregistered-fails src/nvidia/src/kernel/mem_mgr/virtual_mem.c "            os_vram_pressure_event(NV_VRAM_PRESSURE_DMA_UNMAP_UNREGISTERED, pParams->size);\n            return NV_OK;" "            os_vram_pressure_event(NV_VRAM_PRESSURE_DMA_UNMAP_UNREGISTERED, pParams->size);\n            return NV_ERR_INVALID_OBJECT_HANDLE;"
+//@ mutant hole-no-search src/nvidia/src/kernel/mem_mgr/virtual_mem.c "                (pCandidate->DmaOffset == RM_ALIGN_UP(dmaOffset, pCandidate->mapPageSize)) &&" "                0 &&"
+//@ mutant hole-any-start src/nvidia/src/kernel/mem_mgr/virtual_mem.c "                (pCandidate->DmaOffset == RM_ALIGN_UP(dmaOffset, pCandidate->mapPageSize)) &&" "                1 &&"
+//@ mutant hole-takes-foreign src/nvidia/src/kernel/mem_mgr/virtual_mem.c "                !_virtmemDmaMappingIsForeign(pCandidate, pSrcMemoryRef))" "                1)"
+//@ mutant hole-unmaps-all src/nvidia/src/kernel/mem_mgr/virtual_mem.c "            unmapSize = NV_MIN(unmapEnd, mappedHi) - dmaOffset;" "            unmapSize = mappedHi - dmaOffset;"
+//@ mutant foreign-not-skipped src/nvidia/src/kernel/mem_mgr/virtual_mem.c "        _virtmemDmaMappingIsForeign(pDmaMappingInfo, pSrcMemoryRef))\n    {" "        0)\n    {"
 //@ mutant no-right-remainder src/nvidia/src/kernel/mem_mgr/virtual_mem.c "    if (dmaOffset + unmapSize < pDmaMappingInfo->DmaOffset + pDmaMappingInfo->pMemDesc->Size)" "    if (0)"
 #include <stdio.h>
 #include <stdlib.h>
@@ -732,6 +749,154 @@ do_full_unmap(NvBool bTeardown)
     do_unmap(f->dmaOffset, 0, bTeardown);
 }
 
+/* ---- Directed cases: unmaps whose start is not registered ---- */
+
+static void setup(void);
+static void teardown(NvBool bLeftovers);
+
+/* A record of memory m at va, client side only, as a map leaves it */
+static void
+client_map(int m, NvU64 va, NvU64 off, NvU64 size, NvU64 g)
+{
+    CLI_DMA_MAPPING_INFO *info = NULL;
+    NvU64 p;
+
+    CHECK(intermapCreateDmaMapping(&host_client, &vm, &info, 0, 0) == NV_OK, "create of a record");
+    info->DmaOffset = va;
+    info->pMemoryRef = &mem_ref[m];
+    info->mapPageSize = g;
+    CHECK(memdescCreateSubMem(&info->pMemDesc, &mem_desc[m], &gpu, off, size) == NV_OK, "sub memory");
+    CHECK(intermapRegisterDmaMapping(&host_client, &vm, info, va) == NV_OK,
+          "registration at 0x%llx", (unsigned long long)va);
+    for (p = 0; p < RM_ALIGN_UP(size, g) / PG; p++)
+    {
+        pt[va / PG + p].mem = m;
+        pt[va / PG + p].page = (NvU32)(off / PG + p);
+    }
+}
+
+/* virtmemUnmapFrom() of [offset, +size) for memory m, as the server calls it */
+static NV_STATUS
+client_unmap(int m, NvU64 offset, NvU64 size)
+{
+    RS_RES_UNMAP_FROM_PARAMS p;
+    NvBool bRetained = NV_FALSE;
+
+    memset(&p, 0, sizeof(p));
+    p.pGpu = &gpu;
+    p.hMemory = mems[m].res.handle;
+    p.hBroadcastDevice = device.res.handle;
+    p.dmaOffset = offset;
+    p.size = size;
+    p.pbRetained = &bRetained;
+    return virtmemUnmapFrom_IMPL(&vm, &p);
+}
+
+/* Pages [lo, hi) of the VA mapped by memory m (-1: unmapped) */
+static void
+expect_pages(const char *what, NvU64 lo, NvU64 hi, int m)
+{
+    NvU64 p;
+
+    for (p = lo / PG; p < hi / PG; p++)
+        CHECK(pt[p].mem == m, "%s: page 0x%llx mapped by %d, expected %d", what,
+              (unsigned long long)(p * PG), pt[p].mem, m);
+}
+
+static void
+directed_cases(void)
+{
+    unsigned long u0, h0, f0;
+    NV_STATUS st;
+
+    step_no = 0;
+    leftovers_allowed = 1;   /* the records have no inter-mappings */
+
+    /* Nothing registered: a no-op */
+    setup();
+    client_map(1, 0x80000, 0, 0x10000, BIG);
+    u0 = unregistered_unmaps;
+    host_assert_expected = 1;
+    st = client_unmap(1, 0x20000, 0x8000);
+    host_assert_expected = 0;
+    CHECK(st == NV_OK && unregistered_unmaps == u0 + 1,
+          "unregistered: status 0x%x, counted %lu", st, unregistered_unmaps - u0);
+    expect_pages("unregistered", 0x80000, 0x90000, 1);
+    check_state();
+    teardown(NV_FALSE);
+
+    /*
+     * A hole [.., 0x1c000) before the remainder [0x20000, 0x40000) of memory
+     * 1 on 64 KiB pages: the request [0x1c000, 0x30000) unmaps the overlap
+     * [0x20000, 0x30000), [0x30000, 0x40000) stays.
+     */
+    setup();
+    client_map(1, 0x20000, 0x20000, 0x20000, BIG);
+    h0 = fix_hits[NV_FIX_HIT_DMA_UNMAP_HOLE_REMAINDER];
+    st = client_unmap(1, 0x1c000, 0x14000);
+    CHECK(st == NV_OK && fix_hits[NV_FIX_HIT_DMA_UNMAP_HOLE_REMAINDER] == h0 + 1,
+          "hole, partial: status 0x%x, counted %lu", st,
+          fix_hits[NV_FIX_HIT_DMA_UNMAP_HOLE_REMAINDER] - h0);
+    expect_pages("hole, partial", 0x20000, 0x30000, -1);
+    expect_pages("hole, partial", 0x30000, 0x40000, 1);
+    check_state();
+    /* The rest, requested from inside the released page */
+    st = client_unmap(1, 0x2c000, 0x14000);
+    CHECK(st == NV_OK && vm.pDmaMappingList == NULL, "hole, rest: status 0x%x", st);
+    expect_pages("hole, rest", 0x30000, 0x40000, -1);
+    teardown(NV_FALSE);
+
+    /*
+     * Remainders that do not belong to the request: one that starts a page
+     * later than the next mapping page, and one of another memory at it.
+     */
+    setup();
+    client_map(1, 0x30000, 0x30000, 0x10000, BIG);
+    client_map(3, 0x60000, 0x60000, 0x10000, BIG);
+    u0 = unregistered_unmaps;
+    host_assert_expected = 1;
+    st = client_unmap(1, 0x1c000, 0x24000);
+    CHECK(st == NV_OK, "hole, later remainder: status 0x%x", st);
+    st = client_unmap(1, 0x5c000, 0x14000);
+    host_assert_expected = 0;
+    CHECK(st == NV_OK && unregistered_unmaps == u0 + 2,
+          "hole, other memory: status 0x%x, %lu no-ops", st, unregistered_unmaps - u0);
+    expect_pages("hole, later remainder", 0x30000, 0x40000, 1);
+    expect_pages("hole, other memory", 0x60000, 0x70000, 3);
+    check_state();
+    teardown(NV_FALSE);
+
+    /*
+     * Memory 2 placed at [0x40000, 0x50000) in the page released around the
+     * start of memory 0's fragment [0x48000, 0x60000), whose remainder is
+     * [0x50000, 0x60000): memory 2 stays, the remainder goes.
+     */
+    setup();
+    client_map(2, 0x40000, 0x10000, 0x10000, BIG);
+    client_map(0, 0x50000, 0x50000, 0x10000, BIG);
+    f0 = fix_hits[NV_FIX_HIT_DMA_UNMAP_FOREIGN_SKIPPED];
+    h0 = fix_hits[NV_FIX_HIT_DMA_UNMAP_HOLE_REMAINDER];
+    st = client_unmap(0, 0x48000, 0x18000);
+    CHECK(st == NV_OK && fix_hits[NV_FIX_HIT_DMA_UNMAP_FOREIGN_SKIPPED] == f0 + 1 &&
+          fix_hits[NV_FIX_HIT_DMA_UNMAP_HOLE_REMAINDER] == h0 + 1,
+          "foreign: status 0x%x, skipped %lu, remainder %lu", st,
+          fix_hits[NV_FIX_HIT_DMA_UNMAP_FOREIGN_SKIPPED] - f0,
+          fix_hits[NV_FIX_HIT_DMA_UNMAP_HOLE_REMAINDER] - h0);
+    expect_pages("foreign", 0x40000, 0x50000, 2);
+    expect_pages("foreign", 0x50000, 0x60000, -1);
+    check_state();
+    /* Only the other memory there: a no-op */
+    u0 = unregistered_unmaps;
+    host_assert_expected = 1;
+    st = client_unmap(0, 0x44000, 0x4000);
+    host_assert_expected = 0;
+    CHECK(st == NV_OK && unregistered_unmaps == u0 + 1, "foreign only: status 0x%x", st);
+    expect_pages("foreign only", 0x40000, 0x50000, 2);
+    teardown(NV_FALSE);
+
+    leftovers_allowed = 0;
+}
+
 static void
 setup(void)
 {
@@ -860,6 +1025,7 @@ main(int argc, char **argv)
 
     for (seed = 1; seed <= seeds; seed++)
         run_seed(seed, steps);
+    directed_cases();
     printf("ok %u seeds of %lu steps: %lu retained, %lu unregistered, align refused %lu, "
            "hole remainder %lu, foreign skipped %lu, split refused %lu, free retained %lu, "
            "leftovers freed %lu\n", seeds, steps, retained_unmaps, unregistered_unmaps,
