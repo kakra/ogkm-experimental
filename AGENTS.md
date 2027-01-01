@@ -48,6 +48,17 @@ for the overview.
   upstream, the rebase onto the new release drops that part from the patch
   and notes it in the commit message; the separate `Fixes:` commit is for
   actual bugs in the patch.
+- Trace a bug back to where the wrong state is created and fix it there. The
+  earlier in the flow a fix acts, the likelier it is the correct one: align a
+  partial unmap before the split instead of cleaning up after it. A change
+  early in a path can move the failure to a later caller, so check every
+  caller of what you change.
+- Workarounds and safeguards (stopping a loop, dropping leftover state) come
+  only in addition to the fix, in a commit after it, and always with a
+  counter in `/proc/driver/nvidia/fix_hits` or a similar file, so that it
+  shows when they act and when they have become useless. When the cause is
+  unknown or out of reach (GSP firmware, closed user space), say so in the
+  commit message and the docs, and call it a workaround, not a fix.
 - Report results as measured. Mark hypotheses and unverified effects as such;
   a patch that was only built is "built, not tested".
 
