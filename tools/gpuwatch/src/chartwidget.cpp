@@ -12,6 +12,7 @@
 #include "bandfill.h"
 #include "seriesstore.h"
 #include "theme.h"
+#include "valuescale.h"
 
 namespace {
 
@@ -71,6 +72,7 @@ void ChartWidget::addMirror(ChartWidget *mirror, std::vector<int> only)
     }
     mirror->setRange(m_left.lo, m_left.hi, m_left.unit, m_left.fromZero);
     mirror->setRightRange(m_right.lo, m_right.hi, m_right.unit, m_right.fromZero);
+    mirror->setLogScale(m_logFloor, m_logLeast, m_logMarks);
     mirror->setTimeAxis(m_axis);
     mirror->setSmooth(m_smooth);
     mirror->setShowAverage(m_showAverage);
@@ -99,6 +101,18 @@ void ChartWidget::setRange(double lo, double hi, const QString &unit, bool fromZ
         return;
     m_left = {lo, hi, unit, fromZero};
     m_staticKey.clear();
+    update();
+}
+
+void ChartWidget::setLogScale(double floor, double least, std::vector<double> marks)
+{
+    for (const Mirror &m : m_mirrors)
+        m.chart->setLogScale(floor, least, marks);
+    if (m_logFloor == floor && m_logLeast == least && m_logMarks == marks)
+        return;
+    m_logFloor = floor;
+    m_logLeast = least;
+    m_logMarks = std::move(marks);
     update();
 }
 
@@ -203,6 +217,21 @@ QSize ChartWidget::minimumSizeHint() const
 
 ChartWidget::Range ChartWidget::resolved(const Range &r, bool right) const
 {
+    if (!right && m_logFloor > 0) {
+        // From the floor to a round step above the largest value in view.
+        double hi = r.hi > r.lo ? r.hi : 0;
+        if (!(r.hi > r.lo)) {
+            const int64_t window = int64_t(m_axis.span * 1e9);
+            for (const auto &s : m_series) {
+                if (s.kind != ChartSeries::Kind::Gauge || s.rightAxis || !s.store)
+                    continue;
+                const SeriesStore::Extent e = s.store->extent(m_now, window);
+                if (!std::isnan(e.max))
+                    hi = std::max(hi, e.max);
+            }
+        }
+        return {m_logFloor, valuescale::logTop(hi, std::max(m_logLeast, m_logFloor * 10)), r.unit, r.fromZero};
+    }
     if (r.hi > r.lo)
         return r;
 
@@ -244,7 +273,8 @@ void ChartWidget::updateStaticLayer(const Range &left, const Range &right,
                             .arg(pixels.width()).arg(pixels.height()).arg(dpr)
                             .arg(fraction.x()).arg(fraction.y())
                             .arg(left.lo).arg(left.hi).arg(right.lo).arg(right.hi)
-                            .arg(m_axis.span);
+                            .arg(m_axis.span)
+                          + (m_logFloor > 0 ? QStringLiteral(" log") : QString());
     m_staticOrigin = pixels.topLeft();
     if (key == m_staticKey && !m_static.isNull())
         return;
@@ -309,6 +339,27 @@ void ChartWidget::updateStaticLayer(const Range &left, const Range &right,
         p.setPen(axisColor(false));
         p.drawText(inner, Qt::AlignLeft | Qt::AlignTop, formatValue(left.hi, left.unit));
         p.drawText(inner, Qt::AlignLeft | Qt::AlignBottom, formatValue(left.lo, left.unit));
+    }
+    // On a log scale, a line at each mark in range with its value, left
+    // out where it would crowd the top or bottom label.
+    if (gauges && m_logFloor > 0) {
+        const double rowHeight = QFontMetricsF(small).height();
+        for (double mark : m_logMarks) {
+            if (!(mark > left.lo && mark < left.hi))
+                continue;
+            const double f = valuescale::logFraction(mark, left.lo, left.hi);
+            const double y = std::round(plot.bottom() - 2 - f * (plot.height() - 4));
+            p.setRenderHint(QPainter::Antialiasing, false);
+            p.setPen(QPen(theme.grid, 0, Qt::DashLine));
+            p.drawLine(QPointF(plot.left() + 1, y), QPointF(plot.right() - 2, y));
+            p.setRenderHint(QPainter::Antialiasing);
+            if (y - plot.top() < rowHeight * 1.6 || plot.bottom() - y < rowHeight * 1.6)
+                continue;
+            p.setPen(theme.muted);
+            const QString text = mark == std::round(mark) ? QString::number(mark, 'f', 0) : QString::number(mark, 'f', 1);
+            p.drawText(QRectF(inner.left(), y - rowHeight, inner.width(), rowHeight), Qt::AlignLeft | Qt::AlignBottom,
+                       text);
+        }
     }
     if (m_haveRight) {
         p.setPen(axisColor(true));
@@ -427,7 +478,7 @@ void ChartWidget::paintEvent(QPaintEvent *)
         return band;
     };
     auto yIn = [&](const Range &r, double v) {
-        double f = (v - r.lo) / (r.hi - r.lo);
+        double f = &r == &left && m_logFloor > 0 ? valuescale::logFraction(v, r.lo, r.hi) : (v - r.lo) / (r.hi - r.lo);
         return plot.bottom() - 2 - std::clamp(f, 0.0, 1.0) * (h - 4);
     };
 

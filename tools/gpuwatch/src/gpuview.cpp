@@ -94,6 +94,49 @@ constexpr int kMaxGridColumns = 5;
 // it is kept expanded, and leaves the room to the pages.
 constexpr int kSidebarCollapseBelow = 1200;
 
+// Exclusive buttons for a chart's modes, like the reference charts' chips,
+// at the right of a card's header: one group per key, the choice kept in
+// the settings under key (chosen when there is none), pick called with
+// it now and on each click. Groups added to the same box are set apart.
+void addModeButtons(QHBoxLayout *box, QObject *context, const QString &key,
+                    const std::vector<std::pair<QString, QString>> &options, int chosenByDefault,
+                    std::function<void(int)> pick)
+{
+    QWidget *parent = box->parentWidget();
+    if (box->count())
+        box->addSpacing(12);
+    auto *group = new QButtonGroup(parent);
+    group->setExclusive(true);
+    int chosen = QSettings().value(key, chosenByDefault).toInt();
+    if (chosen < 0 || chosen >= int(options.size()))
+        chosen = chosenByDefault;
+    for (int i = 0; i < int(options.size()); ++i) {
+        auto *b = new QToolButton(parent);
+        b->setText(options[size_t(i)].first);
+        b->setToolTip(options[size_t(i)].second);
+        b->setCheckable(true);
+        b->setAutoRaise(true);
+        b->setChecked(i == chosen);
+        group->addButton(b, i);
+        box->addWidget(b);
+    }
+    QObject::connect(group, &QButtonGroup::idClicked, context, [key, pick](int id) {
+        QSettings().setValue(key, id);
+        pick(id);
+    });
+    pick(chosen);
+}
+
+// A box for mode buttons in a card's header.
+QHBoxLayout *modeBox(QWidget *parent)
+{
+    auto *widget = new QWidget(parent);
+    auto *box = new QHBoxLayout(widget);
+    box->setContentsMargins(0, 0, 0, 0);
+    box->setSpacing(6);
+    return box;
+}
+
 } // namespace
 
 // A badge as in the header ("Bottleneck [GPU]") that opens a page when
@@ -2602,49 +2645,24 @@ void GpuView::buildVramMapPage()
     static_cast<QVBoxLayout *>(mapCard->layout())->addWidget(m_vramMap, 1);     // the spare height to the map
     // The map's modes as exclusive buttons at the right of the header,
     // like the reference charts' chips; the choice is kept.
-    auto *mapModes = new QWidget(mapCard);
-    auto *mapModesBox = new QHBoxLayout(mapModes);
-    mapModesBox->setContentsMargins(0, 0, 0, 0);
-    mapModesBox->setSpacing(6);
-    auto addModes = [&](const QString &key, const std::vector<std::pair<QString, QString>> &options,
-                        std::function<void(int)> pick) {
-        if (mapModesBox->count())
-            mapModesBox->addSpacing(12);
-        auto *group = new QButtonGroup(mapModes);
-        group->setExclusive(true);
-        int chosen = QSettings().value(key, 0).toInt();
-        if (chosen < 0 || chosen >= int(options.size()))
-            chosen = 0;
-        for (int i = 0; i < int(options.size()); ++i) {
-            auto *b = new QToolButton(mapModes);
-            b->setText(options[size_t(i)].first);
-            b->setToolTip(options[size_t(i)].second);
-            b->setCheckable(true);
-            b->setAutoRaise(true);
-            b->setChecked(i == chosen);
-            group->addButton(b, i);
-            mapModesBox->addWidget(b);
-        }
-        connect(group, &QButtonGroup::idClicked, this, [key, pick](int id) {
-            QSettings().setValue(key, id);
-            pick(id);
-        });
-        pick(chosen);
-    };
-    addModes(QStringLiteral("vramMap/colouring"),
-             {{tr("State"), tr("Colour used cells by the state of their frames")},
-              {tr("Heatmap"), tr("Colour used cells by how badly their island of used frames splits the free memory "
-                                "around it, from grey to orange")}},
-             [this](int id) { m_vramMap->setMode(id ? VidmemMapWidget::Mode::Heat : VidmemMapWidget::Mode::State); });
-    addModes(QStringLiteral("vramMap/order"),
-             {{tr("Linear"), tr("Lay the cells out row by row in address order")},
-              {tr("Hilbert"), tr("Lay the cells out along Hilbert curves through squares, so that memory near each "
-                                 "other stays near each other; the squares follow each other in address order")}},
-             [this](int id) {
+    QHBoxLayout *mapModesBox = modeBox(mapCard);
+    addModeButtons(mapModesBox, this, QStringLiteral("vramMap/colouring"),
+                   {{tr("State"), tr("Colour used cells by the state of their frames")},
+                    {tr("Heatmap"), tr("Colour used cells by how badly their island of used frames splits the free "
+                                       "memory around it, from grey to orange")}},
+                   0, [this](int id) {
+                       m_vramMap->setMode(id ? VidmemMapWidget::Mode::Heat : VidmemMapWidget::Mode::State);
+                   });
+    addModeButtons(mapModesBox, this, QStringLiteral("vramMap/order"),
+                   {{tr("Linear"), tr("Lay the cells out row by row in address order")},
+                    {tr("Hilbert"), tr("Lay the cells out along Hilbert curves through bands of rows, so that memory "
+                                       "near each other stays near each other; the bands follow each other in "
+                                       "address order")}},
+                   0, [this](int id) {
                  m_vramMap->setArrangement(id ? VidmemMapWidget::Arrangement::Hilbert
                                               : VidmemMapWidget::Arrangement::Linear);
              });
-    mapCard->addHeaderWidget(mapModes);
+    mapCard->addHeaderWidget(mapModesBox->parentWidget());
     auto *mapBox = new QVBoxLayout;
     mapBox->setContentsMargins(20, 12, 20, 0);
     mapBox->addWidget(mapCard);
@@ -4571,6 +4589,22 @@ void GpuView::buildFrames()
                                        "slowest frame, so single slow frames show"),
                                     tr("GPU time"), Category::GpuBusy,
                                     tr("GPU busy time per frame, measured by the gpuwatch layer"));
+    // The time axis linear or, by default, logarithmic from 1 ms, with
+    // lines at the frame times of 120, 60 and 30 fps, 100 ms and 1 s: a
+    // stall of a second leaves the usual frames readable.
+    QHBoxLayout *framesModes = modeBox(m_framesPageCard);
+    addModeButtons(framesModes, this, QStringLiteral("frames/timeScale"),
+                   {{tr("Linear"), tr("Frame time and GPU time on a linear axis from 0")},
+                    {tr("Log"), tr("Frame time and GPU time on a logarithmic axis from 1 ms, with lines at "
+                                   "8.3, 16.7 and 33.3 ms (120, 60 and 30 fps), 100 ms and 1 s; shorter times lie "
+                                   "on the bottom")}},
+                   1, [this](int id) {
+                       if (id)
+                           m_framesPageCard->chart()->setLogScale(1.0, 50.0, {8.3, 16.7, 33.3, 100.0, 1000.0});
+                       else
+                           m_framesPageCard->chart()->setLogScale(0);
+                   });
+    m_framesPageCard->addHeaderWidget(framesModes->parentWidget());
 }
 
 void GpuView::clientChanged()

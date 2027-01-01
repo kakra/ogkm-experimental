@@ -46,6 +46,12 @@ public:
     // up if fromZero, else from about the lowest value.
     void setRange(double lo, double hi, const QString &unit, bool fromZero = false);
     void setRightRange(double lo, double hi, const QString &unit, bool fromZero = false);
+    // The left range on a log scale from floor (> 0) up to the next 1, 2,
+    // 5 step above the values in view, at least least; lines and labels at
+    // the marks in it. Values at or below the floor lie on the bottom.
+    // Off (floor 0) for a linear range.
+    void setLogScale(double floor, double least = 0, std::vector<double> marks = {});
+    bool logScale() const { return m_logFloor > 0; }
     void setTimeAxis(const TimeAxis &axis);
     // Time of "now" (CLOCK_MONOTONIC ns); schedules a repaint.
     void setNow(int64_t now_ns);
@@ -101,6 +107,8 @@ private:
 
     std::vector<ChartSeries> m_series;
     Range m_left, m_right;
+    double m_logFloor = 0, m_logLeast = 0;
+    std::vector<double> m_logMarks;
     bool m_haveRight = false;
     TimeAxis m_axis;
     int64_t m_now = 0;

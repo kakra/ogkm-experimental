@@ -36,6 +36,9 @@ written, also covers everything gpuwatch had before.
 - The VRAM map can lay its cells out along Hilbert curves, so that
   memory near each other stays near each other and free runs become
   areas.
+- The Frames page's chart can show frame time and GPU time on a
+  logarithmic axis from 1 ms, the default, with lines at 120, 60 and
+  30 fps, 100 ms and 1 s; buttons Linear and Log switch it.
 - With `pma_latency` of the ogkm series, the VRAM map page shows how
   long video memory allocations waited in the last minute, allocated,
   refused and waiting for the scrubber, as a histogram by time.

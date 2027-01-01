@@ -172,7 +172,13 @@
   from 1000 frames in the window on), the slowest frame, the GPU time per
   frame with the frame rate it would allow, and the busiest thread of the
   application (see
-  [Frame data](frame-data.md)). A reference chart, Energy per
+  [Frame data](frame-data.md)). Buttons Linear and Log at the right of
+  the chart's header set its axis: on Log, the default, frame time and
+  GPU time run on a logarithmic axis from 1 ms up to the next 1, 2, 5
+  step above the slowest frame in view (at least 50 ms), with lines at
+  8.3, 16.7 and 33.3 ms (120, 60 and 30 fps), 100 ms and 1 s, so a stall
+  of a second no longer squeezes the usual frames into the bottom rows;
+  shorter times lie on the bottom. A reference chart, Energy per
   frame, follows what a frame costs: joules per frame of the GPU's board
   power, the CPU package (RAPL, where readable) and their sum, each over
   the last 10 s like the other figures of the page, as energy over the
