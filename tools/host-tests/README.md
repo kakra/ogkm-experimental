@@ -102,6 +102,7 @@ then checkable on its own.
 | `pma/scan-direction` | Contiguous scan of a region map from the bottom and from the top, against a plain search over the frames: same runs found, lowest and highest start, with and without evictable frames and the scrubbing mask. |
 | `pma/scrub-wait` | Skipped scrubber waits and retries of failed PMA allocations: a skip must not change the result, including partial allocations. |
 | `pma/largest-free` | pmaGetLargestFree() and the free run above the reserve that frag_fail reports, against a naive count over single used frames, pairs and random sets. |
+| `pma/reserve-fit` | `reserve_held_would_fit`: a held request that fails counts when the whole region has a long enough run but the part above the reserve has none; not when neither has one, when the request was not held, placed, or answered by the negative cache. |
 
 The PMA tests share `pma/env.c`: a PMA instance on fake regions of 64 KiB
 frames, a scrubber model (FIFO, completed on demand or immediately) and an

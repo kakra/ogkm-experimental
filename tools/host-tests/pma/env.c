@@ -70,7 +70,8 @@ void NV_API_CALL os_vram_pressure_event(NvU32 event, NvU64 bytes) { (void)event;
 void NV_API_CALL os_pma_nomem_event(NvU64 ns) { (void)ns; }
 void NV_API_CALL os_pma_evict_event(NvU64 ns, NvBool ok) { (void)ns; (void)ok; }
 void NV_API_CALL os_pma_evict_helper_event(NvU32 event) { (void)event; }
-void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *t) { (void)t; }
+/* Weak: a test that reads the trace of failures defines its own */
+__attribute__((weak)) void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *t) { (void)t; }
 void NV_API_CALL os_pma_lock_wait_event(NvU64 ns) { (void)ns; }
 
 NvU32 env_init_flags;
