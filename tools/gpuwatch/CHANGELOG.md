@@ -36,6 +36,9 @@ written, also covers everything gpuwatch had before.
 - The VRAM map can lay its cells out along Hilbert curves, so that
   memory near each other stays near each other and free runs become
   areas.
+- The VRAM map's cells lie on 2 MiB boundaries in physical memory, so
+  a free cell is a free 2 MiB page; a region's partial first and last
+  cells are drawn narrower.
 - The Frames page's chart can show frame time and GPU time on a
   logarithmic axis from 1 ms, the default, with lines at 120, 60 and
   30 fps, 100 ms and 1 s; buttons Linear and Log switch it.

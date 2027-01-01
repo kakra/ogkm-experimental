@@ -16,7 +16,9 @@ class PmaLatency;
 class VidmemChannel;
 
 // The video memory map of one GPU as a grid, like a defragmenter shows
-// a disk: a cell per 2 MiB block (32 frames of 64 KiB), the cells as large
+// a disk: a cell per 2 MiB block (32 frames of 64 KiB), aligned to 2 MiB
+// in physical memory, so a free cell is a free 2 MiB page (a region's
+// first and last cell may be partial), the cells as large
 // as the widget's width and height allow, with a power of two from 64 on
 // (128 MiB) to a row, so the rows' offsets stay round; coloured by the state of
 // its frames. A partly used block is filled from the bottom by its share
@@ -91,6 +93,9 @@ private:
     mutable std::vector<size_t> m_curveSizes;
     // A block's cell.
     QRectF cellRect(const Geometry &g, size_t region, size_t block) const;
+    // The frames of a region's partial first block (vidmem::leadFrames()).
+    uint32_t lead(const vidmem::RegionMap &map) const;
+    uint32_t leadOf(size_t region) const;
     // The region and block under p, false if none.
     bool cellAt(const QPoint &p, size_t &region, size_t &block) const;
     QString describe(size_t region, size_t block) const;

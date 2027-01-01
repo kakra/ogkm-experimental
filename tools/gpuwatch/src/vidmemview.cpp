@@ -101,10 +101,10 @@ void VidmemMapWidget::refresh(int64_t refused)
     m_lastRefresh = now;
     std::vector<std::vector<vidmem::Block>> blocks;
     for (const vidmem::RegionMap &map : m_channel.maps())
-        blocks.push_back(vidmem::blocks(map, kBlockFrames));
+        blocks.push_back(vidmem::blocks(map, kBlockFrames, lead(map)));
     m_heat.clear();
     for (const vidmem::RegionMap &map : m_channel.maps())
-        m_heat.push_back(vidmem::blockHeat(map, kBlockFrames));
+        m_heat.push_back(vidmem::blockHeat(map, kBlockFrames, lead(map)));
     bool same = blocks.size() == m_blocks.size();
     for (size_t r = 0; same && r < blocks.size(); ++r)
         same = blocks[r].size() == m_blocks[r].size();
@@ -239,6 +239,17 @@ QSize VidmemMapWidget::minimumSizeHint() const
     return {w, (fontMetrics().height() + 1) / 2 + rowsFor(256) * 3 + fontMetrics().height() * 2};
 }
 
+uint32_t VidmemMapWidget::lead(const vidmem::RegionMap &map) const
+{
+    return vidmem::leadFrames(map, m_channel.layout().frameSize, kBlockFrames);
+}
+
+uint32_t VidmemMapWidget::leadOf(size_t region) const
+{
+    const auto &maps = m_channel.maps();
+    return region < maps.size() ? lead(maps[region]) : 0;
+}
+
 void VidmemMapWidget::setMode(Mode mode)
 {
     if (m_mode == mode)
@@ -285,8 +296,15 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
     for (size_t r = 0; r < m_blocks.size(); ++r) {
         const auto &blocks = m_blocks[r];
         for (size_t b = 0; b < blocks.size(); ++b) {
-            const QRectF cell = cellRect(g, r, b);
+            QRectF cell = cellRect(g, r, b);
             const vidmem::Block &k = blocks[b];
+            // A partial block at a region's edge is as narrow as its share
+            // of frames, from the side it meets the next full block.
+            if (k.frames < kBlockFrames) {
+                const double w = std::max(1.0, cell.width() * k.frames / kBlockFrames);
+                cell = b == 0 ? QRectF(cell.right() - w, cell.top(), w, cell.height())
+                              : QRectF(cell.left(), cell.top(), w, cell.height());
+            }
             p.fillRect(cell, free);
             if (k.used && heatMode) {
                 // Filled by its share of used frames as in the state mode,
@@ -309,6 +327,8 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
                 p.fillRect(QRectF(cell.left(), cell.top(), cell.width(), std::max(1.0, cell.height() / 4)), bad);
         }
         // The rows' offsets in the region; along the curves, the bands'.
+        // With a partial first block, a little before the round ones.
+        const double blockGib = double(m_channel.layout().frameSize) / double(1ULL << 30);
         p.setPen(theme.muted);
         auto label = [&](int row, double at) {
             const QRectF text(0, g.top + (g.firstRow[r] + row) * g.pitch - fontMetrics().height() / 2.0 + g.cell / 2.0,
@@ -317,18 +337,19 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
                        QStringLiteral("%1 GiB").arg(at, 0, 'f', at == std::floor(at) ? 0 : 1));
         };
         if (g.curve) {
-            const double blockGib = gib / kColumns;
             int last = -fontMetrics().height();
             for (const Curve::Band &band : curves(kColumns)[r].bands) {
                 if ((band.row - last) * g.pitch < fontMetrics().height())
                     continue;
-                label(band.row, std::round(double(band.block) * blockGib * 10) / 10);
+                label(band.row, std::round(double(vidmem::blockStart(band.block, kBlockFrames, leadOf(r))) * blockGib * 10)
+                                    / 10);
                 last = band.row;
             }
         } else {
             const int rows = regionRows(blocks.size(), kColumns);
             for (int row = 0; row < rows; row += every)
-                label(row, row * gib);
+                label(row, std::round(double(vidmem::blockStart(uint64_t(row) * kColumns, kBlockFrames, leadOf(r)))
+                                      * blockGib * 10) / 10);
         }
     }
     // The largest free run: its free part of each block tinted.
@@ -337,8 +358,11 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
         const uint64_t start = summary.largestStart, end = start + summary.largestRun;
         QColor tint = outline;
         tint.setAlphaF(0.55f);
-        for (uint64_t b = start / kBlockFrames; b * kBlockFrames < end; ++b) {
-            const uint64_t from = std::max(start, b * kBlockFrames), to = std::min(end, (b + 1) * kBlockFrames);
+        const uint32_t l = leadOf(r);
+        for (uint64_t b = vidmem::blockOf(start, kBlockFrames, l);
+             b < m_blocks[r].size() && vidmem::blockStart(b, kBlockFrames, l) < end; ++b) {
+            const uint64_t from = std::max(start, vidmem::blockStart(b, kBlockFrames, l));
+            const uint64_t to = std::min(end, vidmem::blockStart(b + 1, kBlockFrames, l));
             const QRectF cell = cellRect(g, r, b);
             const double share = double(to - from) / m_blocks[r][b].frames;
             p.fillRect(QRectF(cell.left(), cell.top(), cell.width(), cell.height() * share), tint);
@@ -369,8 +393,10 @@ void VidmemMapWidget::paintEvent(QPaintEvent *)
         frame.setAlphaF(float(left));
         p.setPen(QPen(frame, 1));
         p.setBrush(Qt::NoBrush);
-        const uint64_t first = m_refusal.start / kBlockFrames;
-        for (uint64_t b = first; b * kBlockFrames < m_refusal.start + m_refusal.frames && b < m_blocks[r].size(); ++b) {
+        const uint32_t l = leadOf(r);
+        const uint64_t first = vidmem::blockOf(m_refusal.start, kBlockFrames, l);
+        for (uint64_t b = first;
+             b < m_blocks[r].size() && vidmem::blockStart(b, kBlockFrames, l) < m_refusal.start + m_refusal.frames; ++b) {
             const QRectF cell = cellRect(g, r, b);
             QColor fill = warn;
             fill.setAlphaF(float(0.45 * left));
@@ -453,10 +479,16 @@ QString VidmemMapWidget::describe(size_t region, size_t block) const
     const vidmem::RegionMap &map = m_channel.maps()[region];
     const vidmem::Block &k = m_blocks[region][block];
     const uint64_t frameSize = m_channel.layout().frameSize;
-    const uint64_t first = uint64_t(block) * kBlockFrames;
+    const uint64_t first = vidmem::blockStart(block, kBlockFrames, leadOf(region));
     const uint64_t start = map.region.base + first * frameSize;
     QString text = QStringLiteral("<b>%1</b> – %2<br>")
                        .arg(address(start), address(start + uint64_t(k.frames) * frameSize - 1));
+    if (k.frames < kBlockFrames)
+        text += tr("partial block at the region's %1, %2 of %3 frames; never a free 2 MiB block")
+                    .arg(block == 0 ? tr("start") : tr("end"))
+                    .arg(k.frames)
+                    .arg(kBlockFrames)
+                + QStringLiteral("<br>");
     if (!k.used)
         text += tr("free, %1 frames of %2").arg(k.frames).arg(mib(double(frameSize)));
     else

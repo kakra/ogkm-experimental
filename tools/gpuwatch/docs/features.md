@@ -185,8 +185,14 @@
   frames; a gap while no frames come.
 - **VRAM map.** With the video memory map of the ogkm series, a page
   VRAM map after Memory shows the GPU's video memory like a
-  defragmenter shows a disk: a cell per 2 MiB block, coloured by the
-  state of its 64 KiB frames (pinned, unpinned and evictable, evicting
+  defragmenter shows a disk: a cell per 2 MiB block, aligned to 2 MiB in
+  physical memory as PMA places 2 MiB pages, so a free cell is a free
+  2 MiB page and the free cells add up to the figure of free 2 MiB
+  blocks; a region that does not start on such a boundary (on the test
+  system 1.5 MiB past one) begins with a narrower partial cell of the
+  frames up to it, and its last cell may be partial too, filled by
+  their own frames and named so in the tooltip. Cells are coloured by the
+  state of their 64 KiB frames (pinned, unpinned and evictable, evicting
   or scrubbing, blacklisted). The map takes the page's spare height, and
   its cells are as large as width and height allow, with a power of two
   of them to a row, so the rows' offsets stay round. A partly used block

@@ -300,16 +300,41 @@ Summary summarize(const std::vector<RegionMap> &maps, uint64_t frameSize)
     return s;
 }
 
-std::vector<Block> blocks(const RegionMap &map, uint32_t blockFrames)
+uint32_t leadFrames(const RegionMap &map, uint64_t frameSize, uint32_t blockFrames)
+{
+    if (!frameSize || !blockFrames)
+        return 0;
+    const uint64_t into = (map.region.base / frameSize) % blockFrames;
+    const uint64_t lead = into ? blockFrames - into : 0;
+    return uint32_t(std::min<uint64_t>(lead, map.frames.size()));
+}
+
+uint64_t blockStart(uint64_t block, uint32_t blockFrames, uint32_t lead)
+{
+    if (!lead)
+        return block * blockFrames;
+    return block ? lead + (block - 1) * blockFrames : 0;
+}
+
+uint64_t blockOf(uint64_t frame, uint32_t blockFrames, uint32_t lead)
+{
+    if (!blockFrames)
+        return 0;
+    if (!lead)
+        return frame / blockFrames;
+    return frame < lead ? 0 : 1 + (frame - lead) / blockFrames;
+}
+
+std::vector<Block> blocks(const RegionMap &map, uint32_t blockFrames, uint32_t lead)
 {
     std::vector<Block> out;
     if (!blockFrames)
         return out;
     const auto &f = map.frames;
-    out.reserve((f.size() + blockFrames - 1) / blockFrames);
-    for (uint64_t b = 0; b < f.size(); b += blockFrames) {
+    out.reserve(f.size() / blockFrames + 2);
+    for (uint64_t b = 0; b < f.size(); b = blockStart(out.size(), blockFrames, lead)) {
         Block k;
-        const uint64_t end = std::min<uint64_t>(f.size(), b + blockFrames);
+        const uint64_t end = std::min<uint64_t>(f.size(), blockStart(out.size() + 1, blockFrames, lead));
         k.frames = uint32_t(end - b);
         for (uint64_t i = b; i < end; ++i) {
             const uint8_t v = f[i];
@@ -394,13 +419,13 @@ double islandHeat(uint64_t island, uint64_t left, uint64_t right)
     return share * reach;
 }
 
-std::vector<float> blockHeat(const RegionMap &map, uint32_t blockFrames)
+std::vector<float> blockHeat(const RegionMap &map, uint32_t blockFrames, uint32_t lead)
 {
     std::vector<float> out;
     if (!blockFrames)
         return out;
     const auto &f = map.frames;
-    out.assign((f.size() + blockFrames - 1) / blockFrames, 0.0f);
+    out.assign(f.empty() ? 0 : blockOf(f.size() - 1, blockFrames, lead) + 1, 0.0f);
     uint64_t left = 0;      // the free run before the current frame
     uint64_t i = 0;
     while (i < f.size()) {
@@ -419,7 +444,7 @@ std::vector<float> blockHeat(const RegionMap &map, uint32_t blockFrames)
         while (k < f.size() && isFree(f[k]))
             ++k;
         const float heat = float(islandHeat(j - i, left, k - j));
-        for (uint64_t b = i / blockFrames; b <= (j - 1) / blockFrames; ++b)
+        for (uint64_t b = blockOf(i, blockFrames, lead); b <= blockOf(j - 1, blockFrames, lead); ++b)
             out[b] = std::max(out[b], heat);
         left = 0;           // set again by the free run that follows
         i = j;

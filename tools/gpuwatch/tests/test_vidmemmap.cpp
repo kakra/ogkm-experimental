@@ -247,6 +247,58 @@ private slots:
         QCOMPARE(difference(reloaded, l).row("lock_wait"), (std::vector<uint64_t>{1, 0, 0, 0}));
     }
 
+    void alignsBlocksToPhysicalMemory()
+    {
+        constexpr uint64_t kFrame = 65536;
+        // 0, 1.5 and 0.5 MiB past a 2 MiB boundary: the first
+        // block has the frames up to the next one.
+        for (auto [base, lead] : {std::pair{uint64_t(0x5400000), 0u}, {0x5400000 - 0x80000, 8u},
+                                  {uint64_t(0x5380000), 8u}, {0x5200000 + 0x80000, 24u}}) {
+            RegionMap m;
+            m.region.base = base;
+            m.frames.assign(32 * 10 + 5, 0);
+            QCOMPARE(leadFrames(m, kFrame, 32), lead);
+            const auto b = blocks(m, 32, lead);
+            // A lead block, full blocks, the rest at the end.
+            const uint64_t full = lead ? (m.frames.size() - lead) / 32 : m.frames.size() / 32;
+            const uint64_t tail = (m.frames.size() - lead) % 32;
+            QCOMPARE(uint64_t(b.size()), (lead ? 1 : 0) + full + (tail ? 1 : 0));
+            if (lead)
+                QCOMPARE(b.front().frames, lead);
+            QCOMPARE(b.back().frames, uint32_t(tail ? tail : 32));
+            uint64_t frames = 0;
+            for (size_t i = 0; i < b.size(); ++i) {
+                QCOMPARE(blockStart(i, 32, lead), frames);
+                QCOMPARE(blockOf(frames, 32, lead), uint64_t(i));
+                QCOMPARE(blockOf(frames + b[i].frames - 1, 32, lead), uint64_t(i));
+                // Every full block starts on a 2 MiB boundary.
+                if (b[i].frames == 32)
+                    QCOMPARE((base + frames * kFrame) % 0x200000, uint64_t(0));
+                frames += b[i].frames;
+            }
+            QCOMPARE(frames, uint64_t(m.frames.size()));
+            QCOMPARE(blockHeat(m, 32, lead).size(), b.size());
+        }
+
+        // Two regions: the free full blocks of the map are the summary's
+        // free aligned 2 MiB blocks, the partial ones count for neither.
+        RegionMap a, c;
+        a.region.base = 0x5380000;
+        a.frames.assign(200, 0);
+        a.frames[40] = Pinned;          // in the first full block
+        c.region.base = 0x20000000 + 0x100000;
+        c.frames.assign(100, 0);
+        c.frames[99] = Pinned;          // in the partial last block
+        const Summary s = summarize({a, c}, kFrame);
+        uint64_t freeFull = 0;
+        for (const RegionMap *m : {&a, &c}) {
+            for (const Block &k : blocks(*m, 32, leadFrames(*m, kFrame, 32)))
+                freeFull += k.frames == 32 && !k.used;
+        }
+        QCOMPARE(freeFull, s.free2mAligned);
+        QCOMPARE(leadFrames(c, kFrame, 32), 16u);
+    }
+
     void ratesIslands()
     {
         // Packed against used memory or at the region's edge: no cut.

@@ -116,14 +116,24 @@ struct Summary
 };
 Summary summarize(const std::vector<RegionMap> &maps, uint64_t frameSize);
 
-// One block of blockFrames frames of a region (the last may be shorter):
-// how many of its frames are used, and of those, how many are unpinned,
-// evicting or scrubbing; blacklisted frames.
+// The blocks of blockFrames frames of a region lie on multiples of
+// blockFrames * frameSize in physical memory, as PMA aligns allocations
+// of that page size: a region whose base is not on such a boundary
+// starts with a partial block of lead frames up to the first one (the
+// last block may be partial too). lead is 0 for an aligned base.
+uint32_t leadFrames(const RegionMap &map, uint64_t frameSize, uint32_t blockFrames);
+// The first frame of block in the region, and the block of a frame.
+uint64_t blockStart(uint64_t block, uint32_t blockFrames, uint32_t lead);
+uint64_t blockOf(uint64_t frame, uint32_t blockFrames, uint32_t lead);
+
+// One block of a region: how many frames it has (fewer than blockFrames
+// at the region's edges), how many are used, and of those, how many are
+// unpinned, evicting or scrubbing; blacklisted frames.
 struct Block
 {
     uint32_t frames = 0, used = 0, unpinned = 0, evicting = 0, scrubbing = 0, blacklist = 0;
 };
-std::vector<Block> blocks(const RegionMap &map, uint32_t blockFrames);
+std::vector<Block> blocks(const RegionMap &map, uint32_t blockFrames, uint32_t lead = 0);
 
 // How badly a used island, a run of used frames, splits the free memory
 // around it, 0..1: the smaller of the free runs on either side (left,
@@ -135,7 +145,7 @@ std::vector<Block> blocks(const RegionMap &map, uint32_t blockFrames);
 double islandHeat(uint64_t island, uint64_t left, uint64_t right);
 // Per block of blockFrames, the heat of the hottest island in it; 0 for
 // a free block.
-std::vector<float> blockHeat(const RegionMap &map, uint32_t blockFrames);
+std::vector<float> blockHeat(const RegionMap &map, uint32_t blockFrames, uint32_t lead = 0);
 
 // A generalized Hilbert curve ("gilbert") through a rectangle of any
 // width and height: per step the cell it visits, as y * width + x. It
