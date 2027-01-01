@@ -68,7 +68,7 @@ series, 85 of 140 patches touch `src/`.
 - The RM heap (`portMemAllocNonPaged()` → `os_alloc_mem()`, kmalloc or
   vmalloc) is not zeroed by stock drivers; with `init_on_alloc=0` it holds old
   data. Whether any RM code depends on zeroed heap memory is not known; the
-  series zeroes it (patch 91) to be safe.
+  series zeroes it (patch 92) to be safe.
 
 Fallbacks that already exist: UVM asks for 2 MB pages for its pushbuffers
 and channels and retries with 4 KB (`uvm_rm_mem_alloc()`); the client shadow
@@ -162,14 +162,15 @@ system memory, not the allocation path of the driver.
   Another cause, in the Vulkan driver of 620.85.02: under VRAM pressure it
   unmaps a whole VirtualMemory range at an address shifted by the memory
   offset of the binding, below the big page size, with the full size, so a
-  part stays mapped and the remap collides. Patch 34 (maseckt's version of
+  part stays mapped and the remap collides. Patch 35 (maseckt's version of
   upstream PR [#1706][pr-1706]) moves such unmaps back, and `fix_hits` counts them as
   `dma_unmap_shift_normalized`; a message while that counter stays still
   has the other cause.
 
 ## Counters and sensors of the series
 
-Four patches of the series add files that need no root and no tracing.
+Several patches of the series add files that need no root and no
+tracing.
 The counters (`vram_pressure`, `fix_hits`) only grow; read them twice
 and take the difference. Each line is name, count, bytes (0 where there
 are none) and the
@@ -178,7 +179,7 @@ CLOCK_MONOTONIC time of the last event in ns, like the kernel log
 `tools/vram-pressure.py` samples, records and reports both files
 (`--file` selects the file).
 
-`/proc/driver/nvidia/vram_pressure` (patches 161 and 167) counts paths
+`/proc/driver/nvidia/vram_pressure` (patches 162 and 168) counts paths
 that only run when video memory is short:
 
 | Counter | Path |
@@ -187,7 +188,7 @@ that only run when video memory is short:
 | `sysmem_page_retry` | a system memory allocation was retried with smaller pages |
 | `dma_map_fail`, `dma_unmap_fail` | `NV_ESC_RM_MAP_MEMORY_DMA` / `_UNMAP_` returned an error (the "can't update VA space" case for maps) |
 | `gem_no_compression`, `gem_sysmem_fallback`, `gem_alloc_fail`, `gem_backoff` | nvidia-drm GEM allocation fallbacks, failures and the allocation back-off |
-| `dma_unmap_unregistered` | an unmap found no DMA mapping in its range and was ignored (167) |
+| `dma_unmap_unregistered` | an unmap found no DMA mapping in its range and was ignored (168) |
 | `sysmem_block` | a large order-0 system memory allocation took whole pageblocks and split them into single pages; the success case, not pressure |
 | `sysmem_block_fallback` | the rest of such an allocation, two pageblocks or more, was left to single pages for lack of free pageblocks and reserve blocks |
 | `sysmem_block_tail` | a rest of one to two pageblocks was left to single pages: no free pageblock, and no buddy pair in the reserve to take one from |
@@ -197,31 +198,32 @@ that only run when video memory is short:
 | `sysmem_arena` | an order-0 allocation of less than a pageblock, or the rest of a larger one, took its pages from the driver's arena of pageblocks; the success case, not pressure |
 | `sysmem_arena_block` | the arena added a pageblock (bytes of the block) |
 | `sysmem_arena_fallback` | such pages were left to single pages: the arena was at its limit or got no free pageblock |
-| `pma_alloc_fail` | a PMA allocation of video memory returned `NV_ERR_NO_MEMORY` (234) |
-| `pma_contig_fail` | such an allocation was contiguous; details in `pma_contig_fail` below (234) |
-| `sysmem_block_reserve_shrink` | the shrinker gave reserve blocks back (bytes given back) (236) |
-| `sysmem_block_reserve_refill` | the worker added a block to the reserve (bytes) (236) |
-| `sysmem_block_reserve_refill_fail` | a refill got no block and waits for a retry (236) |
-| `sysmem_block_reserve_refill_low` | a refill held a buddy block back for low free memory and found none in CMA (236) |
+| `pma_alloc_fail` | a PMA allocation of video memory returned `NV_ERR_NO_MEMORY` (240) |
+| `pma_contig_fail` | such an allocation was contiguous; details in `pma_contig_fail` below (240) |
+| `sysmem_block_reserve_shrink` | the shrinker gave reserve blocks back (bytes given back) (241) |
+| `sysmem_block_reserve_refill` | the worker added a block to the reserve (bytes) (241) |
+| `sysmem_block_reserve_refill_fail` | a refill got no block and waits for a retry (241) |
+| `sysmem_block_reserve_refill_low` | a refill held a buddy block back for low free memory and found none in CMA (241) |
+| `gem_sysmem_alloc_ok` | an offscreen GEM allocation that did not fit in video memory succeeded in system memory; the successful part of `gem_sysmem_fallback`, once per allocation (254, built, not tested) |
 
-The system memory counters come from patches 225 to 233 (patch 227 adds
+The system memory counters come from patches 230 to 239 (patch 232 adds
 the `sysmem` file described below):
 
-- 225, "nvidia: allocate large order-0 sysmem from whole pageblocks":
+- 230, "nvidia: allocate large order-0 sysmem from whole pageblocks":
   `sysmem_block` and `sysmem_block_fallback`. An order-0 allocation of a
   pageblock or more takes free pageblocks without direct reclaim and
   splits them, so its pages stay together instead of pinning single
   unmovable pages into many Movable pageblocks.
-- 226 sets the caching type of such pageblocks with one range call per
+- 231 sets the caching type of such pageblocks with one range call per
   run, so the 2 MiB pages of the direct map are no longer split for
   uncached and write-combined allocations.
-- 228, "nvidia: trim idle page pools back to the buddy allocator":
+- 234, "nvidia: trim idle page pools back to the buddy allocator":
   `page_pool_trim`. Every 30 s while a page pool holds more than 32 MiB,
   a pool that saw no take and no put for 60 s gives back a quarter of
   what it holds above 32 MiB, at least 2 MiB, the pages alone or nearly
   alone in their pageblock first; without it, the pools only shrink under
   memory pressure.
-- 229, "nvidia: keep a reserve of free pageblocks for large sysmem
+- 235, "nvidia: keep a reserve of free pageblocks for large sysmem
   allocations": `sysmem_block_reserve`. The reserve (module parameter
   `sysmem_block_reserve_mb`, default 128, 0 disables, single-node systems
   only) is refilled by a worker that may reclaim and compact, outside the
@@ -231,11 +233,11 @@ the `sysmem` file described below):
   worker refills 5 s after an allocation asks for a block, or after
   60 s without one. While the free memory of the node outside CMA is
   below its high watermarks plus the blocks missing from the target, a
-  run adds one buddy block only and the next run waits 5 s; patch 230
+  run adds one buddy block only and the next run waits 5 s; patch 236
   keeps taking CMA blocks meanwhile, since `cma_alloc()` takes no free
   pageblock away. `sysmem_block_reserve_refill_low` counts the runs that
   held back and found nothing in CMA.
-- 230, "nvidia: refill the pageblock reserve from CMA when available":
+- 236, "nvidia: refill the pageblock reserve from CMA when available":
   `sysmem_block_cma`. With `CONFIG_CMA`, `CONFIG_DMA_CMA` and a default
   CMA area (`cma=` on the kernel command line, or `CONFIG_CMA_SIZE_MBYTES`),
   the worker takes blocks from that area with `cma_alloc()` when the buddy
@@ -247,7 +249,7 @@ the `sysmem` file described below):
   before, such a block was lost to the CMA area for good. Such a block
   logs "release deferred" at the info level, only one whose entry could
   not be stored logs "still in use, not released".
-- 231, "nvidia: grow the pageblock reserve from CMA during allocation
+- 237, "nvidia: grow the pageblock reserve from CMA during allocation
   bursts": with a CMA area, an allocation that asked the reserve and got
   nothing, or that leaves it empty, doubles the reserve target, up to half
   of the CMA pages on the node (`reserve_max_pages`). Above the base
@@ -258,7 +260,7 @@ the `sysmem` file described below):
   devices that use dma-direct (no IOMMU, or `iommu=pt`) take coherent
   DMA buffers from the default CMA area first, and the driver should not
   push them back into fragmented memory.
-- 232, "nvidia: serve 2-4 MiB block tails from the pageblock reserve":
+- 238, "nvidia: serve 2-4 MiB block tails from the pageblock reserve":
   `sysmem_block_tail`. The reserve holds pairs of pageblocks, and a rest
   of one to two pageblocks now takes one pageblock out of a buddy pair,
   counted in `sysmem_block_reserve`. A CMA pair cannot be split, so a tail
@@ -266,7 +268,7 @@ the `sysmem` file described below):
   and counts here instead of in `sysmem_block_fallback`, which so only
   shows rests the reserve could not serve. Such a tail does not grow the
   reserve target.
-- 233, "nvidia: serve small order-0 sysmem from an arena of pageblocks":
+- 239, "nvidia: serve small order-0 sysmem from an arena of pageblocks":
   `sysmem_arena`, `sysmem_arena_block`, `sysmem_arena_fallback`.
   Allocations below a pageblock used to scatter single unmovable pages
   over many Movable pageblocks. The arena takes whole pageblocks (from the
@@ -280,13 +282,13 @@ the `sysmem` file described below):
   60 s without demand (one per caching type stays) and through a shrinker
   under memory pressure; empty blocks count as reclaimable.
 
-What patches 225 to 233 are for: they do not aim at frame rate or at the
+What patches 230 to 239 are for: they do not aim at frame rate or at the
 speed of the driver's allocation path. That path is covered by earlier
-patches of the series: 53 and 54 ("nvidia: free uncached and
+patches of the series: 54 and 55 ("nvidia: free uncached and
 write-combined sysmem from a worker", "nvidia: keep uncached and
 write-combined sysmem pages uncached in a pool") take the page attribute
 changes of uncached and write-combined sysmem out of the RM API lock and
-avoid most of them, and 85 to 90 ("nvidia: let sysmem allocations with a
+avoid most of them, and 86 to 91 ("nvidia: let sysmem allocations with a
 fallback fail fast at high order" to "nvidia: don't reclaim or compact
 for high-order kmalloc in os_alloc_mem()") handle failed allocations,
 retries and failing fast. The goal here is to keep the driver's sysmem
@@ -307,7 +309,7 @@ only indirectly, for example when its file I/O has to compete with
 reclaim.
 
 As a side effect, an uncached or write-combined allocation that is not
-served from the uncached pool of patch 54 and takes whole pageblocks
+served from the uncached pool of patch 55 and takes whole pageblocks
 needs far fewer page attribute changes (`set_memory_*`/`set_pages_*`):
 one per pageblock or run of pageblocks instead of one per page. This was
 not measured.
@@ -354,7 +356,7 @@ strip, light the VRAM LED or count in the file's sum.
 `sysmem_block_fallback` and `sysmem_arena_fallback` count as fallbacks
 like the other retries.
 
-`/proc/driver/nvidia/fix_hits` (patch 180) counts how often a fix took
+`/proc/driver/nvidia/fix_hits` (patch 181) counts how often a fix took
 the path that the unpatched driver got wrong, i.e. whether the fix still
 does anything on a workload. A hit shows that the situation occurred, not
 how bad the outcome without the fix would have been. A reproducer for a
@@ -363,21 +365,24 @@ patch.
 
 | Counter | Fix |
 |---|---|
-| `dma_unmap_hole_remainder` | 164: an unmap starting in a page released by a sub-page partial unmap unmapped the client remainder |
-| `dma_unmap_foreign_skipped` | 165: an unmap found another resource's DMA mapping by VA and skipped it |
-| `dma_leftover_freed` | 166: a destroyed VirtualMemory still had a DMA mapping (also logged) |
-| `semsurf_waiter_kept` | 170: a failed semsurf waiter registration left another waiter's state alone |
-| `oob_xid_rpc_skipped` | 171: the OOB Xid RPC was skipped in atomic context or inside another RPC's poll |
-| `isr_bh_inaccessible` | 174: the ISR bottom half ran for an inaccessible GPU only to release the GPU lock |
-| `aer_recovery_survived` | 175: a GPU survived a failed non-fatal AER recovery and was kept (also logged) |
-| `hwmon_read_retry` | 178: a hwmon read hit a GSP write of the sensor page and was retried |
-| `dma_unmap_shift_normalized` | 204: a full VirtualMemory unmap that the Vulkan driver shifted by a sub-big-page offset was moved back to the start of the allocation by patch 34; the bytes are the part it would have left mapped |
-| `dma_unmap_align_refused` | 205: RM would have aligned a partial unmap differently than the resource server did (bytes: request size) |
-| `dma_split_refused` | 205: staging the split nodes of a DMA mapping failed, before the page tables changed (unmap size) |
-| `dma_unmap_free_retained` | 205: `dmaFreeMap` failed and the mapping record was kept for the rollback (unmap size) |
-| `gvas_unmap_refused` | 205: the VA space had no mapping registered for the unmap and refused it before the page table walk (range size) |
+| `dma_unmap_hole_remainder` | 165: an unmap starting in a page released by a sub-page partial unmap unmapped the client remainder |
+| `dma_unmap_foreign_skipped` | 166: an unmap found another resource's DMA mapping by VA and skipped it |
+| `dma_leftover_freed` | 167: a destroyed VirtualMemory still had a DMA mapping (also logged) |
+| `semsurf_waiter_kept` | 171: a failed semsurf waiter registration left another waiter's state alone |
+| `oob_xid_rpc_skipped` | 172: the OOB Xid RPC was skipped in atomic context or inside another RPC's poll |
+| `isr_bh_inaccessible` | 175: the ISR bottom half ran for an inaccessible GPU only to release the GPU lock |
+| `aer_recovery_survived` | 176: a GPU survived a failed non-fatal AER recovery and was kept (also logged) |
+| `hwmon_read_retry` | 179: a hwmon read hit a GSP write of the sensor page and was retried |
+| `dma_unmap_shift_normalized` | 182: a full VirtualMemory unmap that the Vulkan driver shifted by a sub-big-page offset was moved back to the start of the allocation by patch 35; the bytes are the part it would have left mapped |
+| `dma_unmap_align_refused` | 182: RM would have aligned a partial unmap differently than the resource server did (bytes: request size) |
+| `dma_split_refused` | 182: staging the split nodes of a DMA mapping failed, before the page tables changed (unmap size) |
+| `dma_unmap_free_retained` | 182: `dmaFreeMap` failed and the mapping record was kept for the rollback (unmap size) |
+| `gvas_unmap_refused` | 182: the VA space had no mapping registered for the unmap and refused it before the page table walk (range size) |
+| `gvas_free_stray_node` | 208: freeing a GPU VA block found a mapping node whose unmap failed and dropped it, so the free loop ends (range size) |
+| `gvas_free_orphan_node` | 208: freeing a GPU VA block found a mapping node outside the block and dropped it without unmapping it (also logged; range size). How a node gets there is not known (upstream issue [#1747][issue-1747]) |
+| `gvas_free_loop_aborted` | 210: the workaround of patch 209 ended the free of a GPU VA block that failed to take a mapping node out; the remaining nodes leak (also logged; size of the block) |
 
-`/proc/driver/nvidia/sysmem` (patch 227, "nvidia: show sysmem use and
+`/proc/driver/nvidia/sysmem` (patch 232, "nvidia: show sysmem use and
 page pools in /proc/driver/nvidia/sysmem") is a gauge, not a counter:
 the values go down as well. The header carries the OS pages the driver
 has allocated through `nv_alloc_system_pages()` right now, by caching
@@ -419,7 +424,7 @@ their part, and the arena's used pages against what it holds and its
 limit. The arena's pages are in the `used_*` figures while handed out;
 its free pages are held by the driver like the reserve.
 
-The hwmon device `nvidia` (patches 176 to 178 and 181) shows the GPU in
+The hwmon device `nvidia` (patches 177 to 179 and 183) shows the GPU in
 `sensors`: temperature, power (current, average, limit) and the graphics
 and memory clocks. GPU and memory utilization and VRAM usage are only in
 sysfs (`gpu_busy_percent`, `mem_busy_percent`, `mem_info_vram_used`,
@@ -430,19 +435,34 @@ periodically.
 
 ### Failed contiguous video memory allocations
 
-`/proc/driver/nvidia/pma_contig_fail` (patches 234, 235 and 237) keeps
-the last and the summed details of the contiguous PMA allocations that
-failed with `NV_ERR_NO_MEMORY`. The count is `pma_contig_fail` of
-`vram_pressure`; the first five failures per load are also logged.
+`/proc/driver/nvidia/pma_contig_fail` (patch 240, extended by patches
+243 to 253) keeps the last and the summed details of the contiguous PMA
+allocations that failed with `NV_ERR_NO_MEMORY`. `pma_contig_fail` of
+`vram_pressure` counts all of them; `count` in this file and the fields
+after it only those that scanned, not the failures from the negative
+cache (`cheap_neg_cache_hit`, below). The first five failures per load
+are also logged.
 
 - `last_bytes`, `max_bytes`, `last_page_size`, `last_flags`: the request.
 - `last_largest_free`, `min_largest_free`, `last_free_bytes`: the
-  largest free run over all PMA regions and the free memory, sampled
-  after the lock was dropped. `largest_fits` counts failures where that
+  largest free run and the free memory over the PMA regions the request
+  could use (those of its protection; since patch 253, before over all
+  regions), sampled after the lock was dropped. Up to patch 243, a
+  largest free run below 4 MiB could be reported up to 63 frames too
+  long: `maxZerosGet()` of the unpatched driver lengthened the lowest run
+  of zeros in a map word by the leading ones (patch 244 fixes it). Runs
+  of 4 MiB and more were right, so this only touches nearly full video
+  memory. `largest_fits` counts failures where that
   run would have held the request (the request's range, alignment or
   region refused it), `total_fits` those with enough free memory in
   total, and `frag_fail` those of them without a free run large enough:
-  fragmentation refused the request.
+  fragmentation refused the request. Since patch 253, for an allocation
+  held above the small-allocation reserve (`reserve_held`, below) all of
+  these only count the frames above the reserve, since the reserve was
+  not open to it (`_pmaGetFreeForRequest()`); before, a free but
+  unusable reserve could make a full and scattered rest look like a large
+  enough run, and `frag_fail` stayed at 0. This change is built, not
+  tested.
 - `fail_ns_total`, `fail_ns_max`, `last_fail_ns`, `nomem_ns_total`,
   `nomem_ns_max`: time from entering `pmaAllocatePages()` to the failed
   return, including the wait for the allocation mutex and the scrubber,
@@ -457,6 +477,30 @@ failed with `NV_ERR_NO_MEMORY`. The count is `pma_contig_fail` of
   for the scrubber and retried with eviction turned off; the `last_*`
   fields give the same for the last failure, with the free frames before
   and after the scrubber wait.
+- Patch 243 splits the time of a failure: `lock_wait_*` (the allocation
+  mutex and the scrubber valid lock), `scan1_*` and `scan2_*` (the pass
+  before and after the first scrubber wait, eviction helpers included),
+  `scrub1_*` and `scrub2_*` (the scrubber waits after them, `*_items`
+  counting the waits that collected finished scrub work), `diag_*`
+  (reading the free memory and the largest free run for this file) and
+  `precheck_*` (the check of patch 248, part of `scan1`); `last_*` the
+  same for the last failure. `in_flight_*`: the other allocations inside
+  `pmaAllocatePages()` when the failed one entered. `alloc_lock_*`: the
+  mutex wait of every allocation that took it, failed or not, to see
+  what the failures cost the others.
+- `vidmem_*`: the failed contiguous video memory allocations by what the
+  client asked for: physicality (`vidmem_phys_*`), format
+  (`vidmem_format_*`), ISO flag (`vidmem_iso`) and type
+  (`vidmem_type_<n>`, only the types seen), with the attributes, owner,
+  type and size of the last one. `vidmem_plain` counts those with default
+  physicality that are neither swizzled, nor ISO, nor a primary surface
+  or a cursor: on a system without NUMA, RM allocates these contiguously
+  and never retries them noncontiguously.
+- `cheap_*`: steps of failed allocations skipped because they could not
+  change the result (patches 245 to 248, below).
+- `from_top*`, `small_best_fit*`, `reserve_*`: the placement of patches
+  251 to 253 (below). These count every allocation they apply to, not
+  only the failed ones.
 
 PMA only evicts frames in its unpinned plane, and only through
 nvidia-uvm. The allocations of a graphics workload showed up as pinned
@@ -466,9 +510,179 @@ the callbacks registered. In a Star Wars Jedi: Survivor session on a
 5348, `frag_fail` at 97 %, and the unpinned plane of the video memory
 map below was empty in every snapshot.
 
+### Skipped steps of failed allocations
+
+A PMA allocation with scrub on free scans, waits for the scrubber, scans
+again with eviction turned off, and used to wait for the scrubber once
+more before it failed, all while holding the allocation mutex that every
+other allocation of the GPU queues behind. Patches 245 to 248 skip the
+steps that cannot change the result:
+
+- 245: the second scrubber wait after the failed retry, which has no
+  attempt after it, is always skipped (`cheap_scrub2_skipped`). The next
+  allocation collects the scrubbed pages.
+- 246: after a first pass that called no eviction helper, the first
+  scrubber wait is skipped when the free memory, which already includes
+  the pages being scrubbed, is short of the request
+  (`cheap_scrub1_skipped_short`; not for a discontiguous allocation that
+  allows partial results, nor for pages below 2 MiB with a forced 2 MiB
+  alignment), or when the scrubber holds no work PMA has not collected
+  (`cheap_scrub1_skipped_idle`). The retry still runs. A free marks
+  its frames as being scrubbed under the PMA lock but hands them to the
+  scrubber only after releasing it; until then it counts as work for
+  the scrubber (`scrubSubmitsPending`), so that the check does not call
+  the scrubber idle while a scan already found those frames taken.
+  `cheap_scrub_pending` counts the checks this kept from calling the
+  scrubber idle; it also applies to the negative cache and the check of
+  patch 248.
+- 248: while the scrubber holds work, a contiguous allocation without
+  partial results scans the regions it failed in again with the pages
+  being scrubbed counted as free; if no run fits even then, the wait is
+  skipped (`cheap_scrub1_skipped_norun`, time in `precheck_*`). A free
+  since the scan keeps the wait.
+- 247: PMA keeps a free generation that changes whenever frames may become
+  available (a free, an unpin, a cleared scrubbing, evicting or blacklist
+  attribute, a new region or eviction callback). If the first pass called
+  no eviction helper and the generation did not change, the retry after
+  the scrubber wait would fail the same way and is skipped
+  (`cheap_scan2_skipped`), unless a free has frames marked as being
+  scrubbed that it has not handed to the scrubber yet. A contiguous
+  failure without an eviction helper is also stored in a negative cache of
+  four entries per GPU (`cheap_neg_cache_store`): a later request with the
+  same flags and page size, the same or a larger size and alignment, and a
+  scan that starts at the same frame or above, fails at once, before it
+  takes the allocation mutex, while the generation stands and the scrubber
+  is idle (`cheap_neg_cache_hit`). Requests that name an address range, a
+  region, a speed or localized memory, or turn the blacklist off, are not
+  cached.
+
+### Placement of contiguous allocations
+
+PMA places every allocation at the first run that fits, scanning each
+region from the bottom. With video memory full, the small allocations
+cut up the holes at the bottom and the large contiguous ones find no
+run, although enough memory is free in total. Patches 251 to 253 change
+the placement within a region; the order of the regions stays as
+`pmaSelector()` chose it. All module parameters can be changed at run
+time and apply to the next allocations (`docs/tuning.md`).
+
+- 251, "nvidia: place large contiguous allocations from the top": pinned
+  contiguous allocations of at least `nv_pma_large_threshold_kb` (4096)
+  are placed from the top of the region with the reverse scan PMA has,
+  while `nv_pma_large_from_top` is 1 (the default; 0 keeps the placement
+  of the unpatched driver). Patch 250 fixes the alignment of that scan
+  next to localized memory, which only some GPUs have. `from_top` counts
+  them, `from_top_fail` those that failed. Large contiguous allocations
+  left at the bottom are counted by reason: `from_top_skip_unpinned`
+  (UVM's unpinned allocations), `from_top_skip_persist` (asked for
+  `PMA_ALLOCATE_PERSISTENT`; the persistence that
+  `PreserveVideoMemoryAllocations` forces on all allocations does not
+  count), `from_top_skip_partial` (partial results allowed) and
+  `from_top_skip_placement` (a placement of their own: a direction, an
+  address range, a region, a minimum speed, localized or protected memory,
+  or the blacklist off). The NUMA path keeps its placement too.
+- 252, "nvidia: optionally place small allocations in the smallest free
+  run": with `nv_pma_small_best_fit=1` (default 0), an allocation below
+  `nv_pma_large_threshold_kb` goes to the smallest free run it fits in,
+  the lowest of equal ones; a discontiguous one takes its pages from the
+  smallest runs first. Only free pages are placed so; otherwise the first
+  fit runs as before. It costs one more pass over the region's map under
+  the PMA lock (two for a discontiguous allocation). `small_best_fit`
+  counts the allocations placed by best fit, `small_best_fit_fallback`
+  those left to the first fit or failed, `small_best_fit_skip` those with
+  a placement of their own. Experimental and off; built, not tested.
+- 253, "nvidia: keep a reserve at the bottom for small allocations": the
+  bottom `nv_pma_small_reserve_mb` (96 MiB, at most 1/64 of the region, 0
+  turns it off) of each region, its end rounded up to the next physical 2
+  MiB boundary so that the memory above starts on one, as the 2 MiB pages
+  do (down instead if rounding up passes the cap; 96.5 MiB on a 12 GiB
+  card whose region starts 1.5 MiB above a boundary), is kept for
+  allocations up to `nv_pma_small_max_kb` (64 KiB). These are placed from
+  the bottom and fill it first (`reserve_small`); one that finds it full
+  goes above it (`reserve_overflow`, which with best fit on also counts
+  small ones placed in a smaller run above the reserve). All other
+  allocations start their scan above it (`reserve_held` counts the placed
+  ones): medium ones upwards from there, large ones from the top. The
+  reserve is hard: a held allocation does not try the reserve before it
+  fails. `reserve_held_fail` counts every failure of a held allocation,
+  for any reason (no run above the reserve, a hit of the negative cache,
+  too little memory at all). `reserve_held_would_fit` and
+  `reserve_held_would_fit_bytes` count the failed contiguous ones that
+  scanned and would have found a run in the whole region, reserve included
+  (alignment not checked): what the hard reserve costs. Allocations with a
+  placement of their own may use the reserve (`reserve_skip`). Eviction
+  does not keep out of the reserve: UVM picks the chunks to evict for a
+  discontiguous allocation in the whole region, and a held allocation that
+  got pages in the reserve that way counts as `reserve_evict_intrusion`.
+  `reserve_used_bytes` and `reserve_peak_bytes` are samples of the use of
+  the reserve and the most seen, taken after the scan of an allocation and
+  before its pages are marked, in the region it scanned last; frames with
+  only an attribute set (being scrubbed, evicted) count as used. The
+  negative cache remembers the first frame of each failed scan, so a
+  failure held above the reserve does not stand for a request that may use
+  it.
+
+Measured on a 12 GiB card in three Star Wars Jedi: Survivor sessions on
+2027-01-01 with the series up to the reserve, before the review fixes
+of that day (patches 200, 244 and 250, the pending frees of 246 and
+`reserve_held_would_fit`), two with the reserve and one without:
+the reserve use peaked at 67 and 68 MiB of 96 MiB, with
+`reserve_overflow` and `reserve_evict_intrusion` at 0. The largest free
+run after the game was 2694 MiB, against 897 MiB without the reserve.
+The failed large allocations once video memory was full were 3167 and
+3004, against 3093 without the reserve: the reserve kept the free space
+together after the game, but did not lower the number of failures.
+Whether the reserve stays on by default is open.
+
+Why the reserve is hard: a last try within the reserve before a failure
+would only serve the few medium allocations that fit into its free
+part once video memory is full, and fill it with them; the small ones
+that live long would then be scattered over the rest again. A replay of
+the two sessions with the reserve (`pma_trace`) shows it: 3071 and 2935
+failed contiguous allocations held above the reserve would each have
+fit into its free part, but they were retries of few requests. Placed
+there, the first 3 of each session (34.7 and 29.1 MiB, 5 to 12 MiB each)
+would have filled it, and the rest failed anyway. The sessions sent
+4.7 and 4.1 GiB of large allocations to system memory
+(`sysmem_block_fallback`), so the hard reserve cost about 30 MiB of them
+per session.
+
+### PMA allocation latency
+
+`/proc/driver/nvidia/pma_latency` (patch 249) holds log2 histograms of
+every PMA allocation that succeeded or failed for lack of memory, for
+all GPUs since the module was loaded:
+
+```
+version 1
+bounds_ns 1000 2000 4000 ... 16384000
+lock_wait <16 counts>
+scan <16 counts>
+scrub_ok <16 counts>
+scrub_fail <16 counts>
+total_ok <16 counts>
+total_fail <16 counts>
+```
+
+Bucket k has the upper bound 1000 ns << k (`bounds_ns` lists the 15
+bounds): bucket 0 holds times below 1 µs, the last bucket 16.384 ms and
+more. The rows:
+
+- `lock_wait`: the wait for the allocation mutex and the scrubber valid
+  lock, of the allocations that took the mutex;
+- `scan`: both scan passes of an allocation together, eviction helpers
+  included, of the allocations that scanned;
+- `scrub_ok`, `scrub_fail`: the scrubber waits of an allocation
+  together, of the allocations that waited, split by success and
+  failure;
+- `total_ok`, `total_fail`: the whole `pmaAllocatePages()` call; the
+  failures from the negative cache count here only.
+
+Each allocation adds at most four atomic increments, without a lock.
+
 ### The video memory map
 
-Patch 238 exports PMA's frame bitmap per GPU under
+Patch 242 exports PMA's frame bitmap per GPU under
 `/proc/driver/nvidia/gpus/<bdf>/`. A frame is 64 KiB.
 
 - `vidmem_layout` (text): `version 1`, `clock monotonic`, `now_ns`,
@@ -528,3 +742,4 @@ For RM API calls, use the ioctl syscall tracepoints and decode the escape
 parameters (`tools/trace/nv-vaspace-ioctl.bt`).
 
 [pr-1706]: https://github.com/NVIDIA/open-gpu-kernel-modules/pull/1706
+[issue-1747]: https://github.com/NVIDIA/open-gpu-kernel-modules/issues/1747
