@@ -247,11 +247,20 @@ def extract(path, names, text=None):
 
     A name is a function name, macro:NAME for a #define, decl:NAME for the
     file-scope declaration of a variable or type, or first:NAME for the first
-    of several definitions of a function.
+    of several definitions of a function, or opt:NAME for a function that
+    only some trees have: it is cut out with a #define HOST_HAVE_NAME before
+    it, and left out where the tree has none.
     """
     src = Source(path, text)
     parts = []
     for name in names:
         kind, _, ident = name.rpartition(":")
+        if kind == "opt":
+            try:
+                piece = src.piece("function", ident)
+            except ExtractError:
+                continue
+            parts.append("#define HOST_HAVE_%s 1\n%s" % (ident, piece))
+            continue
         parts.append(src.piece(kind or "function", ident))
     return "".join(parts)

@@ -10,6 +10,7 @@
 #include "nvtypes.h"
 #include "nvstatus.h"
 #include "gpu/mem_mgr/rm_page_size.h"
+#include "nvport/nvport.h"
 
 #ifdef __cplusplus
 extern "C" {
