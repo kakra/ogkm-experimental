@@ -2,7 +2,7 @@
  * Which contiguous allocations nv_pma_large_from_top places from the top,
  * and that the switch changes nothing else.
  *
- * "nvidia: optionally place large contiguous allocations from the top"
+ * "nvidia: place large contiguous allocations from the top"
  * turns the scan of large pinned contiguous allocations that leave their
  * placement to PMA. PreserveVideoMemoryAllocations sets bForcePersistence
  * for every allocation on systems with suspend notifiers; only the
@@ -32,7 +32,7 @@
  *
  * SPDX-License-Identifier: MIT
  */
-//@ covers "nvidia: optionally place large contiguous allocations from the top"
+//@ covers "nvidia: place large contiguous allocations from the top"
 //@ requires src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c "os_pma_from_top("
 //@ unit src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
 //@ unit src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_util.c

@@ -23,7 +23,7 @@
  */
 //@ covers "nvidia: fail repeated contiguous PMA allocations without a scan"
 //@ covers "nvidia: skip the scrubber wait that cannot complete a run"
-//@ covers "nvidia: optionally place large contiguous allocations from the top"
+//@ covers "nvidia: place large contiguous allocations from the top"
 //@ requires src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c "_pmaNegCacheLookup"
 //@ unit src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator.c
 //@ unit src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/phys_mem_allocator_util.c

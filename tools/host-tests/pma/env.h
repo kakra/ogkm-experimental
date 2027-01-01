@@ -21,8 +21,8 @@
 #include "nv-vram-pressure.h"
 
 #define FRAME   _PMA_64KB
-#define ENV_MAX_FRAMES 1024
-#define ENV_ADDR_FRAMES 4096    /* frames of the address space the regions lie in */
+#define ENV_MAX_FRAMES (12ull << 30 >> 16)   /* a 12 GiB card */
+#define ENV_ADDR_FRAMES (ENV_MAX_FRAMES + 4096) /* frames of the address space the regions lie in */
 
 typedef struct PmaSys PmaSys;
 
@@ -37,13 +37,19 @@ struct PmaSys
     NvU64        frames;
     NvBool       scrubOnFree;
     /*
-     * Regions of equal size, registered in order from address 0, each at a
+     * Regions of equal size, registered in order from env_base_frame, each at a
      * multiple of stride frames: PMA aligns the localizable part of a
      * region to PMA_LOCALIZED_MEMORY_RESERVE_SIZE and assumes regions of at
-     * least that size.
+     * least that size. stride is 64 MiB, or the next multiple of it above
+     * the size of a region.
      */
     NvU32        regions;
     NvU64        stride;
+    /* os_pma_contig_fail_event: calls, frag_fail as the module counts it, last arguments */
+    unsigned long cfCount, cfFragFail;
+    NvU64        cfBytes, cfLargestFree, cfFreeBytes;
+    /* Address frame of the first region (env_base_frame at creation) */
+    NvU64        baseFrame;
 
     /* Scrubber model: finish submitted work at once (else on request) */
     NvBool       scrubImmediate;
@@ -59,6 +65,11 @@ struct PmaSys
     /* PMA events counted by the os_pma_* hooks */
     NvU64        cheap[NV_PMA_CHEAP_EVENT_COUNT];
     NvU64        evictCalls;
+    /* Calls of the discontiguous eviction and the range of the last one */
+    NvU64        evictPagesCalls;
+    NvU64        evictPagesBegin, evictPagesEnd;
+    /* Model UVM's discontiguous eviction (whole unpinned root chunks) */
+    NvBool       evictPagesModel;
 
     /* Injection: run fn after the inject_at-th release of the PMA lock */
     EnvInjectFn  injectFn;
@@ -79,11 +90,24 @@ struct PmaSys
 /* os_pma_from_top(): requests of at least this many bytes go to the top (0: none) */
 extern NvU64 env_from_top_bytes;
 
+/* Address frame of the first region of the systems created from now on */
+extern NvU64 env_base_frame;
+/* Whether the block of the address frame is localized; localize it */
+NvBool env_localized(PmaSys *sys, NvU64 frame);
+void env_localize(PmaSys *sys, NvU64 frame);
+
 /* Further PMA_INIT_* flags of the systems created from now on */
 extern NvU32 env_init_flags;
 /* os_pma_from_top_event() by failed, os_pma_from_top_skip_event() by reason */
 extern NvU64 env_from_top_events[2];
 extern NvU64 env_from_top_skips[8];
+
+/* os_pma_small_best_fit(): requests below this many bytes go by best fit (0: none) */
+extern NvU64 env_best_fit_below;
+extern NvU64 env_best_fit_events[4];
+/* os_pma_small_reserve(): the reserve and the largest request placed in it, in bytes */
+extern NvU64 env_reserve_bytes, env_small_max_bytes;
+extern NvU64 env_reserve_events[8];
 
 /* Create a system with frames 64 KiB frames, optionally scrubbing on free. */
 void env_create(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFree);
@@ -100,6 +124,10 @@ void env_register_eviction(PmaSys *sys);
  */
 NV_STATUS env_alloc(PmaSys *sys, NvU32 id, NvLength count, NvU64 pageSize,
                     NvU32 flags, NvU64 align, NvU64 *pPages);
+
+/* The same with all options given (address range, alignment, ...). */
+NV_STATUS env_alloc_opts(PmaSys *sys, NvU32 id, NvLength count, NvU64 pageSize,
+                         PMA_ALLOCATION_OPTIONS *pOpts, NvU64 *pPages);
 
 /* Free the pages of an allocation, as its owner would. */
 void env_free(PmaSys *sys, NvU64 *pPages, NvLength count, NvU64 pageSize, NvU32 flag);

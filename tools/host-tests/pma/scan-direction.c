@@ -1,7 +1,7 @@
 /*
  * The contiguous scan of a region map, from the bottom and from the top.
  *
- * "nvidia: optionally place large contiguous allocations from the top"
+ * "nvidia: place large contiguous allocations from the top"
  * turns the scan of large allocations, at run time, and relies on both
  * directions finding a run in the same cases: the cache of failed requests
  * and the check before the scrubber wait ("nvidia: skip the scrubber wait
@@ -20,7 +20,7 @@
  * SPDX-License-Identifier: MIT
  */
 //@ covers "nvidia: skip the scrubber wait that cannot complete a run"
-//@ covers "nvidia: optionally place large contiguous allocations from the top"
+//@ covers "nvidia: place large contiguous allocations from the top"
 //@ requires src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c "pmaRegmapSetScanIgnoreMask"
 //@ unit src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c
 //@ mutant bottom-ignores-mask src/nvidia/src/kernel/gpu/mem_mgr/phys_mem_allocator/regmap.c "(pRegmap->scanIgnoreMask & NVBIT(i)))\n        {\n            continue;\n        }\n\n        while (latestFree[i] < (frameBaseIdx + numFrames))" "(0))\n        {\n            continue;\n        }\n\n        while (latestFree[i] < (frameBaseIdx + numFrames))"

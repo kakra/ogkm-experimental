@@ -74,6 +74,30 @@ void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *t) { (void
 void NV_API_CALL os_pma_lock_wait_event(NvU64 ns) { (void)ns; }
 
 NvU32 env_init_flags;
+NvU64 env_base_frame;
+
+NvBool
+env_localized(PmaSys *sys, NvU64 frame)
+{
+    frame -= sys->baseFrame;
+    return (sys->pPma->pMapInfo->pmaMapReadLocalizationStatus(sys->pPma->pRegions[frame / sys->stride],
+                                                              frame % sys->stride) &
+            LOCALIZATION_STATE_IS_LOCALIZED) != 0;
+}
+
+void
+env_localize(PmaSys *sys, NvU64 frame)
+{
+    ENTER(sys);
+    frame -= sys->baseFrame;
+    portSyncSpinlockAcquire(sys->pPma->pPmaLock);
+    sys->pPma->pMapInfo->pmaMapChangeLocalizationState(sys->pPma->pRegions[frame / sys->stride],
+                                                       frame % sys->stride,
+                                                       LOCALIZATION_STATE_IS_LOCALIZED,
+                                                       LOCALIZATION_STATE_IS_LOCALIZED);
+    portSyncSpinlockRelease(sys->pPma->pPmaLock);
+    LEAVE();
+}
 
 /* Declared only by trees that have them; unused otherwise */
 NvU64 env_from_top_bytes;
@@ -90,6 +114,30 @@ NvU64 env_from_top_skips[8];
 void NV_API_CALL os_pma_from_top_event(NvBool failed) { env_from_top_events[!!failed]++; }
 void NV_API_CALL os_pma_from_top_skip_event(NvU32 reason);
 void NV_API_CALL os_pma_from_top_skip_event(NvU32 reason) { env_from_top_skips[reason & 7]++; }
+/* nv_pma_small_best_fit below env_best_fit_below bytes (0: off) */
+NvU64 env_best_fit_below;
+NvU64 env_best_fit_events[4];
+NvBool NV_API_CALL os_pma_small_best_fit(NvU64 bytes);
+NvBool NV_API_CALL os_pma_small_best_fit(NvU64 bytes)
+{
+    return env_best_fit_below != 0 && bytes < env_best_fit_below;
+}
+void NV_API_CALL os_pma_best_fit_event(NvU32 event);
+void NV_API_CALL os_pma_best_fit_event(NvU32 event) { env_best_fit_events[event & 3]++; }
+/* nv_pma_small_reserve_mb and nv_pma_small_max_kb, in bytes */
+NvU64 env_reserve_bytes, env_small_max_bytes;
+NvU64 env_reserve_events[8];
+NvBool NV_API_CALL os_pma_small_reserve(NvU64 bytes, NvU64 *pReserveBytes, NvBool *pSmall);
+NvBool NV_API_CALL os_pma_small_reserve(NvU64 bytes, NvU64 *pReserveBytes, NvBool *pSmall)
+{
+    *pReserveBytes = env_reserve_bytes;
+    *pSmall = bytes <= env_small_max_bytes;
+    return env_reserve_bytes != 0;
+}
+void NV_API_CALL os_pma_reserve_event(NvU32 event);
+void NV_API_CALL os_pma_reserve_event(NvU32 event) { env_reserve_events[event & 7]++; }
+void NV_API_CALL os_pma_reserve_usage(NvU64 bytes);
+void NV_API_CALL os_pma_reserve_usage(NvU64 bytes) { (void)bytes; }
 #if defined(NV_PMA_TRACE_MAGIC) && NV_PMA_TRACE_MAGIC == 0x3252545f414d504eULL
 /* Trace format TR2: the page list */
 void NV_API_CALL os_pma_trace_event(NvU32 kind, const NvU64 *pages, NvU64 count,
@@ -119,8 +167,16 @@ void NV_API_CALL
 os_pma_contig_fail_event(NvU64 bytes, NvU64 page_size, NvU32 flags, NvU64 largest_free,
                          NvU64 free_bytes, NvBool evict_cb, NvU64 fail_ns)
 {
-    (void)bytes; (void)page_size; (void)flags; (void)largest_free;
-    (void)free_bytes; (void)evict_cb; (void)fail_ns;
+    (void)page_size; (void)flags; (void)evict_cb; (void)fail_ns;
+    if (cur == NULL)
+        return;
+    cur->cfCount++;
+    cur->cfBytes = bytes;
+    cur->cfLargestFree = largest_free;
+    cur->cfFreeBytes = free_bytes;
+    /* As pma_contig_fail in os-interface.c counts them */
+    if (free_bytes >= bytes && largest_free < bytes)
+        cur->cfFragFail++;
 }
 
 void NV_API_CALL
@@ -167,6 +223,8 @@ scrubSubmitPages(OBJMEMSCRUB *s, NvU64 chunkSize, NvU64 *pages, NvU64 pageCount,
     NvU64 i;
 
     (void)flags;
+    *ppList = NULL;
+    *pSize = 0;
     for (i = 0; i < pageCount; i++)
     {
         if (s->scrubListSize >= MAX_SCRUB_ITEMS)
@@ -306,10 +364,45 @@ static NV_STATUS
 env_evict_pages_cb(void *ctx, NvU64 pageSize, NvU64 *pPages, NvU32 count,
                    NvU64 physBegin, NvU64 physEnd, MEMORY_PROTECTION prot)
 {
-    (void)ctx; (void)pageSize; (void)pPages; (void)count;
-    (void)physBegin; (void)physEnd; (void)prot;
-    /* Discontiguous eviction is not modelled: fail it. */
-    return NV_ERR_NO_MEMORY;
+    PmaSys *sys = ctx;
+
+    (void)prot;
+    /*
+     * Discontiguous eviction is not modelled: fail it. UVM evicts root
+     * chunks of its own choice within [physBegin, physEnd], not the pages
+     * PMA lists, so note the range the pages may come from.
+     */
+    sys->evictPagesCalls++;
+    sys->evictPagesBegin = physBegin;
+    sys->evictPagesEnd = physEnd;
+    if (sys->evictFails || !sys->evictPagesModel)
+        return NV_ERR_NO_MEMORY;
+    /*
+     * As UVM: take whole 2 MiB root chunks, the lowest within the range
+     * whose frames are all unpinned, and hand out their pages. Only for
+     * requests that fill whole chunks, and the test must forget the
+     * allocations the chunks belonged to.
+     */
+    {
+        NvU64 chunk = _PMA_2MB / FRAME, fpp = pageSize / FRAME, done = 0, c, f;
+
+        if ((NvU64)count * fpp % chunk != 0)
+            return NV_ERR_NO_MEMORY;
+        for (c = (physBegin / FRAME + chunk - 1) / chunk * chunk;
+             done < count && (c + chunk) * FRAME - 1 <= physEnd; c += chunk)
+        {
+            for (f = c; f < c + chunk; f++)
+                if ((env_frame(sys, f) & STATE_MASK) != STATE_UNPIN)
+                    break;
+            if (f != c + chunk)
+                continue;
+            for (f = c; f < c + chunk; f++)
+                sys->owner[f] = 0;
+            for (f = c; f < c + chunk && done < count; f += fpp)
+                pPages[done++] = f * FRAME;
+        }
+        return done == count ? NV_OK : NV_ERR_NO_MEMORY;
+    }
 }
 
 static NV_STATUS
@@ -419,12 +512,16 @@ env_create_regions(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFr
     cur = sys;
     sys->name = name;
     sys->frames = frames;
+    sys->baseFrame = env_base_frame;
     sys->scrubOnFree = scrubOnFree;
     sys->regions = regions;
-    sys->stride = (regions > 1) ? PMA_LOCALIZED_MEMORY_RESERVE_SIZE / FRAME : frames;
+    /* Regions start 64 MiB apart, or at the next 64 MiB boundary after a larger one */
+    sys->stride = (regions > 1) ?
+        (frames / regions + PMA_LOCALIZED_MEMORY_RESERVE_FRAMES - 1) /
+        PMA_LOCALIZED_MEMORY_RESERVE_FRAMES * PMA_LOCALIZED_MEMORY_RESERVE_FRAMES : frames;
     if (frames > ENV_MAX_FRAMES || regions == 0 || frames % regions != 0 ||
         sys->stride < frames / regions ||
-        sys->stride * (regions - 1) + frames / regions > ENV_ADDR_FRAMES)
+        sys->baseFrame + sys->stride * (regions - 1) + frames / regions > ENV_ADDR_FRAMES)
         env_fail("too many frames");
 
     host_spinlock_release_hook = env_release_hook;
@@ -442,7 +539,7 @@ env_create_regions(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFr
 
     for (r = 0; r < regions; r++)
     {
-        desc.base = r * sys->stride * FRAME;
+        desc.base = (sys->baseFrame + r * sys->stride) * FRAME;
         desc.limit = desc.base + (frames / regions) * FRAME - 1;
         desc.performance = 1;
         desc.bSupportCompressed = NV_TRUE;
@@ -495,18 +592,28 @@ env_alloc(PmaSys *sys, NvU32 id, NvLength count, NvU64 pageSize, NvU32 flags,
           NvU64 align, NvU64 *pPages)
 {
     PMA_ALLOCATION_OPTIONS opts = { 0 };
-    NV_STATUS status;
-    NvLength i;
-    NvU64 f;
-    ENTER(sys);
 
-    env_call_begin(sys);
     opts.flags = flags;
     if (align != 0)
     {
         opts.flags |= PMA_ALLOCATE_FORCE_ALIGNMENT;
         opts.alignment = align;
     }
+    return env_alloc_opts(sys, id, count, pageSize, &opts, pPages);
+}
+
+NV_STATUS
+env_alloc_opts(PmaSys *sys, NvU32 id, NvLength count, NvU64 pageSize,
+               PMA_ALLOCATION_OPTIONS *pOpts, NvU64 *pPages)
+{
+    PMA_ALLOCATION_OPTIONS opts = *pOpts;
+    NvU32 flags = opts.flags;
+    NV_STATUS status;
+    NvLength i;
+    NvU64 f;
+    ENTER(sys);
+
+    env_call_begin(sys);
     status = pmaAllocatePages(sys->pPma, count, pageSize, &opts, pPages);
     sys->lastAllocated = 0;
     if (status == NV_OK)
@@ -566,6 +673,7 @@ env_pin(PmaSys *sys, NvU64 *pPages, NvLength count, NvU64 pageSize)
 PMA_PAGESTATUS
 env_frame(PmaSys *sys, NvU64 frame)
 {
+    frame -= sys->baseFrame;
     return pmaRegmapRead(sys->pPma->pRegions[frame / sys->stride], frame % sys->stride, NV_TRUE);
 }
 
@@ -574,7 +682,7 @@ env_nth_frame(PmaSys *sys, NvU64 n)
 {
     NvU64 per = sys->frames / sys->regions;
 
-    return (n / per) * sys->stride + n % per;
+    return sys->baseFrame + (n / per) * sys->stride + n % per;
 }
 
 void
