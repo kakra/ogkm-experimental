@@ -101,6 +101,7 @@ then checkable on its own.
 | `pma/neg-cache` | Cache of failed PMA allocations: a request is only rejected without a scan if the same scan would fail. Directed cases plus a twin comparison of random sequences (one system with the cache, one with the cache invalidated before every request and without the skip of the scrubber wait for want of a run), with frees and scrub completions injected at every release of the PMA lock, one or two regions and the placement from the top switched at run time. |
 | `pma/scan-direction` | Contiguous scan of a region map from the bottom and from the top, against a plain search over the frames: same runs found, lowest and highest start, with and without evictable frames and the scrubbing mask. |
 | `pma/scrub-wait` | Skipped scrubber waits and retries of failed PMA allocations: a skip must not change the result, including partial allocations. |
+| `pma/largest-free` | pmaGetLargestFree() and the free run above the reserve that frag_fail reports, against a naive count over single used frames, pairs and random sets. |
 
 The PMA tests share `pma/env.c`: a PMA instance on fake regions of 64 KiB
 frames, a scrubber model (FIFO, completed on demand or immediately) and an
