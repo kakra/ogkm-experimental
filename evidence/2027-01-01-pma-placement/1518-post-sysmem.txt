@@ -1,0 +1,9 @@
+# pool node order pages uncached_limit_pages=65536 used_cached_pages=18907 used_wc_pages=180185 used_uc_pages=6460 reserve_pages=123904 reserve_target_pages=131072 reserve_cma_pages=123904 reserve_max_pages=131072 cma_held_pages=131072 cma_pending_pages=0 arena_pages=58880 arena_used_pages=25934 arena_limit_pages=65536
+cached 0 0 886528
+uncached 0 0 42281
+cached 0 4 22768
+uncached 0 4 23248
+cached 0 9 8192
+uncached 0 9 0
+arena_cached 0 9 8704
+arena_uncached 0 9 50176

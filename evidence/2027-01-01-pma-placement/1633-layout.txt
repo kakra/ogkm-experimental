@@ -1,0 +1,10 @@
+version 1
+clock monotonic
+now_ns 4754202365394
+frame_size 65536
+chunk_frames 32768
+chunk_bytes 28672
+planes unpinned pinned evicting scrubbing persistent numa_reuse blacklist
+regions 1
+region 0 base 0x5380000 size 12475629568 frames 190363 first_frame 0 offset 0 bytes 166600
+bitmap_bytes 166600
