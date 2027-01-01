@@ -102,6 +102,11 @@ struct Summary
     int largestRegion = -1;         // index into the maps, -1 without a run
     uint64_t largestStart = 0;      // its first frame in that region
     uint64_t free2m = 0, blocks2m = 0;
+    // The same for the 2 MiB blocks aligned in physical memory, as PMA
+    // aligns an allocation of 2 MiB pages: those of each region whose
+    // address (region base + frame * frame size) is a multiple of 2 MiB.
+    // They differ from the blocks above when a region's base is not.
+    uint64_t free2mAligned = 0, blocks2mAligned = 0;
     // Runs by size: bucket i holds the runs of 2^i to 2^(i+1) - 1
     // frames, their number and their frames.
     std::vector<uint64_t> bucketRuns, bucketFrames;

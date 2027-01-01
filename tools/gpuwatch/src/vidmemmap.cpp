@@ -287,6 +287,13 @@ Summary summarize(const std::vector<RegionMap> &maps, uint64_t frameSize)
                 if (std::all_of(f.begin() + b, f.begin() + b + per2m, isFree))
                     ++s.free2m;
             }
+            // The first frame on a physical 2 MiB boundary.
+            const uint64_t baseFrame = maps[i].region.base / frameSize;
+            for (uint64_t b = (per2m - baseFrame % per2m) % per2m; b + per2m <= f.size(); b += per2m) {
+                ++s.blocks2mAligned;
+                if (std::all_of(f.begin() + b, f.begin() + b + per2m, isFree))
+                    ++s.free2mAligned;
+            }
         }
     }
     return s;

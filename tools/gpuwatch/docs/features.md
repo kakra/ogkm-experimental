@@ -194,7 +194,9 @@
   first block: a refused request has no address of its own, so the map
   marks the place that was too small.
   The glow is drawn only while something is lit. Above the map, figures give the free memory,
-  the largest free run, the free 2 MiB blocks, the number of free runs
+  the largest free run, the free 2 MiB blocks (those aligned to 2 MiB
+  in physical memory, as PMA places 2 MiB pages, with the driver's own
+  count from each region's start below), the number of free runs
   and how many are under 2 MiB, and the last contiguous allocation the
   driver refused with the largest free run at that time (its tooltip
   has the totals). Beside them, or under them in a narrow window, a flat

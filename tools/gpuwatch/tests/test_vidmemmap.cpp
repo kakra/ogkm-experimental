@@ -132,6 +132,11 @@ private slots:
         // 96-127 and 160-191.
         QCOMPARE(s.blocks2m, uint64_t(6));
         QCOMPARE(s.free2m, uint64_t(2));
+        // Aligned in physical memory: the base 0x5380000 is frame 1336,
+        // 24 frames past a 2 MiB boundary, so the blocks start at 8, 40,
+        // 72, 104, 136 and 168; free are 72-103 and 168-199.
+        QCOMPARE(s.blocks2mAligned, uint64_t(6));
+        QCOMPARE(s.free2mAligned, uint64_t(2));
         // Buckets: 16..31 (30, 20), 32..63 (59, 60).
         QCOMPARE(s.bucketRuns.size(), size_t(6));
         QCOMPARE(s.bucketRuns[4], uint64_t(2));
@@ -155,6 +160,35 @@ private slots:
         QCOMPARE(r.length, uint64_t(59));
         QCOMPARE(runAt(maps[0], 5).length, uint64_t(0));
         QCOMPARE(runAt(maps[0], 500).length, uint64_t(0));
+    }
+
+    void countsAligned2mBlocks()
+    {
+        // One used frame, 30: from the region's start, block 32-63 is
+        // free, but no physically aligned block is.
+        RegionMap m;
+        m.region.base = 0x5380000;
+        m.region.frames = 64;
+        m.frames.assign(64, 0);
+        m.frames[30] = Pinned;
+        Summary s = summarize({m}, 65536);
+        QCOMPARE(s.blocks2m, uint64_t(2));
+        QCOMPARE(s.free2m, uint64_t(1));
+        QCOMPARE(s.blocks2mAligned, uint64_t(1));
+        QCOMPARE(s.free2mAligned, uint64_t(0));
+
+        // The same frames on a 2 MiB boundary: both counts agree.
+        m.region.base = 0x5400000;
+        s = summarize({m}, 65536);
+        QCOMPARE(s.blocks2mAligned, uint64_t(2));
+        QCOMPARE(s.free2mAligned, uint64_t(1));
+
+        // 16 frames further, 8 past a boundary: the aligned block 24-55
+        // holds frame 30, the next does not fit.
+        m.region.base = 0x5380000 + 16 * 65536;
+        s = summarize({m}, 65536);
+        QCOMPARE(s.blocks2mAligned, uint64_t(1));
+        QCOMPARE(s.free2mAligned, uint64_t(0));
     }
 
     void refusesShortData()

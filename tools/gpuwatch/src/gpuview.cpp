@@ -2554,8 +2554,10 @@ void GpuView::buildVramMapPage()
          tr("The largest run of free 64 KiB frames in the map: no contiguous allocation larger than this can "
             "succeed now. Below, its share of the free memory.")},
         {tr("Free 2 MiB blocks"),
-         tr("Blocks of 32 frames that are wholly free, counted from each region's start as the driver counts "
-            "them (vidmem_stats): room for 2 MiB pages.")},
+         tr("Blocks of 32 frames that are wholly free and start at a multiple of 2 MiB in physical memory, "
+            "counted in the map: room for a 2 MiB page, which PMA aligns so. Below, the driver's own count "
+            "(free_2m_pages of vidmem_stats), which counts the blocks from each region's start and differs "
+            "when a region does not start at a multiple of 2 MiB.")},
         {tr("Free runs"), tr("The number of runs of free frames the free memory is split into; below, how many "
                              "of them are too small for a 2 MiB page.")},
         {tr("Last refused"),
@@ -2650,7 +2652,8 @@ void GpuView::sampleVramMap(int64_t now)
                                                 : stale);
     m_vramMapTiles[1]->setValue(number(largestMiB, largestMiB < 10 ? 1 : 0), tr("MiB"),
                                 tr("%1 % of the free").arg(number(s.freeFrames ? 100.0 * double(s.largestRun) / double(s.freeFrames) : 0)));
-    m_vramMapTiles[2]->setValue(QString::number(stats.free2m), QString(), tr("of %1").arg(stats.total2m));
+    m_vramMapTiles[2]->setValue(QString::number(s.free2mAligned), QString(),
+                                tr("of %1, driver %2").arg(s.blocks2mAligned).arg(stats.free2m));
     // Runs below 2 MiB (32 frames): buckets 0 to 4.
     uint64_t small = 0;
     for (size_t i = 0; i < s.bucketRuns.size() && i < 5; ++i)

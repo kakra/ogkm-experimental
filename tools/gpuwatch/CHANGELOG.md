@@ -24,6 +24,10 @@ written, also covers everything gpuwatch had before.
   glow briefly, the largest free run is marked when the driver refuses
   a video memory allocation, and the state strip marks the refused
   allocations and the GEM buffers nvidia-drm put in system memory.
+- The VRAM map page counts the free 2 MiB blocks aligned to 2 MiB in
+  physical memory, where PMA can place a 2 MiB page, with the driver's
+  own count below it: the driver counts from each region's start, which
+  need not lie on a 2 MiB boundary.
 - The Memory page shows the free memory by block size of the buddy
   allocator beside its tiles, the same histogram as the VRAM map's.
 - With `pma_latency` of the ogkm series, the VRAM map page shows how
