@@ -106,6 +106,7 @@ then checkable on its own.
 | `pma/largest-free` | pmaGetLargestFree() and the free run above the reserve that frag_fail reports, against a naive count over single used frames, pairs and random sets. |
 | `pma/reserve-fit` | `reserve_held_would_fit`: a held request that fails counts when the whole region has a long enough run but the part above the reserve has none; not when neither has one, when the request was not held, placed, or answered by the negative cache. |
 | `pma/reverse-align` | Reverse contiguous requests next to localized blocks: aligned, outside the blocks, the highest free run. |
+| `nvkms/core-notifier` | The wait for an EVO core notifier on a simulated clock: it ends on a stopped GET, not on a slow one, and within a bounded time on a GET that switches between two values. |
 
 The PMA tests share `pma/env.c`: a PMA instance on fake regions of 64 KiB
 frames, a scrubber model (FIFO, completed on demand or immediately) and an
