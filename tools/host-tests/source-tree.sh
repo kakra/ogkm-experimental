@@ -21,7 +21,10 @@ SERIES="$TOP/patches/$RELEASE/series"
 
 mkdir -p "$OUT"
 # GitHub's archive has one top directory, git archive without --prefix none.
-if tar -tzf "$ARCHIVE" | head -1 | grep -q /; then
+# Keep the whole listing: a reader that stops early (head, grep -q) makes
+# tar die of SIGPIPE, and pipefail then takes the wrong branch.
+listing=$(tar -tzf "$ARCHIVE")
+if ! grep -q '^src/nvidia/' <<<"$listing"; then
 	tar -xzf "$ARCHIVE" -C "$OUT" --strip-components=1
 else
 	tar -xzf "$ARCHIVE" -C "$OUT"
