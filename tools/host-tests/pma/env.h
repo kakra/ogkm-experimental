@@ -79,6 +79,12 @@ struct PmaSys
 /* os_pma_from_top(): requests of at least this many bytes go to the top (0: none) */
 extern NvU64 env_from_top_bytes;
 
+/* Further PMA_INIT_* flags of the systems created from now on */
+extern NvU32 env_init_flags;
+/* os_pma_from_top_event() by failed, os_pma_from_top_skip_event() by reason */
+extern NvU64 env_from_top_events[2];
+extern NvU64 env_from_top_skips[8];
+
 /* Create a system with frames 64 KiB frames, optionally scrubbing on free. */
 void env_create(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFree);
 void env_create_regions(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFree,

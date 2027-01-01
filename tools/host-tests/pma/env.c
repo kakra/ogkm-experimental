@@ -73,6 +73,8 @@ void NV_API_CALL os_pma_evict_helper_event(NvU32 event) { (void)event; }
 void NV_API_CALL os_pma_contig_fail_trace(const nv_pma_alloc_trace_t *t) { (void)t; }
 void NV_API_CALL os_pma_lock_wait_event(NvU64 ns) { (void)ns; }
 
+NvU32 env_init_flags;
+
 /* Declared only by trees that have them; unused otherwise */
 NvU64 env_from_top_bytes;
 void NV_API_CALL os_pma_alloc_latency(const nv_pma_alloc_trace_t *t, NvU64 ns, NvBool ok)
@@ -83,13 +85,28 @@ NvBool NV_API_CALL os_pma_from_top(NvU64 bytes)
 {
     return env_from_top_bytes != 0 && bytes >= env_from_top_bytes;
 }
-void NV_API_CALL os_pma_from_top_event(NvBool failed) { (void)failed; }
+NvU64 env_from_top_events[2];
+NvU64 env_from_top_skips[8];
+void NV_API_CALL os_pma_from_top_event(NvBool failed) { env_from_top_events[!!failed]++; }
+void NV_API_CALL os_pma_from_top_skip_event(NvU32 reason);
+void NV_API_CALL os_pma_from_top_skip_event(NvU32 reason) { env_from_top_skips[reason & 7]++; }
+#if defined(NV_PMA_TRACE_MAGIC) && NV_PMA_TRACE_MAGIC == 0x3252545f414d504eULL
+/* Trace format TR2: the page list */
+void NV_API_CALL os_pma_trace_event(NvU32 kind, const NvU64 *pages, NvU64 count,
+                                    NvU64 page_size, NvU64 alignment,
+                                    NvBool contig, NvU32 flags, NvU32 status)
+{
+    (void)kind; (void)pages; (void)count; (void)page_size; (void)alignment;
+    (void)contig; (void)flags; (void)status;
+}
+#else
 void NV_API_CALL os_pma_trace_event(NvU32 kind, NvU64 addr, NvU64 count, NvU64 page_size,
                                     NvU64 alignment, NvU32 flags, NvU32 status)
 {
     (void)kind; (void)addr; (void)count; (void)page_size; (void)alignment;
     (void)flags; (void)status;
 }
+#endif
 
 /* //@ hook no-run-off */
 int
@@ -412,7 +429,8 @@ env_create_regions(PmaSys *sys, const char *name, NvU64 frames, NvBool scrubOnFr
 
     host_spinlock_release_hook = env_release_hook;
 
-    if (pmaInitialize(&sys->pPma, scrubOnFree ? PMA_INIT_SCRUB_ON_FREE : PMA_INIT_NONE) != NV_OK)
+    if (pmaInitialize(&sys->pPma, (scrubOnFree ? PMA_INIT_SCRUB_ON_FREE : PMA_INIT_NONE) |
+                                  env_init_flags) != NV_OK)
         env_fail("pmaInitialize");
 
     origChangeStateAttrib = sys->pPma->pMapInfo->pmaMapChangeStateAttrib;
