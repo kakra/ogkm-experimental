@@ -178,4 +178,5 @@ for m in nvidia nvidia_modeset nvidia_drm nvidia_uvm; do
 done
 ```
 
-Report any regression with the bug or regression issue template.
+Report any regression with the bug or regression issue template, and a
+working installation with the test report template.

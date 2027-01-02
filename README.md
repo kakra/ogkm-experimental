@@ -155,7 +155,8 @@ including what is still unverified.
 
 ## Reporting problems
 
-Please use the issue templates. For problems that also occur with the
+Please use the issue templates; the test report form also takes reports
+of systems where the series works. For problems that also occur with the
 unpatched driver of the same release, report them to
 [NVIDIA/open-gpu-kernel-modules](https://github.com/NVIDIA/open-gpu-kernel-modules/issues)
 instead.

@@ -119,7 +119,8 @@ always use the `ogkm/` prefix for branches.
   Issues in this repository use the forms in `.github/ISSUE_TEMPLATE/`:
   `bug.yml` (with the series applied, including the memory state and the
   module options it asks for), `regression.yml` (one patch narrowed
-  down) and `evidence.yml` (measurements for an analysis).
+  down), `evidence.yml` (measurements for an analysis) and
+  `test-report.yml` (the series runs, what was tested and how it went).
   The skill is generic and has no rules of this repository; keep it so.
 - Background on the driver: `docs/driver-internals.md`; general settings:
   `docs/tuning.md`. Update both when a new finding generalizes.

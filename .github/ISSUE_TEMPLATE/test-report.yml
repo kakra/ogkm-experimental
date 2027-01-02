@@ -1,0 +1,101 @@
+name: Test report
+description: The series runs on your system. What was tested, and how it went.
+labels: [test-report]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for testing. Reports from systems other than the test system
+        show which patches help, which counters move and which setups need
+        more work, also when nothing went wrong.
+
+        Use the bug report for problems that need a fix, and the regression
+        form when one patch makes something worse. This is not a support
+        channel (see the disclaimer in the README).
+
+        Remove host names, serial numbers and other private data from all
+        output first (`tools/sanitize-log.sh` helps).
+  - type: input
+    id: release
+    attributes:
+      label: Driver release and series
+      description: Output of `cat /sys/module/nvidia/version`, and the series you applied (fork branch commit, or `patches/<release>/` at a commit of this repository).
+      placeholder: 620.85.02, ogkm/620.85.02 at e7e5cf46
+    validations:
+      required: true
+  - type: textarea
+    id: install
+    attributes:
+      label: How the series was installed
+      description: |
+        Distribution package with the patches added (which package, e.g. a PKGBUILD or ebuild), DKMS tree patched by hand, or a build by hand (see `docs/installing.md`).
+        Did every patch apply unchanged? List any patch that was skipped, adjusted or ported by hand, and why.
+    validations:
+      required: true
+  - type: textarea
+    id: verify
+    attributes:
+      label: Verification
+      description: |
+        Output of the checks in `docs/installing.md` (section Verify), after a reboot. The srcversion of the loaded module must match the one on disk:
+        `for m in nvidia nvidia_modeset nvidia_drm nvidia_uvm; do echo "$m loaded=$(cat /sys/module/$m/srcversion) disk=$(modinfo -F srcversion $m)"; done`
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: GPU, kernel, distribution
+      placeholder: RTX 4090 (AD102), 7.3.4, Gentoo
+    validations:
+      required: true
+  - type: input
+    id: cma
+    attributes:
+      label: CMA in the kernel
+      description: "`CONFIG_CMA` and `CONFIG_DMA_CMA` from the kernel config (`/proc/config.gz` or `/boot/config-$(uname -r)`), and `cma=` from `/proc/cmdline`, if set. Without both options, the pageblock reserve gets no blocks from CMA."
+      placeholder: CONFIG_CMA=y, CONFIG_DMA_CMA=y, cma=512M
+  - type: input
+    id: desktop
+    attributes:
+      label: Display server or compositor, displays and connections
+      placeholder: KWin Wayland 6.8, 4K 240 Hz DP 1.4 with DSC + HDMI dummy plug
+  - type: textarea
+    id: tested
+    attributes:
+      label: What was tested
+      description: Games or applications, settings (resolution, upscaler, frame rate limit, VRR), launch options and environment variables (e.g. DXVK_CONFIG, VKD3D_CONFIG), how long it ran.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Result
+      description: |
+        What worked, what changed compared to the unpatched modules or an earlier series, and how it was measured.
+        For an A/B comparison (e.g. a module option such as `deadline_boost` on and off), give both runs with the same settings. Mark impressions that were not measured as such.
+    validations:
+      required: true
+  - type: textarea
+    id: counters
+    attributes:
+      label: Counters of the series
+      description: "`/proc/driver/nvidia/fix_hits`, `vram_pressure` and `sysmem` from the same directory, taken after the test, in the same boot."
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Kernel log
+      description: "`NVRM`, `nvidia` and `Xid` lines of `journalctl -k -b` from the test, if any."
+      render: text
+  - type: textarea
+    id: kernel-cmdline
+    attributes:
+      label: Module options and kernel command line
+      description: "`cat /proc/cmdline`, `grep -r . /etc/modprobe.d/ | grep -i nv`"
+      render: text
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: gpuwatch screenshots or other attachments
+      description: Screenshots of gpuwatch during the test, larger files compressed.
