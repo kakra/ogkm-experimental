@@ -105,13 +105,18 @@ checksums), apply them in `prepare()` with `patch -Np1 -i`, raise `pkgrel`
 and build with `makepkg`. Install the result with `pacman -U`; rollback by
 reinstalling the repository package.
 
+With `nvidia-open-dkms`, a source tree patched by hand below `/usr/src` is
+replaced by the next package update without warning. After every driver
+update, verify again (section 6).
+
 ### DKMS based packages (Debian, Ubuntu, Fedora/RPM Fusion and others)
 
 Not tested here. Look at `/usr/src/nvidia-<release>/` (or the akmods source
 RPM). If it contains only `kernel-open`-style directories with `.o_binary`
 files, see section 2. Patching files below `/usr/src` by hand works until the
-next package update overwrites them; a local rebuild of the source package
-with the patches added is the clean way.
+next package update overwrites them without warning; a local rebuild of the
+source package with the patches added is the clean way. After every driver
+update, verify again (section 6).
 
 ### NixOS
 
@@ -135,13 +140,23 @@ sudo depmod -a
 
 Then make sure these modules win over the distribution's: the distribution
 package may install its own into a directory with higher priority, and the
-initramfs may contain a copy. Regenerate the initramfs if the nvidia modules
-are in it (`lsinitrd`/`lsinitramfs`). With Secure Boot, the modules must be
+initramfs may contain a copy (section 5). With Secure Boot, the modules must be
 signed with an enrolled key. The user-space driver must stay at the same
 release. This setup has to be repeated for every kernel update; tell the
 user.
 
-## 5. Verify
+## 5. After every rebuild
+
+When the modules are built outside the package manager (a DKMS build run by
+hand, a build by hand), no package hook regenerates the initramfs. If the
+nvidia modules are in it, the copy there loads early in boot and shadows the
+new modules on disk; on Arch, the mkinitcpio `kms` hook adds them even with
+an empty `MODULES=()`. Check with `lsinitrd`, `lsinitramfs` or `lsinitcpio`,
+and regenerate the initramfs after each rebuild (`mkinitcpio -P`,
+`dracut --regenerate-all -f` or `update-initramfs -u -k all`). The rule for
+agents about root commands and the initramfs applies.
+
+## 6. Verify
 
 After a reboot (or after unloading all nvidia modules and the display
 server):
@@ -150,6 +165,17 @@ server):
 cat /sys/module/nvidia/version                       # expected release
 ls /sys/module/nvidia_drm/parameters/ | grep deadline_boost   # only with the series
 journalctl -k -b | grep -E 'NVRM|nvidia' | head -50   # load messages, errors
+```
+
+`/sys/module/nvidia/version` is the same for patched and unpatched modules,
+and `modinfo` reads the module on disk, not the loaded one. Compare the
+`srcversion` of both; a mismatch means that an older copy is loaded, usually
+the one in the initramfs (section 5):
+
+```sh
+for m in nvidia nvidia_modeset nvidia_drm nvidia_uvm; do
+    echo "$m loaded=$(cat /sys/module/$m/srcversion) disk=$(modinfo -F srcversion $m)"
+done
 ```
 
 Report any regression with the bug or regression issue template.
